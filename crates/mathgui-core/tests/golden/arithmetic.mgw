@@ -1,0 +1,19 @@
+# mathgui 1
+@text 72,40
+Arithmetic, numbers and how results show them.
+@math 72,72
+1 + 2*3 =
+@math 72,96
+2^3^2 =
+@math 72,120
+-2^2 + (-2)^2 =
+@math 72,144
+1/3 =
+@math 72,168
+2/3*1e7 =
+@math 72,192
+1/8000000 =
+@math 72,216
+9.81 * 3.5^2 / 2 =
+@math 72,240
+6×2÷3−1 =

@@ -1,0 +1,94 @@
+//! The meaning of a formula: expressions and the statements a math region holds. Text mode
+//! and graphical mode both read formulas into these; parentheses are not kept, as the tree
+//! already says what belongs together.
+
+/// A binary operator.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Op {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Pow,
+}
+
+/// An expression.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Expr {
+    /// A number as written: finite and not negative (`-2` is `Neg(2)`).
+    Number(f64),
+    /// An imaginary number, a number with `i` or `j` right after it: `4i`, `1j`, `2.5e3i`.
+    Imaginary(f64),
+    /// A variable or constant: `x`, `x_1`, `π`.
+    Name(String),
+    Neg(Box<Expr>),
+    Binary(Op, Box<Expr>, Box<Expr>),
+    /// A number with its unit: `5 m`, `9.81 m/s^2`, `4i Ω`; or an expression in parentheses
+    /// with one, `(3 + 4i) Ω`. The parentheses aren't kept: any other expression than an
+    /// [`Expr::Number`] or an [`Expr::Imaginary`] had them.
+    Quantity(Box<Expr>, Unit),
+    /// A function applied to arguments: `sin(x)`, `f(a, b)`.
+    Call(String, Vec<Expr>),
+}
+
+impl Expr {
+    pub fn name(name: &str) -> Expr {
+        Expr::Name(name.to_owned())
+    }
+
+    pub fn binary(op: Op, left: Expr, right: Expr) -> Expr {
+        Expr::Binary(op, Box::new(left), Box::new(right))
+    }
+
+    pub fn quantity(number: Expr, unit: Unit) -> Expr {
+        Expr::Quantity(Box::new(number), unit)
+    }
+}
+
+/// A unit as written: units by name, a prefix included (`km`, `°C`), each raised to a
+/// whole power, those with a power not below 0 first (`kg*m/s^2` is kg¹ m¹ s⁻²). See
+/// [`crate::units`] for the names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unit {
+    pub factors: Vec<(String, i32)>,
+}
+
+impl Unit {
+    /// The unit of `factors`, put in order: those with a power not below 0 first, each
+    /// group in the order given.
+    pub fn new(factors: Vec<(String, i32)>) -> Unit {
+        let (mut up, down): (Vec<_>, Vec<_>) = factors.into_iter().partition(|f| f.1 >= 0);
+        up.extend(down);
+        Unit { factors: up }
+    }
+
+    /// One unit, to the first power: `m`.
+    pub fn named(name: &str) -> Unit {
+        Unit {
+            factors: vec![(name.to_owned(), 1)],
+        }
+    }
+}
+
+impl std::ops::Neg for Expr {
+    type Output = Expr;
+
+    fn neg(self) -> Expr {
+        Expr::Neg(Box::new(self))
+    }
+}
+
+/// What a math region says.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Statement {
+    /// `x := 5` defines a variable, `f(x, y) := x*y` a function.
+    Define {
+        name: String,
+        params: Vec<String>,
+        body: Expr,
+    },
+    /// `expr =` shows the value of `expr`; `expr = km/h` shows it in a unit.
+    Evaluate(Expr, Option<Unit>),
+    /// An expression on its own, shown but not evaluated for a result.
+    Expr(Expr),
+}

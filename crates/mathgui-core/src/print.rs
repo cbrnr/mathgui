@@ -1,0 +1,235 @@
+//! Expressions and statements printed in text mode's syntax, canonically: parentheses only
+//! where they are needed, spaces around `+`, `-`, `:=` and `=` and none around `*`, `/`
+//! and `^`, a space between a number and its unit (`5 m`). Parsing the printed text gives
+//! the same tree.
+
+use std::fmt::{self, Display, Formatter, Write as _};
+
+use crate::ast::{Expr, Op, Statement, Unit};
+use crate::units;
+
+impl Display for Expr {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        match self {
+            Expr::Number(value) => f.write_str(&number(*value)),
+            Expr::Imaginary(value) => write!(f, "{}i", number(*value)),
+            Expr::Name(name) => f.write_str(name),
+            // `-a*b` would be `(-a)*b`, and `-(-a)` is clearer than `--a`.
+            Expr::Neg(operand) => {
+                f.write_char('-')?;
+                operand_of(f, operand, QUANTITY, false)
+            }
+            Expr::Binary(op, left, right) => {
+                let (left_min, right_min, text) = match op {
+                    Op::Add => (SUM, SUM + 1, " + "),
+                    Op::Sub => (SUM, SUM + 1, " - "),
+                    Op::Mul => (PRODUCT, PRODUCT + 1, "*"),
+                    Op::Div => (PRODUCT, PRODUCT + 1, "/"),
+                    Op::Pow => (ATOM, POWER - 1, "^"),
+                };
+                // `(5 m)*s`: `5 m*s` would be a quantity in m·s.
+                let joins_unit = matches!(op, Op::Mul | Op::Div)
+                    && ends_with_quantity(left, left_min, NEG >= left_min)
+                    && starts_with_unit(right, right_min);
+                if joins_unit {
+                    write!(f, "({left})")?;
+                } else {
+                    // `-a*b` is `(-a)*b`, but `-a^2` is `-(a^2)`.
+                    operand_of(f, left, left_min, NEG >= left_min)?;
+                }
+                f.write_str(text)?;
+                // `2^-1` reads well; `a - -b` and `a*-b` don't.
+                operand_of(f, right, right_min, *op == Op::Pow)
+            }
+            // `30°`: the degree sign, alone, follows its number without a space.
+            Expr::Quantity(number, unit) => {
+                match **number {
+                    Expr::Number(_) | Expr::Imaginary(_) => write!(f, "{number}")?,
+                    _ => write!(f, "({number})")?,
+                }
+                if unit.factors != [("\u{B0}".to_owned(), 1)] {
+                    f.write_char(' ')?;
+                }
+                write!(f, "{unit}")
+            }
+            Expr::Call(name, args) => {
+                write!(f, "{name}(")?;
+                for (i, arg) in args.iter().enumerate() {
+                    if i > 0 {
+                        f.write_str(", ")?;
+                    }
+                    write!(f, "{arg}")?;
+                }
+                f.write_char(')')
+            }
+        }
+    }
+}
+
+impl Display for Statement {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        match self {
+            Statement::Define { name, params, body } if params.is_empty() => {
+                write!(f, "{name} := {body}")
+            }
+            Statement::Define { name, params, body } => {
+                write!(f, "{name}({}) := {body}", params.join(", "))
+            }
+            Statement::Evaluate(expr, None) => write!(f, "{expr} ="),
+            Statement::Evaluate(expr, Some(unit)) => write!(f, "{expr} = {unit}"),
+            Statement::Expr(expr) => write!(f, "{expr}"),
+        }
+    }
+}
+
+/// How tightly each kind of expression holds together, loosest first.
+const SUM: u8 = 1;
+const PRODUCT: u8 = 3;
+const NEG: u8 = 5;
+const QUANTITY: u8 = 6;
+const POWER: u8 = 8;
+const ATOM: u8 = 10;
+
+fn tightness(expr: &Expr) -> u8 {
+    match expr {
+        Expr::Binary(Op::Add | Op::Sub, ..) => SUM,
+        Expr::Binary(Op::Mul | Op::Div, ..) => PRODUCT,
+        Expr::Neg(_) => NEG,
+        Expr::Quantity(..) => QUANTITY,
+        Expr::Binary(Op::Pow, ..) => POWER,
+        Expr::Number(_) | Expr::Imaginary(_) | Expr::Name(_) | Expr::Call(..) => ATOM,
+    }
+}
+
+/// Writes `operand`, in parentheses unless it holds together at least `min` tightly; a
+/// negation only where `neg` allows it.
+fn operand_of(f: &mut Formatter<'_>, operand: &Expr, min: u8, neg: bool) -> fmt::Result {
+    let bare = match operand {
+        Expr::Neg(_) => neg,
+        _ => tightness(operand) >= min,
+    };
+    if bare {
+        write!(f, "{operand}")
+    } else {
+        write!(f, "({operand})")
+    }
+}
+
+/// Whether `operand`, written bare where it holds together at least `min` tightly (a
+/// negation where `neg` allows it), ends with a quantity, so that a unit after it would
+/// join its unit.
+fn ends_with_quantity(operand: &Expr, min: u8, neg: bool) -> bool {
+    let bare = match operand {
+        Expr::Neg(_) => neg,
+        _ => tightness(operand) >= min,
+    };
+    bare && match operand {
+        Expr::Quantity(..) => true,
+        Expr::Neg(inner) => ends_with_quantity(inner, QUANTITY, false),
+        Expr::Binary(op, _, right) => {
+            let right_min = match op {
+                Op::Add | Op::Sub => SUM + 1,
+                Op::Mul | Op::Div => PRODUCT + 1,
+                Op::Pow => POWER - 1,
+            };
+            ends_with_quantity(right, right_min, *op == Op::Pow)
+        }
+        _ => false,
+    }
+}
+
+/// Whether `operand`, written where it must hold together at least `min` tightly, starts
+/// with what continues a unit after `*` or `/`: a unit's name, not called, or parentheses
+/// that hold only units.
+fn starts_with_unit(operand: &Expr, min: u8) -> bool {
+    if !matches!(operand, Expr::Neg(_)) && tightness(operand) < min {
+        return only_units(operand);
+    }
+    match operand {
+        Expr::Name(name) => units::is_unit(name),
+        Expr::Binary(_, left, _) => starts_with_unit(left, 0),
+        // `(in) °C`: its parentheses come first.
+        Expr::Quantity(inner, _) => {
+            !matches!(**inner, Expr::Number(_) | Expr::Imaginary(_)) && only_units(inner)
+        }
+        _ => false,
+    }
+}
+
+/// Whether `expr` in parentheses would read as a unit: units' names, multiplied, divided
+/// and raised to whole numbers.
+fn only_units(expr: &Expr) -> bool {
+    match expr {
+        Expr::Name(name) => units::is_unit(name),
+        Expr::Binary(Op::Mul | Op::Div, left, right) => only_units(left) && only_units(right),
+        Expr::Binary(Op::Pow, base, exponent) => {
+            only_units(base)
+                && match &**exponent {
+                    Expr::Number(n) => n.fract() == 0.0,
+                    Expr::Neg(inner) => matches!(**inner, Expr::Number(n) if n.fract() == 0.0),
+                    _ => false,
+                }
+        }
+        _ => false,
+    }
+}
+
+impl Display for Unit {
+    /// `kg*m/s^2`, `kg/(m*s)`; units with powers below 0 only, as `s^-1*A^-1`.
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        let power = |f: &mut Formatter<'_>, name: &str, power: i32| {
+            if power == 1 {
+                f.write_str(name)
+            } else {
+                write!(f, "{name}^{power}")
+            }
+        };
+        let split = self.factors.partition_point(|(_, p)| *p >= 0);
+        let (up, down) = self.factors.split_at(split);
+        if up.is_empty() {
+            for (i, (name, p)) in down.iter().enumerate() {
+                if i > 0 {
+                    f.write_char('*')?;
+                }
+                power(f, name, *p)?;
+            }
+            return Ok(());
+        }
+        for (i, (name, p)) in up.iter().enumerate() {
+            if i > 0 {
+                f.write_char('*')?;
+            }
+            power(f, name, *p)?;
+        }
+        match down {
+            [] => Ok(()),
+            [(name, p)] => {
+                f.write_char('/')?;
+                power(f, name, -p)
+            }
+            _ => {
+                f.write_str("/(")?;
+                for (i, (name, p)) in down.iter().enumerate() {
+                    if i > 0 {
+                        f.write_char('*')?;
+                    }
+                    power(f, name, -p)?;
+                }
+                f.write_char(')')
+            }
+        }
+    }
+}
+
+/// `value` as the shortest text that reads back as the same number: plain, unless that is
+/// more than 3 characters longer than with an exponent (`2000`, `0.00001`, but `1e6`,
+/// `2.5e-7`).
+pub fn number(value: f64) -> String {
+    let plain = format!("{value}");
+    let exponent = format!("{value:e}");
+    if plain.len() > exponent.len() + 3 {
+        exponent
+    } else {
+        plain
+    }
+}

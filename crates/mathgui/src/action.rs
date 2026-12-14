@@ -1,0 +1,101 @@
+//! What the user can ask for with a key or a menu item.
+
+use crate::keymap::Platform;
+
+/// A command from a key or a menu item.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Action {
+    /// Puts an empty worksheet in place of the one shown.
+    New,
+    Open,
+    Save,
+    SaveAs,
+    Undo,
+    Redo,
+    /// Closes the active window over the worksheet.
+    Close,
+    Quit,
+    Settings,
+    Shortcuts,
+    /// An About window; macOS uses the system's About panel instead.
+    About,
+    /// Shows the worksheet larger.
+    ZoomIn,
+    ZoomOut,
+    /// The worksheet at 100 %.
+    ActualSize,
+    /// The worksheet at this zoom, in percent.
+    Zoom(u16),
+    /// Shows or hides the menu bar on Windows and Linux (a setting, off by default); while
+    /// it is hidden, the toolbar's menu button holds its menus.
+    ToggleMenuBar,
+    /// Opens the toolbar's menu button's menu, while the menu bar is hidden (Windows and
+    /// Linux).
+    ShowMenu,
+    /// Takes away the insertion point or the keyboard from a region, or closes the active
+    /// window.
+    Deselect,
+    /// Switches the formula being edited between graphical mode and text mode (⌘E).
+    ToggleTextMode,
+    /// Edits the formula being edited graphically.
+    EditGraphically,
+    /// Edits the formula being edited as text.
+    EditAsText,
+    /// Shows or hides the palette of structures and symbols beside the worksheet.
+    TogglePalette,
+    /// Shows or hides the grid on the page.
+    ToggleGrid,
+    /// Puts a picture file on the page, chosen in a file dialog.
+    InsertPicture,
+}
+
+impl Action {
+    /// The name in menus and the shortcut overview.
+    pub fn label(self) -> &'static str {
+        match self {
+            Action::New => "New",
+            Action::Open => "Open…",
+            Action::Save => "Save",
+            Action::SaveAs => "Save As…",
+            Action::Undo => "Undo",
+            Action::Redo => "Redo",
+            Action::Close => "Close Window",
+            Action::Quit => "Quit",
+            Action::Settings => "Settings…",
+            Action::Shortcuts => "Keyboard Shortcuts",
+            Action::About => "About MathGUI",
+            Action::ZoomIn => "Zoom In",
+            Action::ZoomOut => "Zoom Out",
+            Action::ActualSize => "Actual Size",
+            Action::Zoom(_) => "Zoom",
+            Action::ToggleMenuBar => "Show Menu Bar",
+            Action::ShowMenu => "Show Menu",
+            Action::Deselect => "Deselect",
+            Action::ToggleTextMode => "Switch Formula Mode",
+            Action::EditGraphically => "Edit Graphically",
+            Action::EditAsText => "Edit as Text",
+            Action::TogglePalette => "Show Palette",
+            Action::ToggleGrid => "Show Grid",
+            Action::InsertPicture => "Picture…",
+        }
+    }
+
+    /// Whether menus show the action with a checkmark when it is on: a toggle, or one of
+    /// the modes, checked while it is the one in use.
+    pub fn checkable(self) -> bool {
+        matches!(
+            self,
+            Action::ToggleMenuBar
+                | Action::EditGraphically
+                | Action::EditAsText
+                | Action::TogglePalette
+                | Action::ToggleGrid
+        )
+    }
+
+    /// Whether the action exists on `platform`: the menu bar can't be hidden on macOS,
+    /// where it is the system's, at the screen's top.
+    pub fn available(self, platform: Platform) -> bool {
+        platform != Platform::Mac || !matches!(self, Action::ToggleMenuBar | Action::ShowMenu)
+    }
+}

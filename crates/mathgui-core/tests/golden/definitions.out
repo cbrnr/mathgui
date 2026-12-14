@@ -1,0 +1,11 @@
+g := 9.81
+h(t) := g*t^2/2
+h(2) = 19.62
+g := 1
+h(2) + g = 20.62
+area(w, l) := w*l
+area(3, 4) = 12
+v_0 := 2.5*m  error: m is defined only further down
+m := 4
+v_0 := 2.5*m
+v_0 = 10

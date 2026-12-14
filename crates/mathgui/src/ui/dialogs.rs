@@ -1,0 +1,82 @@
+//! Modal dialogs over the worksheet: the question whether to save changes before they are
+//! lost, and notices (a file that can't be opened or saved).
+
+use eframe::egui::{self, RichText};
+
+use crate::ui::push_button::PushButton;
+use crate::ui::theme;
+
+/// The answer to [`unsaved_question`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Answer {
+    Save,
+    DontSave,
+    Cancel,
+}
+
+/// The dialogs' width inside their margins.
+const WIDTH: f32 = 340.0;
+
+/// Asks whether to save the changes to the worksheet `name` first; the answer once given.
+/// Return saves, Esc cancels.
+pub fn unsaved_question(ctx: &egui::Context, name: &str) -> Option<Answer> {
+    let modal = theme::modal(
+        ctx,
+        egui::Id::unique("mathgui unsaved"),
+        "MathGUI",
+        WIDTH,
+        |ui| {
+            ui.label(RichText::new(format!("Save the changes to {name}?")).strong());
+            ui.add_space(4.0);
+            ui.add(crate::ui::hint("Without saving, they are lost."));
+            ui.add_space(12.0);
+            let mut answer = None;
+            theme::button_row(ui, |ui| {
+                if ui
+                    .add(PushButton::new("Save").default_button().dialog())
+                    .clicked()
+                {
+                    answer = Some(Answer::Save);
+                }
+                if ui
+                    .add(PushButton::new("Cancel").cancel_button().dialog())
+                    .clicked()
+                {
+                    answer = Some(Answer::Cancel);
+                }
+                if ui.add(PushButton::new("Don't Save").dialog()).clicked() {
+                    answer = Some(Answer::DontSave);
+                }
+            });
+            answer
+        },
+    );
+    modal.inner.or(modal.close.then_some(Answer::Cancel))
+}
+
+/// Shows `message`; whether it was dismissed (OK, Return or Esc).
+pub fn notice(ctx: &egui::Context, message: &str) -> bool {
+    let modal = theme::modal(
+        ctx,
+        egui::Id::unique("mathgui notice"),
+        "MathGUI",
+        WIDTH,
+        |ui| {
+            ui.add(egui::Label::new(message).wrap());
+            ui.add_space(12.0);
+            let mut ok = false;
+            theme::button_row(ui, |ui| {
+                ok = ui
+                    .add(
+                        PushButton::new("OK")
+                            .default_button()
+                            .cancel_button()
+                            .dialog(),
+                    )
+                    .clicked();
+            });
+            ok
+        },
+    );
+    modal.inner || modal.close
+}

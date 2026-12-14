@@ -1,0 +1,46 @@
+[package]
+name = "mathgui"
+description = "Worksheet calculator with math as text or typeset"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+# The binary only dispatches the parsed command; its parts are tested in the library.
+[[bin]]
+name = "mathgui"
+path = "src/main.rs"
+test = false
+
+[dependencies]
+anyhow.workspace = true
+eframe.workspace = true
+image.workspace = true
+mathgui-core.workspace = true
+mathgui-layout.workspace = true
+resvg.workspace = true
+rfd.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+muda.workspace = true
+objc2.workspace = true
+objc2-app-kit.workspace = true
+objc2-foundation.workspace = true
+objc2-quartz-core.workspace = true
+
+# The System theme on Linux (and the other Unix systems winit runs on): the desktop portal's
+# color-scheme over D-Bus. Already pulled in by eframe (accessibility).
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+zbus.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+muda.workspace = true
+windows-sys.workspace = true
+
+[dev-dependencies]
+egui_kittest.workspace = true
+
+[lints]
+workspace = true

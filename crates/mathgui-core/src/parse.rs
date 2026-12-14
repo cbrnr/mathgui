@@ -1,0 +1,748 @@
+//! Text mode's syntax read into [`Statement`]s and [`Expr`]s.
+//!
+//! - `x := expr` and `f(x, y) := expr` define, `expr =` evaluates.
+//! - `+ - * / ^`, in the usual order: `^` binds tightest and to the right (`2^3^2` is
+//!   `2^(3^2)`), unary minus below it (`-x^2` is `-(x^2)`).
+//! - A number with `i` or `j` right after it is imaginary: `4i`, `1j`, `2.5e3i`, `4iΩ` (not
+//!   `4in`, which is 4 inches). `i` and `j` on their own are names.
+//! - A name after a number is a unit, and only a unit ([`crate::units`]): `5 m`, `20 °C`;
+//!   so is a name after parentheses: `(3 + 4i) Ω`.
+//!   The unit goes on through `*` and `/` followed by a unit's name or by parentheses
+//!   holding only units, and through whole powers: `9.81 m/s^2`, `1 kg/(m*s)`. So
+//!   `(5 m)/s` divides by a variable `s`. A number is never multiplied without `*`: `2x`
+//!   is an error. In a function's body, a parameter named like a unit after a number is
+//!   an error too, as it reads either way.
+//! - `expr = unit` shows the value in a unit: `v = km/h`.
+//! - Names start with a letter and go on with letters, digits and `_`: `x_1`, `α`, `v_max`.
+//!   A backslash command is a Greek letter in a name (`\alpha_1` is `α_1`); see
+//!   [`crate::commands`].
+//! - Predefined names (constants and functions, [`builtins::reserved`]) can't be defined,
+//!   nor be parameters.
+//! - `·` and `×` are read as `*`, `÷` as `/`, `−` as `-`, `≔` as `:=`.
+
+use std::fmt;
+use std::ops::Range;
+
+use crate::ast::{Expr, Op, Statement, Unit};
+use crate::builtins;
+use crate::commands::command;
+use crate::units;
+
+/// Why text doesn't parse, and where: `span` is a range of bytes in the text.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("{message}")]
+pub struct ParseError {
+    pub message: String,
+    pub span: Range<usize>,
+}
+
+/// Reads a statement: a definition, an evaluation, or an expression.
+pub fn parse(text: &str) -> Result<Statement, ParseError> {
+    let mut parser = Parser::new(text)?;
+    if parser.peek() == &Token::End {
+        return Err(parser.error("the formula is empty"));
+    }
+    let start = parser.span().start;
+    let expr = parser.expr(0)?;
+    let lhs_span = start..parser.last_end;
+    let statement = match parser.peek() {
+        Token::Define => {
+            let (name, params) = definable(expr).ok_or_else(|| ParseError {
+                message: "only a name, or a function such as f(x, y), can be defined".into(),
+                span: lhs_span.clone(),
+            })?;
+            if let Some(taken) = std::iter::once(&name)
+                .chain(&params)
+                .find(|n| builtins::reserved(n))
+            {
+                let what = if *taken == name {
+                    "can't be defined"
+                } else {
+                    "can't be a parameter"
+                };
+                return Err(ParseError {
+                    message: format!("{taken} is predefined and {what}"),
+                    span: lhs_span,
+                });
+            }
+            if let Some(twice) = params
+                .iter()
+                .enumerate()
+                .find_map(|(i, p)| params[..i].contains(p).then_some(p))
+            {
+                return Err(ParseError {
+                    message: format!("{twice} is a parameter twice"),
+                    span: lhs_span,
+                });
+            }
+            parser.next();
+            if parser.peek() == &Token::End {
+                return Err(parser.error("the definition needs a value after :="));
+            }
+            parser.params = params.clone();
+            let body = parser.expr(0)?;
+            Statement::Define { name, params, body }
+        }
+        Token::Equals => {
+            let span = parser.span();
+            parser.next();
+            let unit = match parser.peek() {
+                Token::End => None,
+                Token::Name(name) if units::is_unit(name) => Some(parser.unit()?),
+                Token::Open => Some(parser.unit()?),
+                _ => {
+                    return Err(ParseError {
+                        message: "= comes only at the end, or before the unit to show the \
+                                  value in; define with :="
+                            .into(),
+                        span,
+                    });
+                }
+            };
+            Statement::Evaluate(expr, unit)
+        }
+        _ => Statement::Expr(expr),
+    };
+    parser.end()?;
+    Ok(statement)
+}
+
+/// Reads an expression.
+pub fn parse_expr(text: &str) -> Result<Expr, ParseError> {
+    let mut parser = Parser::new(text)?;
+    let expr = parser.expr(0)?;
+    parser.end()?;
+    Ok(expr)
+}
+
+/// Reads a unit: `km/h`, `kg*m/s^2`, `°C`.
+pub fn parse_unit(text: &str) -> Result<Unit, ParseError> {
+    let mut parser = Parser::new(text)?;
+    let unit = parser.unit()?;
+    parser.end()?;
+    Ok(unit)
+}
+
+/// The name and parameters `lhs` defines, if it is a name or a call with names.
+fn definable(lhs: Expr) -> Option<(String, Vec<String>)> {
+    match lhs {
+        Expr::Name(name) => Some((name, Vec::new())),
+        Expr::Call(name, args) => {
+            let params = args
+                .into_iter()
+                .map(|arg| match arg {
+                    Expr::Name(param) => Some(param),
+                    _ => None,
+                })
+                .collect::<Option<Vec<_>>>()?;
+            Some((name, params))
+        }
+        _ => None,
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Token {
+    Number(f64),
+    Imaginary(f64),
+    Name(String),
+    Plus,
+    Minus,
+    Star,
+    Slash,
+    Caret,
+    Open,
+    Close,
+    Comma,
+    Define,
+    Equals,
+    End,
+}
+
+impl fmt::Display for Token {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let text = match self {
+            Token::Number(_) | Token::Imaginary(_) => "a number",
+            Token::Name(name) => return f.write_str(name),
+            Token::Plus => "+",
+            Token::Minus => "-",
+            Token::Star => "*",
+            Token::Slash => "/",
+            Token::Caret => "^",
+            Token::Open => "(",
+            Token::Close => ")",
+            Token::Comma => ",",
+            Token::Define => ":=",
+            Token::Equals => "=",
+            Token::End => "the end",
+        };
+        f.write_str(text)
+    }
+}
+
+/// The tokens of `text` with their byte ranges, ending with [`Token::End`].
+fn tokens(text: &str) -> Result<Vec<(Token, Range<usize>)>, ParseError> {
+    let mut tokens = Vec::new();
+    let mut chars = text.char_indices().peekable();
+    while let Some((start, c)) = chars.next() {
+        let single = match c {
+            '+' => Some(Token::Plus),
+            '-' | '\u{2212}' => Some(Token::Minus),
+            '*' | '\u{00B7}' | '\u{22C5}' | '\u{00D7}' => Some(Token::Star),
+            '/' | '\u{00F7}' => Some(Token::Slash),
+            '^' => Some(Token::Caret),
+            '(' => Some(Token::Open),
+            ')' => Some(Token::Close),
+            ',' => Some(Token::Comma),
+            '=' => Some(Token::Equals),
+            '\u{2254}' => Some(Token::Define),
+            _ => None,
+        };
+        let token = if let Some(token) = single {
+            token
+        } else if c.is_whitespace() {
+            continue;
+        } else if c == crate::rows::PLACEHOLDER {
+            return Err(ParseError {
+                message: "a placeholder is empty".into(),
+                span: start..start + c.len_utf8(),
+            });
+        } else if c == ':' {
+            if chars.next_if(|&(_, c)| c == '=').is_none() {
+                return Err(ParseError {
+                    message: "write := to define".into(),
+                    span: start..start + 1,
+                });
+            }
+            Token::Define
+        } else if c.is_ascii_digit() || c == '.' {
+            let end = number_end(text, start);
+            while chars.next_if(|&(i, _)| i < end).is_some() {}
+            let value: f64 = text[start..end].parse().map_err(|_| ParseError {
+                message: format!("{} is not a number", &text[start..end]),
+                span: start..end,
+            })?;
+            if !value.is_finite() {
+                return Err(ParseError {
+                    message: "the number is too large".into(),
+                    span: start..end,
+                });
+            }
+            // `4i` and `4iΩ`, but not `4in`, which is 4 inches.
+            let after = &text[end..];
+            let word_end = after
+                .find(|c: char| !(c.is_alphanumeric() || c == '_' || c == '\\'))
+                .unwrap_or(after.len());
+            let word = &after[..word_end];
+            let imaginary = match word.strip_prefix(['i', 'j']) {
+                Some("") => true,
+                // `4i\Omega`: a command after `i` is a unit's Greek letter.
+                Some(rest) => {
+                    rest.starts_with('\\') || !units::is_unit(word) && units::is_unit(rest)
+                }
+                None => false,
+            };
+            if imaginary {
+                chars.next();
+                Token::Imaginary(value)
+            } else {
+                Token::Number(value)
+            }
+        } else if c == '\u{B0}' {
+            // A degree, or a temperature: `°C`, `°F`.
+            let mut name = String::from(c);
+            if let Some((_, scale)) = chars.next_if(|&(i, d)| {
+                matches!(d, 'C' | 'F')
+                    && !text[i + 1..]
+                        .chars()
+                        .next()
+                        .is_some_and(|c| c.is_alphanumeric() || c == '_')
+            }) {
+                name.push(scale);
+            }
+            Token::Name(name)
+        } else if c.is_alphabetic() || c == '\\' {
+            // A name, its Greek letters perhaps written as commands.
+            let mut name = String::new();
+            let mut at = Some((start, c));
+            while let Some((i, c)) = at {
+                if c == '\\' {
+                    let (written, end) = command_at(text, i);
+                    match command(written) {
+                        Some(letter) => name.push(letter),
+                        None => {
+                            return Err(ParseError {
+                                message: format!(
+                                    "\\{written} is no command (a Greek letter such as \\alpha)"
+                                ),
+                                span: i..end,
+                            });
+                        }
+                    }
+                    while chars.next_if(|&(j, _)| j < end).is_some() {}
+                } else {
+                    name.push(c);
+                    if i != start {
+                        chars.next();
+                    }
+                }
+                at = chars
+                    .peek()
+                    .copied()
+                    .filter(|&(_, c)| c.is_alphanumeric() || c == '_' || c == '\\');
+            }
+            Token::Name(name)
+        } else {
+            return Err(ParseError {
+                message: format!("{c} has no meaning here"),
+                span: start..start + c.len_utf8(),
+            });
+        };
+        let end = chars.peek().map_or(text.len(), |&(i, _)| i);
+        tokens.push((token, start..end));
+    }
+    tokens.push((Token::End, text.len()..text.len()));
+    Ok(tokens)
+}
+
+/// The letters of the command whose backslash is at `start`, and where they end.
+fn command_at(text: &str, start: usize) -> (&str, usize) {
+    let from = start + 1;
+    let end = text[from..]
+        .char_indices()
+        .find(|&(_, c)| !c.is_ascii_alphabetic())
+        .map_or(text.len(), |(i, _)| from + i);
+    (&text[from..end], end)
+}
+
+/// Where the number starting at `start` ends: digits, a point and digits, and an exponent
+/// (`e`, a sign and digits) if digits follow the `e`, so `2e` is 2 times `e`.
+fn number_end(text: &str, start: usize) -> usize {
+    let bytes = text.as_bytes();
+    let digits = |mut i: usize| {
+        while i < bytes.len() && bytes[i].is_ascii_digit() {
+            i += 1;
+        }
+        i
+    };
+    let mut end = digits(start);
+    if bytes.get(end) == Some(&b'.') {
+        end = digits(end + 1);
+    }
+    if matches!(bytes.get(end), Some(b'e' | b'E')) {
+        let mut exponent = end + 1;
+        if matches!(bytes.get(exponent), Some(b'+' | b'-')) {
+            exponent += 1;
+        }
+        if bytes.get(exponent).is_some_and(u8::is_ascii_digit) {
+            end = digits(exponent);
+        }
+    }
+    end
+}
+
+/// How tightly an operator binds on its left and right; unary minus binds its operand with
+/// [`NEG`]. `^` binds tighter on the left, so it groups to the right.
+fn binding(token: &Token) -> Option<(Op, u8, u8)> {
+    match token {
+        Token::Plus => Some((Op::Add, 1, 2)),
+        Token::Minus => Some((Op::Sub, 1, 2)),
+        Token::Star => Some((Op::Mul, 3, 4)),
+        Token::Slash => Some((Op::Div, 3, 4)),
+        Token::Caret => Some((Op::Pow, 8, 7)),
+        _ => None,
+    }
+}
+
+const NEG: u8 = 5;
+
+/// How deeply expressions may nest, so a pathological formula can't exhaust the stack.
+const MAX_DEPTH: usize = 200;
+
+struct Parser {
+    text: String,
+    tokens: Vec<(Token, Range<usize>)>,
+    at: usize,
+    /// Where the last token taken ended.
+    last_end: usize,
+    depth: usize,
+    /// The parameters of the function whose body is read.
+    params: Vec<String>,
+}
+
+impl Parser {
+    fn new(text: &str) -> Result<Parser, ParseError> {
+        Ok(Parser {
+            text: text.to_owned(),
+            tokens: tokens(text)?,
+            at: 0,
+            last_end: 0,
+            depth: 0,
+            params: Vec::new(),
+        })
+    }
+
+    fn peek(&self) -> &Token {
+        &self.tokens[self.at].0
+    }
+
+    fn span(&self) -> Range<usize> {
+        self.tokens[self.at].1.clone()
+    }
+
+    fn next(&mut self) -> Token {
+        let (token, span) = self.tokens[self.at].clone();
+        if token != Token::End {
+            self.at += 1;
+            self.last_end = span.end;
+        }
+        token
+    }
+
+    fn error(&self, message: impl Into<String>) -> ParseError {
+        ParseError {
+            message: message.into(),
+            span: self.span(),
+        }
+    }
+
+    /// Fails unless every token was taken.
+    fn end(&self) -> Result<(), ParseError> {
+        match self.peek() {
+            Token::End => Ok(()),
+            Token::Equals => Err(self.error("= comes only at the end; define with :=")),
+            Token::Define => Err(self.error(":= comes only once, after the name defined")),
+            Token::Close => Err(self.error(") has no ( before it")),
+            Token::Number(_) | Token::Imaginary(_) | Token::Name(_) | Token::Open => {
+                Err(self.error(format!("an operator is missing before {}", self.peek())))
+            }
+            token => Err(self.error(format!("{token} has no meaning here"))),
+        }
+    }
+
+    /// Counts one more level of nesting, refused past [`MAX_DEPTH`]; the caller counts it
+    /// back with [`Parser::leave`].
+    fn enter(&mut self) -> Result<(), ParseError> {
+        self.depth += 1;
+        if self.depth > MAX_DEPTH {
+            return Err(self.error("the formula is nested too deeply"));
+        }
+        Ok(())
+    }
+
+    fn leave(&mut self) {
+        self.depth -= 1;
+    }
+
+    /// An expression whose operators bind at least `min` tightly on their left.
+    fn expr(&mut self, min: u8) -> Result<Expr, ParseError> {
+        let start = self.prefix()?;
+        self.with(start, min)
+    }
+
+    /// Continues the expression that starts with `start` (read by [`Parser::prefix`]) with
+    /// operators binding at least `min` tightly on their left.
+    fn with(&mut self, start: Expr, min: u8) -> Result<Expr, ParseError> {
+        self.enter()?;
+        let mut left = start;
+        while let Some((op, left_power, right_power)) = binding(self.peek()) {
+            if left_power < min {
+                break;
+            }
+            let after = self.next();
+            let right = self.prefix_after(&after)?;
+            let right = self.with(right, right_power)?;
+            left = Expr::binary(op, left, right);
+        }
+        self.leave();
+        Ok(left)
+    }
+
+    /// The value after the token `after`, or why there is none.
+    fn prefix_after(&mut self, after: &Token) -> Result<Expr, ParseError> {
+        match self.peek() {
+            Token::End => Err(self.error(format!("a value is missing after {after}"))),
+            Token::Number(_)
+            | Token::Imaginary(_)
+            | Token::Name(_)
+            | Token::Open
+            | Token::Minus
+            | Token::Plus => self.prefix(),
+            token => Err(self.error(format!("a value is missing between {after} and {token}"))),
+        }
+    }
+
+    /// A value with its unary minus: a number (with its implicit factor), a name or call,
+    /// or an expression in parentheses.
+    fn prefix(&mut self) -> Result<Expr, ParseError> {
+        self.enter()?;
+        let token = self.peek().clone();
+        let value = match token {
+            Token::Number(value) => {
+                let start = self.span().start;
+                self.next();
+                self.quantity(Expr::Number(value), start)?
+            }
+            Token::Imaginary(value) => {
+                let start = self.span().start;
+                self.next();
+                self.quantity(Expr::Imaginary(value), start)?
+            }
+            Token::Name(name) if name.starts_with('\u{B0}') => {
+                return Err(self.error(format!("{name} is a unit: write it after a number")));
+            }
+            Token::Name(name) => {
+                self.next();
+                if self.peek() == &Token::Open {
+                    self.next();
+                    Expr::Call(name, self.args()?)
+                } else {
+                    Expr::Name(name)
+                }
+            }
+            Token::Open => {
+                let start = self.span().start;
+                self.next();
+                if self.peek() == &Token::Close {
+                    return Err(self.error("the parentheses are empty"));
+                }
+                let inner = self.expr(0)?;
+                self.close()?;
+                // `(3 + 4i) Ω`: a unit after parentheses, as after a number.
+                self.quantity(inner, start)?
+            }
+            Token::Minus | Token::Plus => {
+                self.next();
+                let operand = self.prefix_after(&token)?;
+                let operand = self.with(operand, NEG + 1)?;
+                if token == Token::Minus {
+                    -operand
+                } else {
+                    operand
+                }
+            }
+            token => return Err(self.error(format!("a value is missing before {token}"))),
+        };
+        self.leave();
+        Ok(value)
+    }
+
+    /// The arguments of a call, after its `(`, and its `)`.
+    fn args(&mut self) -> Result<Vec<Expr>, ParseError> {
+        if self.peek() == &Token::Close {
+            return Err(self.error("an argument is missing"));
+        }
+        let mut args = vec![self.expr(0)?];
+        while self.peek() == &Token::Comma {
+            self.next();
+            args.push(self.expr(0)?);
+        }
+        if !matches!(self.peek(), Token::Close | Token::End) {
+            return Err(self.error("a , or ) is missing"));
+        }
+        self.close()?;
+        Ok(args)
+    }
+
+    /// `number`, which starts at `start`, with its unit if one follows.
+    fn quantity(&mut self, number: Expr, start: usize) -> Result<Expr, ParseError> {
+        Ok(match self.quantity_unit(start)? {
+            Some(unit) => Expr::quantity(number, unit),
+            None => number,
+        })
+    }
+
+    /// The unit after the number that starts at `start`, if one follows: a name (which must
+    /// be a unit), or parentheses holding only units.
+    fn quantity_unit(&mut self, start: usize) -> Result<Option<Unit>, ParseError> {
+        match self.peek().clone() {
+            Token::Name(name) if !units::is_unit(&name) => {
+                let number = self.text[start..self.last_end].trim();
+                let factor = if self.tokens.get(self.at + 1).map(|t| &t.0) == Some(&Token::Open) {
+                    format!("{name}(…)")
+                } else {
+                    name.clone()
+                };
+                Err(self.error(format!(
+                    "{name} is no unit; to multiply, write {number}*{factor}"
+                )))
+            }
+            Token::Name(_) => self.quantity_factors(start).map(Some),
+            Token::Open => {
+                let (at, last_end) = (self.at, self.last_end);
+                match self.quantity_factors(start) {
+                    Ok(unit) => Ok(Some(unit)),
+                    Err(_) => {
+                        (self.at, self.last_end) = (at, last_end);
+                        Ok(None)
+                    }
+                }
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// The unit of a quantity whose number starts at `start`: its first factor, then those
+    /// after `*` and `/` while they are units.
+    fn quantity_factors(&mut self, start: usize) -> Result<Unit, ParseError> {
+        let unit_start = self.span().start;
+        let mut factors = self.unit_factor(Some(start))?;
+        loop {
+            let sign = match self.peek() {
+                Token::Star => 1,
+                Token::Slash => -1,
+                _ => break,
+            };
+            let (at, last_end) = (self.at, self.last_end);
+            let operator = self.span().start;
+            self.next();
+            let next = match self.peek().clone() {
+                Token::Name(name) => {
+                    let called = self.tokens.get(self.at + 1).map(|t| &t.0) == Some(&Token::Open);
+                    if !units::is_unit(&name) || called {
+                        None
+                    } else if self.params.contains(&name) {
+                        let quantity = self.text[start..operator].trim();
+                        return Err(self.error(format!(
+                            "{name} is a parameter here, but after a number it is a unit; to \
+                             use the parameter, write ({quantity}){op}{name}",
+                            op = if sign > 0 { '*' } else { '/' },
+                        )));
+                    } else {
+                        Some(self.unit_factor(Some(start))?)
+                    }
+                }
+                Token::Open => self.unit_factor(Some(start)).ok(),
+                _ => None,
+            };
+            let Some(next) = next else {
+                (self.at, self.last_end) = (at, last_end);
+                break;
+            };
+            factors.extend(next.into_iter().map(|(name, p)| (name, sign * p)));
+        }
+        self.finish_unit(factors, unit_start)
+    }
+
+    /// A unit: units' names, `*`, `/`, whole powers and parentheses, and nothing else.
+    fn unit(&mut self) -> Result<Unit, ParseError> {
+        let start = self.span().start;
+        let factors = self.unit_product()?;
+        self.finish_unit(factors, start)
+    }
+
+    /// The unit of `factors`, which began at `start`, unless a temperature in it doesn't
+    /// stand alone.
+    fn finish_unit(&self, factors: Vec<(String, i32)>, start: usize) -> Result<Unit, ParseError> {
+        let alone = factors.len() == 1 && factors[0].1 == 1;
+        if !alone && let Some((name, _)) = factors.iter().find(|(n, _)| units::has_offset(n)) {
+            return Err(ParseError {
+                message: format!(
+                    "{name} stands alone: it can't be combined with other units or raised to a \
+                     power (use K)"
+                ),
+                span: start..self.last_end,
+            });
+        }
+        Ok(Unit::new(factors))
+    }
+
+    /// Units multiplied and divided.
+    fn unit_product(&mut self) -> Result<Vec<(String, i32)>, ParseError> {
+        let mut factors = self.unit_factor(None)?;
+        loop {
+            let sign = match self.peek() {
+                Token::Star => 1,
+                Token::Slash => -1,
+                _ => break,
+            };
+            self.next();
+            let next = self.unit_factor(None)?;
+            factors.extend(next.into_iter().map(|(name, p)| (name, sign * p)));
+        }
+        Ok(factors)
+    }
+
+    /// A unit's name or units in parentheses, with a whole power. `number`, where the
+    /// number starts if it follows one, refuses a parameter named like the unit.
+    fn unit_factor(&mut self, number: Option<usize>) -> Result<Vec<(String, i32)>, ParseError> {
+        self.enter()?;
+        let mut factors = match self.peek().clone() {
+            Token::Name(name) if units::is_unit(&name) => {
+                if let Some(start) = number
+                    && self.params.contains(&name)
+                {
+                    let number = self.text[start..self.span().start].trim();
+                    return Err(self.error(format!(
+                        "{name} is a parameter here, but after a number it is a unit; to \
+                         multiply by the parameter, write {number}*{name}"
+                    )));
+                }
+                self.next();
+                vec![(name, 1)]
+            }
+            Token::Name(name) => return Err(self.error(format!("{name} is no unit"))),
+            Token::Open => {
+                self.next();
+                let inner = self.unit_product()?;
+                self.close()?;
+                inner
+            }
+            Token::End => return Err(self.error("a unit is missing")),
+            token => return Err(self.error(format!("a unit is missing before {token}"))),
+        };
+        if self.peek() == &Token::Caret {
+            self.next();
+            let power = self.unit_power()?;
+            for (_, p) in &mut factors {
+                *p = i64::from(*p)
+                    .checked_mul(i64::from(power))
+                    .and_then(|p| i32::try_from(p).ok())
+                    .filter(|p| p.abs() <= 1000)
+                    .ok_or_else(|| self.error("the unit's power is too large"))?;
+            }
+        }
+        self.leave();
+        Ok(factors)
+    }
+
+    /// A unit's power: a whole number, with its sign, perhaps in parentheses.
+    fn unit_power(&mut self) -> Result<i32, ParseError> {
+        let open = self.peek() == &Token::Open;
+        if open {
+            self.next();
+        }
+        let sign = match self.peek() {
+            Token::Minus => {
+                self.next();
+                -1.0
+            }
+            Token::Plus => {
+                self.next();
+                1.0
+            }
+            _ => 1.0,
+        };
+        let power = match self.peek() {
+            Token::Number(value) if value.fract() == 0.0 && *value <= 1000.0 => sign * value,
+            _ => return Err(self.error("a unit's power is a whole number, such as m^2")),
+        };
+        self.next();
+        if open {
+            self.close()?;
+        }
+        Ok(power as i32)
+    }
+
+    /// Takes the `)` that ends a group.
+    fn close(&mut self) -> Result<(), ParseError> {
+        match self.peek() {
+            Token::Close => {
+                self.next();
+                Ok(())
+            }
+            Token::End => Err(self.error("a ) is missing")),
+            token => Err(self.error(format!("a ) is missing before {token}"))),
+        }
+    }
+}

@@ -1,0 +1,77 @@
+# mathgui 1
+@text 72,40
+Units follow their numbers; their names stay free for variables.
+@math 72,72
+s := 120 km
+@math 72,96
+t := 1.5 h
+@math 72,120
+v := s/t
+@math 72,144
+v =
+@math 72,168
+v = km/h
+@math 72,192
+v = mph
+@math 72,216
+m := 1200 kg
+@math 72,240
+E := m*v^2/2
+@math 72,264
+E =
+@math 72,288
+E = kWh
+@math 72,312
+P := 15 kW
+@math 72,336
+E/P = min
+@math 72,360
+F := m*9.81 m/s^2
+@math 72,384
+F =
+@math 72,408
+p := F/(0.2 m^2)
+@math 72,432
+p = bar
+@math 72,456
+R := 4.7 kΩ
+@math 72,480
+U := 12 V
+@math 72,504
+U/R = mA
+@math 72,528
+Z := 50 Ω + 2i*π*50 Hz*0.1 H
+@math 72,552
+Z =
+@math 72,576
+abs(Z) =
+@math 72,600
+T := 25 °C
+@math 72,624
+T = °F
+@math 72,648
+T =
+@math 72,672
+sin(30°) =
+@math 72,696
+π/3 = deg
+@math 72,720
+sqrt(9 m^2/s^2) =
+@math 72,744
+g_0 := 9.81 m/s^2
+@math 72,768
+d(t) := g_0*t^2/2
+@math 72,780
+d(3 s) =
+@math 72,786
+y(t) := 9.81 m/s^2*t^2/2
+@math 72,792
+5 m + 2 s =
+@math 72,816
+v = kg
+@math 72,840
+2x =
+@math 72,864
+f(t) := 3t^2
+@math 72,888
+x := 5 m^2*°C

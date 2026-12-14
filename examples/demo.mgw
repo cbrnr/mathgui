@@ -1,0 +1,17 @@
+# mathgui 1
+@math 72,72
+r := 2.5 cm
+@math 72,104
+A := π*r^2
+@math 72,136
+A = mm^2
+@math 72,168
+h_max := 150 m
+@math 72,200
+v_0 := sqrt(2*9.81 m/s^2*h_max)
+@math 72,256
+v_0 = km/h
+@text 360,72
+## Area of a circle
+The **area** is $A = π*r^2$ for *radius* $r$.
+- see [the notes](https://example.org)

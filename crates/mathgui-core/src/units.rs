@@ -1,0 +1,466 @@
+//! Units: their names and what they are in SI, dimensions, and the unit a result is shown in
+//! when none is asked for.
+//!
+//! A unit is written after a number (`5 m`, `9.81 m/s^2`), so its names are not names of
+//! the language: `m`, `s` and `A` stay free for variables. The SI units and the units used
+//! with them take a prefix (`km`, `µs`, `kWh`; `u` is micro too, `um`); `°C` and `°F` are
+//! temperatures (`20 °C` is 293.15 K) and stand alone. Angles have no dimension: `rad` is 1,
+//! `deg` and `°` are π/180.
+
+use std::f64::consts::PI;
+
+use crate::ast::Unit;
+use crate::rows::{Node, Row};
+
+/// The powers of the seven SI base units a quantity has: m, kg, s, A, K, mol and cd.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Dim(pub [i32; 7]);
+
+/// The base units, in the order of a [`Dim`]'s powers.
+const BASE: [&str; 7] = ["m", "kg", "s", "A", "K", "mol", "cd"];
+
+/// The order base units are written in when a result is shown in them: kg·m/s².
+const SHOWN_ORDER: [usize; 7] = [1, 0, 2, 3, 4, 5, 6];
+
+/// The largest power of a base unit a quantity can have.
+const MAX_POWER: i64 = 1000;
+
+impl Dim {
+    /// No dimension: a plain number.
+    pub const NONE: Dim = Dim([0; 7]);
+
+    pub fn is_none(self) -> bool {
+        self == Dim::NONE
+    }
+
+    /// The dimension of a product; `None` if a power grows too large.
+    pub fn times(self, other: Dim) -> Option<Dim> {
+        self.combine(other, 1)
+    }
+
+    /// The dimension of a quotient; `None` if a power grows too large.
+    pub fn over(self, other: Dim) -> Option<Dim> {
+        self.combine(other, -1)
+    }
+
+    fn combine(self, other: Dim, sign: i64) -> Option<Dim> {
+        let mut powers = [0; 7];
+        for (i, power) in powers.iter_mut().enumerate() {
+            *power = bounded(i64::from(self.0[i]) + sign * i64::from(other.0[i]))?;
+        }
+        Some(Dim(powers))
+    }
+
+    /// The dimension raised to `exponent`; `None` unless every power stays whole (`m^2` to
+    /// the 1/2 is m, `m` to the 1/2 is none) and not too large.
+    pub fn pow(self, exponent: f64) -> Option<Dim> {
+        let mut powers = [0; 7];
+        for (i, power) in powers.iter_mut().enumerate() {
+            let raised = f64::from(self.0[i]) * exponent;
+            let whole = raised.round();
+            if (raised - whole).abs() > 1e-9 || whole.abs() > MAX_POWER as f64 {
+                return None;
+            }
+            *power = whole as i32;
+        }
+        Some(Dim(powers))
+    }
+}
+
+/// `power`, if it is not too large.
+fn bounded(power: i64) -> Option<i32> {
+    (power.abs() <= MAX_POWER).then_some(power as i32)
+}
+
+/// What a unit is in SI: a value `x` in it is `(x + offset) * factor` in the SI units of
+/// `dim`. Only temperatures in °C and °F have an offset.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Scale {
+    pub factor: f64,
+    pub dim: Dim,
+    pub offset: f64,
+}
+
+const fn dim(m: i32, kg: i32, s: i32, a: i32, k: i32, mol: i32, cd: i32) -> Dim {
+    Dim([m, kg, s, a, k, mol, cd])
+}
+
+const NONE: Dim = Dim::NONE;
+const LENGTH: Dim = dim(1, 0, 0, 0, 0, 0, 0);
+const MASS: Dim = dim(0, 1, 0, 0, 0, 0, 0);
+const TIME: Dim = dim(0, 0, 1, 0, 0, 0, 0);
+const AREA: Dim = dim(2, 0, 0, 0, 0, 0, 0);
+const VOLUME: Dim = dim(3, 0, 0, 0, 0, 0, 0);
+const SPEED: Dim = dim(1, 0, -1, 0, 0, 0, 0);
+const FREQUENCY: Dim = dim(0, 0, -1, 0, 0, 0, 0);
+const FORCE: Dim = dim(1, 1, -2, 0, 0, 0, 0);
+const PRESSURE: Dim = dim(-1, 1, -2, 0, 0, 0, 0);
+const ENERGY: Dim = dim(2, 1, -2, 0, 0, 0, 0);
+const POWER: Dim = dim(2, 1, -3, 0, 0, 0, 0);
+const CHARGE: Dim = dim(0, 0, 1, 1, 0, 0, 0);
+const VOLTAGE: Dim = dim(2, 1, -3, -1, 0, 0, 0);
+const CAPACITANCE: Dim = dim(-2, -1, 4, 2, 0, 0, 0);
+const RESISTANCE: Dim = dim(2, 1, -3, -2, 0, 0, 0);
+const CONDUCTANCE: Dim = dim(-2, -1, 3, 2, 0, 0, 0);
+const FLUX: Dim = dim(2, 1, -2, -1, 0, 0, 0);
+const FLUX_DENSITY: Dim = dim(0, 1, -2, -1, 0, 0, 0);
+const INDUCTANCE: Dim = dim(2, 1, -2, -2, 0, 0, 0);
+const TEMPERATURE: Dim = dim(0, 0, 0, 0, 1, 0, 0);
+const DOSE: Dim = dim(2, 0, -2, 0, 0, 0, 0);
+const LUMINOUS: Dim = dim(0, 0, 0, 0, 0, 0, 1);
+const ILLUMINANCE: Dim = dim(-2, 0, 0, 0, 0, 0, 1);
+
+/// A unit's name, its factor and dimension in SI, and whether it takes a prefix.
+struct Named {
+    name: &'static str,
+    factor: f64,
+    dim: Dim,
+    prefixed: bool,
+}
+
+const fn si(name: &'static str, factor: f64, dim: Dim) -> Named {
+    Named {
+        name,
+        factor,
+        dim,
+        prefixed: true,
+    }
+}
+
+const fn plain(name: &'static str, factor: f64, dim: Dim) -> Named {
+    Named {
+        name,
+        factor,
+        dim,
+        prefixed: false,
+    }
+}
+
+/// The pound in kilograms and the standard acceleration of gravity, for the pound-force.
+const POUND: f64 = 0.453_592_37;
+const GRAVITY: f64 = 9.806_65;
+const INCH: f64 = 0.0254;
+
+/// The units, but for °C and °F (see [`temperature`]).
+const UNITS: &[Named] = &[
+    // The base units; the kilogram is the gram with its prefix.
+    si("m", 1.0, LENGTH),
+    si("g", 1e-3, MASS),
+    si("s", 1.0, TIME),
+    si("A", 1.0, dim(0, 0, 0, 1, 0, 0, 0)),
+    si("K", 1.0, TEMPERATURE),
+    si("mol", 1.0, dim(0, 0, 0, 0, 0, 1, 0)),
+    si("cd", 1.0, LUMINOUS),
+    // Derived units.
+    si("Hz", 1.0, FREQUENCY),
+    si("N", 1.0, FORCE),
+    si("Pa", 1.0, PRESSURE),
+    si("J", 1.0, ENERGY),
+    si("W", 1.0, POWER),
+    si("C", 1.0, CHARGE),
+    si("V", 1.0, VOLTAGE),
+    si("F", 1.0, CAPACITANCE),
+    si("\u{3A9}", 1.0, RESISTANCE),
+    si("\u{2126}", 1.0, RESISTANCE),
+    si("ohm", 1.0, RESISTANCE),
+    si("S", 1.0, CONDUCTANCE),
+    si("Wb", 1.0, FLUX),
+    si("T", 1.0, FLUX_DENSITY),
+    si("H", 1.0, INDUCTANCE),
+    si("lm", 1.0, LUMINOUS),
+    si("lx", 1.0, ILLUMINANCE),
+    si("Bq", 1.0, FREQUENCY),
+    si("Gy", 1.0, DOSE),
+    si("Sv", 1.0, DOSE),
+    si("rad", 1.0, NONE),
+    plain("sr", 1.0, NONE),
+    plain("deg", PI / 180.0, NONE),
+    plain("\u{B0}", PI / 180.0, NONE),
+    // Units used with the SI.
+    si("L", 1e-3, VOLUME),
+    si("l", 1e-3, VOLUME),
+    plain("min", 60.0, TIME),
+    plain("h", 3600.0, TIME),
+    plain("d", 86400.0, TIME),
+    plain("t", 1000.0, MASS),
+    plain("ha", 1e4, AREA),
+    si("bar", 1e5, PRESSURE),
+    plain("atm", 101_325.0, PRESSURE),
+    plain("mmHg", 133.322_387_415, PRESSURE),
+    si("eV", 1.602_176_634e-19, ENERGY),
+    si("Wh", 3600.0, ENERGY),
+    si("Ah", 3600.0, CHARGE),
+    si("cal", 4.184, ENERGY),
+    // Imperial and US customary units.
+    plain("in", INCH, LENGTH),
+    plain("ft", 12.0 * INCH, LENGTH),
+    plain("yd", 36.0 * INCH, LENGTH),
+    plain("mi", 63_360.0 * INCH, LENGTH),
+    plain("nmi", 1852.0, LENGTH),
+    plain("lb", POUND, MASS),
+    plain("oz", POUND / 16.0, MASS),
+    plain("lbf", POUND * GRAVITY, FORCE),
+    plain("psi", POUND * GRAVITY / (INCH * INCH), PRESSURE),
+    plain("gal", 231.0 * INCH * INCH * INCH, VOLUME),
+    plain("mph", 63_360.0 * INCH / 3600.0, SPEED),
+    plain("kn", 1852.0 / 3600.0, SPEED),
+    plain("hp", 550.0 * 12.0 * INCH * POUND * GRAVITY, POWER),
+    plain("BTU", 1_055.055_852_62, ENERGY),
+];
+
+/// The prefixes and their factors.
+const PREFIXES: &[(&str, f64)] = &[
+    ("Q", 1e30),
+    ("R", 1e27),
+    ("Y", 1e24),
+    ("Z", 1e21),
+    ("E", 1e18),
+    ("P", 1e15),
+    ("T", 1e12),
+    ("G", 1e9),
+    ("M", 1e6),
+    ("k", 1e3),
+    ("h", 1e2),
+    ("da", 1e1),
+    ("d", 1e-1),
+    ("c", 1e-2),
+    ("m", 1e-3),
+    ("\u{B5}", 1e-6),
+    ("\u{3BC}", 1e-6),
+    ("u", 1e-6),
+    ("n", 1e-9),
+    ("p", 1e-12),
+    ("f", 1e-15),
+    ("a", 1e-18),
+    ("z", 1e-21),
+    ("y", 1e-24),
+    ("r", 1e-27),
+    ("q", 1e-30),
+];
+
+/// °C and °F, also written `degC` and `degF`: temperatures, with an offset.
+fn temperature(name: &str) -> Option<Scale> {
+    let (factor, offset) = match name {
+        "\u{B0}C" | "degC" => (1.0, 273.15),
+        "\u{B0}F" | "degF" => (5.0 / 9.0, 459.67),
+        _ => return None,
+    };
+    Some(Scale {
+        factor,
+        dim: TEMPERATURE,
+        offset,
+    })
+}
+
+/// What the unit `name` is in SI: a unit of [`UNITS`], or one of them that takes a prefix
+/// with its prefix, or a temperature.
+pub fn lookup(name: &str) -> Option<Scale> {
+    let unit = |factor: f64, dim: Dim| Scale {
+        factor,
+        dim,
+        offset: 0.0,
+    };
+    if let Some(named) = UNITS.iter().find(|u| u.name == name) {
+        return Some(unit(named.factor, named.dim));
+    }
+    if let Some(scale) = temperature(name) {
+        return Some(scale);
+    }
+    PREFIXES.iter().find_map(|&(prefix, factor)| {
+        let rest = name.strip_prefix(prefix)?;
+        let named = UNITS.iter().find(|u| u.name == rest && u.prefixed)?;
+        Some(unit(factor * named.factor, named.dim))
+    })
+}
+
+/// Whether `name` is a unit.
+pub fn is_unit(name: &str) -> bool {
+    lookup(name).is_some()
+}
+
+/// Whether `name` is a unit with an offset, °C or °F, which stands alone.
+pub fn has_offset(name: &str) -> bool {
+    temperature(name).is_some()
+}
+
+/// What `unit` is in SI; `None` if a name is no unit or a power grows too large. A unit
+/// with an offset keeps it only where it stands alone (the parser allows it only there).
+pub fn scale(unit: &Unit) -> Option<Scale> {
+    if let [(name, 1)] = unit.factors.as_slice() {
+        return lookup(name);
+    }
+    let mut total = Scale {
+        factor: 1.0,
+        dim: Dim::NONE,
+        offset: 0.0,
+    };
+    for (name, power) in &unit.factors {
+        let scale = lookup(name)?;
+        total.factor *= scale.factor.powi(*power);
+        total.dim = total.dim.times(scale.dim.pow(f64::from(*power))?)?;
+    }
+    Some(total)
+}
+
+/// Derived units a result is shown in where its dimension is theirs.
+const DERIVED: &[&str] = &[
+    "N", "Pa", "J", "W", "C", "V", "F", "\u{3A9}", "S", "Wb", "T", "H",
+];
+
+/// The unit a quantity of `dim` is shown in when no other is asked for: a derived SI unit
+/// whose dimension it is (`N`, `J`), or else SI base units (`kg*m^2/s`); none for a
+/// number without dimension.
+pub fn default_unit(dim: Dim) -> Option<Unit> {
+    if dim.is_none() {
+        return None;
+    }
+    if let Some(name) = DERIVED
+        .iter()
+        .find(|n| lookup(n).is_some_and(|s| s.dim == dim))
+    {
+        return Some(Unit::named(name));
+    }
+    let factors = SHOWN_ORDER
+        .iter()
+        .filter(|&&i| dim.0[i] != 0)
+        .map(|&i| (BASE[i].to_owned(), dim.0[i]))
+        .collect();
+    Some(Unit::new(factors))
+}
+
+/// Which nodes of `row` belong to a unit after a number, as the parser reads them: a unit
+/// name right after a number or a `)` (`5m`, `4iΩ`, `(3 - 4i)Ω`), or a fraction or
+/// parentheses that hold only units (`5` m over s); then its powers, and units after `*`
+/// or `/`. A degree sign (`°`, `°C`) is a unit anywhere, and so is all after `=` that is
+/// a unit (`v = km/h`). The layout sets units upright, a
+/// little apart from their number.
+pub fn unit_nodes(row: &Row) -> Vec<bool> {
+    let nodes = &row.nodes;
+    let char_at = |i: usize| match nodes.get(i) {
+        Some(Node::Char(c)) => Some(*c),
+        _ => None,
+    };
+    let letter = |i: usize| char_at(i).is_some_and(|c| c.is_alphabetic() || c == '\u{B0}');
+    // The end of the unit name that starts at `i`: letters, `°` only first.
+    let name_end = |i: usize| {
+        let mut end = i + 1;
+        while char_at(end).is_some_and(char::is_alphabetic) {
+            end += 1;
+        }
+        end
+    };
+    let name = |range: std::ops::Range<usize>| -> String { range.filter_map(char_at).collect() };
+    // A structure holding only units.
+    let group = |i: usize| {
+        matches!(nodes.get(i), Some(Node::Frac { .. } | Node::Paren(_)))
+            && crate::parse::parse_unit(&Row::new(vec![nodes[i].clone()]).linear()).is_ok()
+    };
+    let mut units = vec![false; nodes.len()];
+    let mut i = 0;
+    // Whether the node before `i` ends a number, and whether it ends a unit.
+    let mut after_number = false;
+    let mut after_unit = false;
+    while i < nodes.len() {
+        let node = &nodes[i];
+        if after_unit {
+            if matches!(node, Node::Sup(_)) {
+                units[i] = true;
+                i += 1;
+                continue;
+            }
+            if matches!(char_at(i), Some('*' | '/' | '\u{B7}' | '\u{22C5}')) {
+                let next = i + 1;
+                if letter(next) {
+                    let end = name_end(next);
+                    let called = matches!(nodes.get(end), Some(Node::Paren(_)));
+                    if !called && crate::units::is_unit(&name(next..end)) {
+                        units[i..end].iter_mut().for_each(|u| *u = true);
+                        i = end;
+                        continue;
+                    }
+                } else if group(next) {
+                    units[i] = true;
+                    units[next] = true;
+                    i = next + 1;
+                    continue;
+                }
+            }
+            after_unit = false;
+        }
+        // The unit a value is shown in: `v = km/h`.
+        if char_at(i) == Some('=')
+            && i + 1 < nodes.len()
+            && crate::parse::parse_unit(&Row::new(nodes[i + 1..].to_vec()).linear()).is_ok()
+        {
+            units[i + 1..].iter_mut().for_each(|u| *u = true);
+            break;
+        }
+        // A degree sign begins a unit wherever it is: `°C` in the palette.
+        if !after_number && char_at(i) == Some('\u{B0}') {
+            let end = name_end(i);
+            units[i..end].iter_mut().for_each(|u| *u = true);
+            after_unit = true;
+            i = end;
+            continue;
+        }
+        if after_number {
+            if letter(i) {
+                let end = name_end(i);
+                let written = name(i..end);
+                // `4iΩ`: the imaginary unit, then a unit; but `4in` is inches.
+                let start = match written.strip_prefix(['i', 'j']) {
+                    Some(rest) if !is_unit(&written) && is_unit(rest) => i + 1,
+                    _ => i,
+                };
+                if is_unit(&name(start..end)) {
+                    units[start..end].iter_mut().for_each(|u| *u = true);
+                    after_unit = true;
+                    after_number = false;
+                    i = end;
+                    continue;
+                }
+            } else if group(i) {
+                units[i] = true;
+                after_unit = true;
+                after_number = false;
+                i += 1;
+                continue;
+            }
+        }
+        match node {
+            // Spaces change nothing.
+            Node::Char(' ') => {}
+            // `2e5`: the exponent of a number.
+            Node::Char('e' | 'E')
+                if after_number
+                    && (char_at(i + 1).is_some_and(|c| c.is_ascii_digit())
+                        || matches!(char_at(i + 1), Some('+' | '-'))
+                            && char_at(i + 2).is_some_and(|c| c.is_ascii_digit())) =>
+            {
+                i += 1;
+                while char_at(i + 1).is_some_and(|c| c.is_ascii_digit() || c == '+' || c == '-') {
+                    i += 1;
+                }
+            }
+            // A name, digits and all.
+            Node::Char(c) if c.is_alphabetic() => {
+                while char_at(i + 1).is_some_and(|c| c.is_alphanumeric() || c == '_') {
+                    i += 1;
+                }
+                after_number = false;
+            }
+            Node::Char(c) => after_number = c.is_ascii_digit() || matches!(c, '.' | ')'),
+            // A power of ten, 1.5×10⁹.
+            Node::Sup(_) => {
+                after_number = i >= 3
+                    && char_at(i - 1) == Some('0')
+                    && char_at(i - 2) == Some('1')
+                    && char_at(i - 3) == Some('\u{D7}');
+            }
+            Node::Paren(_) => after_number = true,
+            _ => after_number = false,
+        }
+        i += 1;
+    }
+    units
+}

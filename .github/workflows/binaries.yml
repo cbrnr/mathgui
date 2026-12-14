@@ -1,0 +1,131 @@
+name: Binaries
+
+# Builds MathGUI for macOS (Apple silicon), Windows and Linux (x86_64 and arm64; built on
+# Ubuntu 22.04, so the binaries need glibc 2.35 or newer, which a step checks) and uploads
+# one artifact per platform, the file itself, not zipped again:
+#
+# - macOS: `mathgui-<version>-macos-arm64.tar.gz`, the binary (unsigned, ad-hoc signed by
+#   the linker; a downloaded copy needs `xattr -d com.apple.quarantine mathgui`);
+# - Windows: `mathgui-<version>-windows-x86_64.exe`, the binary (unsigned);
+# - Linux: `mathgui-<version>-linux-<x86_64|arm64>.tar.gz`, the binary.
+#
+# Packaging (an app bundle signed and notarized, an installer, desktop files and the file
+# association) comes with the 0.1 release.
+#
+# The commit follows the version unless the run is for a tag (`mathgui-0.1.0-abc1234-…`).
+# Download them from the run's page or with `gh api repos/OWNER/REPO/actions/artifacts/ID/zip
+# > NAME` (`gh run download` expects a zip and fails). Run it by hand (Actions tab, or
+# `gh workflow run binaries.yml`), or call it from another workflow with
+# `uses: ./.github/workflows/binaries.yml` and download the artifacts in a later job.
+
+on:
+  workflow_dispatch:
+    inputs:
+      retention-days:
+        description: Days to keep the artifacts
+        type: number
+        default: 30
+  workflow_call:
+    inputs:
+      retention-days:
+        description: Days to keep the artifacts
+        type: number
+        default: 30
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # The oldest macOS the binary runs on, for C code too.
+  MACOSX_DEPLOYMENT_TARGET: "11.0"
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macos-arm64
+            target: aarch64-apple-darwin
+            os: macos-latest
+          - name: windows-x86_64
+            target: x86_64-pc-windows-msvc
+            os: windows-latest
+          - name: linux-x86_64
+            target: x86_64-unknown-linux-gnu
+            os: ubuntu-22.04
+          - name: linux-arm64
+            target: aarch64-unknown-linux-gnu
+            os: ubuntu-22.04-arm
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      # Keyed by the runner's image too, so a cache from another image isn't restored.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}-${{ matrix.os }}
+      # Strip symbols and debug info on macOS and Linux (MSVC keeps them in a .pdb anyway).
+      - run: cargo build --release --locked -p mathgui --target ${{ matrix.target }}
+        env:
+          CARGO_PROFILE_RELEASE_STRIP: ${{ runner.os == 'Windows' && 'none' || 'symbols' }}
+      # Ubuntu 22.04 and Debian 12 have glibc 2.35 or newer (RHEL 9 has 2.34); a symbol
+      # versioned above it would keep the binary from starting there.
+      - name: Check glibc
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          max=2.35
+          newest=$(objdump -T "target/${{ matrix.target }}/release/mathgui" \
+            | grep -o 'GLIBC_[0-9][0-9.]*' | sed 's/GLIBC_//' | sort -uV | tail -n1)
+          echo "Newest glibc symbol version: $newest (allowed: $max)"
+          if [ "$(printf '%s\n%s\n' "$newest" "$max" | sort -V | tail -n1)" != "$max" ]; then
+            echo "::error::The binary needs glibc $newest, newer than $max"
+            exit 1
+          fi
+      - name: Package
+        id: package
+        shell: bash
+        run: |
+          set -euo pipefail
+          exe=mathgui
+          if [ "$RUNNER_OS" = Windows ]; then exe=mathgui.exe; fi
+          binary="target/${{ matrix.target }}/release/$exe"
+          # Starts the binary and checks its version.
+          version=$("$binary" --version | cut -d' ' -f2)
+          # Releases (runs for a tag) are named by version only, other builds by commit too.
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            stem="mathgui-$version-${{ matrix.name }}"
+          else
+            stem="mathgui-$version-${GITHUB_SHA::7}-${{ matrix.name }}"
+          fi
+          # It evaluates a worksheet, with units.
+          printf '# mathgui 1\n@math 72,72\nx := 2 m\n@math 72,104\n3*x + 0.5 m = cm\n' \
+            > "$RUNNER_TEMP/check.mgw"
+          report=$("$binary" eval "$RUNNER_TEMP/check.mgw")
+          echo "$report"
+          if ! grep -qx '3\*x + 0.5 m = 650 cm' <<< "$report"; then
+            echo "::error::The binary evaluated the worksheet wrongly"
+            exit 1
+          fi
+          if [ "$RUNNER_OS" = Windows ]; then
+            cp "$binary" "$stem.exe"
+            echo "file=$stem.exe" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          mkdir "$stem"
+          cp "$binary" "$stem/"
+          # tar keeps the executable bit, which upload-artifact's own zip would drop.
+          tar czf "$stem.tar.gz" "$stem"
+          echo "file=$stem.tar.gz" >> "$GITHUB_OUTPUT"
+      # Unarchived, the artifact is named after the file (`name` would be ignored).
+      - uses: actions/upload-artifact@v7
+        with:
+          path: ${{ steps.package.outputs.file }}
+          archive: false
+          if-no-files-found: error
+          retention-days: ${{ inputs.retention-days }}

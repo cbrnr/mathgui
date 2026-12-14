@@ -1,0 +1,860 @@
+//! The window: the worksheet, the menus and toolbar around it, and the windows over it;
+//! the file the worksheet is kept in.
+
+use std::path::{Path, PathBuf};
+
+use anyhow::Result;
+use eframe::egui::{self, Event, Ui};
+use mathgui_core::worksheet::Worksheet;
+
+use crate::action::Action;
+use crate::app_mode::AppMode;
+use crate::document::{self, FileDialogs, SystemDialogs};
+use crate::keymap::{Keymap, Platform};
+use crate::native_menu::NativeMenu;
+use crate::settings::{Settings, Theme};
+use crate::ui::Overlay;
+use crate::ui::dialogs::{Answer, notice, unsaved_question};
+use crate::ui::focus::Windows;
+use crate::ui::fonts::apply_fonts;
+use crate::ui::menus::{MenuState, about_window, egui_menu_bar, shortcuts_window};
+use crate::ui::palette;
+use crate::ui::settings::settings_window;
+use crate::ui::sheet::{Sheet, ZOOMS};
+use crate::ui::theme;
+use crate::ui::title_bar::{self, TitleBar};
+use crate::ui::toolbar::{self, MenuButton};
+use crate::window_chrome::Chrome;
+
+const APP_NAME: &str = "MathGUI";
+
+/// The smallest the window gets, in points.
+const MIN_WINDOW_SIZE: [f32; 2] = [640.0, 480.0];
+
+/// How the window shows its menus, and the settings it starts with.
+#[derive(Clone, Debug)]
+pub struct Options {
+    pub menus: Menus,
+    pub settings: Settings,
+    /// Whether text is in the system's interface font where MathGUI has one (macOS,
+    /// Windows; see [`crate::ui::fonts`]); off for egui's fonts, which lay text out the
+    /// same on every platform.
+    pub system_font: bool,
+}
+
+/// Where the menu bar comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Menus {
+    /// The system's, handed over with [`App::set_native_menu`] (macOS, Windows).
+    Native,
+    /// Drawn by egui in the window, as on `Platform` (Linux).
+    Egui(Platform),
+}
+
+impl Default for Options {
+    /// Native menus where the platform has them; default settings; the system's font.
+    fn default() -> Self {
+        let platform = Platform::current();
+        Options {
+            menus: if platform.native_menu() {
+                Menus::Native
+            } else {
+                Menus::Egui(platform)
+            },
+            settings: Settings::default(),
+            system_font: true,
+        }
+    }
+}
+
+/// What waits for the question whether to save the changes first.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Pending {
+    /// An empty worksheet in place of this one.
+    New,
+    /// The worksheet in this file in place of this one.
+    Open(PathBuf),
+    /// Closing the window, which quits.
+    Close,
+}
+
+pub struct App {
+    sheet: Sheet,
+    /// The worksheet's file, once it was opened or saved.
+    path: Option<PathBuf>,
+    /// The worksheet as it was last opened or saved, to tell whether it changed since.
+    saved: Worksheet,
+    dialogs: Box<dyn FileDialogs>,
+    /// What waits for the answer to whether the changes should be saved first.
+    question: Option<Pending>,
+    /// A message shown until it is dismissed.
+    notice: Option<String>,
+    /// Whether the window may close, unsaved changes or not.
+    closing: bool,
+    /// The window's title as last set.
+    title: String,
+    keymap: Keymap,
+    options: Options,
+    native_menu: Option<NativeMenu>,
+    /// The window's title bar, unified with the header bar egui draws (macOS).
+    chrome: Option<Chrome>,
+    /// Where the toolbar's menu button was last drawn, for the system's menu to open below
+    /// it (Windows).
+    menu_button: Option<egui::Rect>,
+    shortcuts_open: bool,
+    about_open: bool,
+    settings_open: bool,
+    /// The window that has the keyboard, and the focus each window had.
+    windows: Windows,
+    /// The system's app mode where winit can't tell it (Windows, Linux), which System
+    /// follows where it is known (see [`AppMode`]).
+    app_mode: AppMode,
+    /// The theme setting, the system's theme and the app mode it was last applied for.
+    theme_applied: Option<(Theme, Option<egui::Theme>, Option<bool>)>,
+    /// The accent color the looks were last made with (see [`theme::apply`]); `None` as
+    /// the app starts, so the first frame makes them.
+    accent_applied: Option<Option<egui::Color32>>,
+    /// Whether the window had focus in the last frame: gaining it reads the accent color
+    /// again (see [`AppMode::refresh_accent`]).
+    focused: bool,
+}
+
+impl App {
+    pub fn new(ctx: &egui::Context, options: Options) -> Self {
+        // ⌘+ and ⌘− zoom the worksheet, not the interface. The title bar's theme is ours:
+        // egui sets it only when its theme changes, not again when the system's does (see
+        // `apply_theme`). A press held any time still clicks when released over the
+        // widget, as native buttons do.
+        ctx.options_mut(|o| {
+            o.zoom_with_keyboard = false;
+            o.sync_window_theme = false;
+            o.input_options.max_click_duration = f64::INFINITY;
+        });
+        apply_fonts(ctx, options.system_font);
+        App {
+            sheet: Sheet::new(ctx),
+            path: None,
+            saved: Worksheet::default(),
+            dialogs: Box::new(SystemDialogs),
+            question: None,
+            notice: None,
+            closing: false,
+            title: String::new(),
+            keymap: Keymap::new(Platform::current()),
+            options,
+            native_menu: None,
+            chrome: None,
+            menu_button: None,
+            shortcuts_open: false,
+            about_open: false,
+            settings_open: false,
+            windows: Windows::default(),
+            app_mode: AppMode::new(),
+            theme_applied: None,
+            accent_applied: None,
+            focused: false,
+        }
+    }
+
+    /// Takes over the native menu bar, already installed: its items act from now on, and
+    /// its shortcuts no longer reach egui. Without one, [`Menus::Native`] draws the menu bar
+    /// with egui.
+    pub fn set_native_menu(&mut self, mut menu: NativeMenu) {
+        // Before the first frame, while the window is still hidden.
+        menu.show_bar(!self.menu_bar_hidden());
+        self.native_menu = Some(menu);
+    }
+
+    /// Takes over the window's title bar, made transparent over the window's content: egui
+    /// draws the header bar there from now on.
+    pub fn set_chrome(&mut self, chrome: Chrome) {
+        self.chrome = Some(chrome);
+    }
+
+    /// Whether the native menu bar takes its shortcuts before egui sees them.
+    fn menu_takes_keys(&self) -> bool {
+        self.native_menu.is_some() && self.keymap.platform().menu_takes_shortcuts()
+    }
+
+    /// The platform whose menu bar egui draws, if egui draws one.
+    fn egui_menus(&self) -> Option<Platform> {
+        match self.options.menus {
+            Menus::Egui(platform) => Some(platform),
+            Menus::Native if self.native_menu.is_some() => None,
+            Menus::Native => Some(self.keymap.platform()),
+        }
+    }
+
+    /// Opens the toolbar's menu button's menu: the system's below the button (Windows), or
+    /// egui's, which closes if it is open.
+    fn show_menu(&mut self, ctx: &egui::Context) {
+        match (&self.native_menu, self.menu_button) {
+            (Some(menu), Some(button)) if self.egui_menus().is_none() => {
+                // egui's points are the window's logical pixels at a zoom factor of 1.
+                menu.popup(button.left_bottom() * ctx.zoom_factor());
+            }
+            _ => {
+                egui::Popup::toggle_id(ctx, toolbar::menu_id());
+                ctx.request_repaint();
+            }
+        }
+    }
+
+    /// Whether the menu bar is hidden, its menus under the toolbar's menu button instead
+    /// (Windows and Linux, unless Show Menu Bar is on).
+    pub fn menu_bar_hidden(&self) -> bool {
+        let platform = self.egui_menus().unwrap_or(self.keymap.platform());
+        platform != Platform::Mac && !self.options.settings.menu_bar
+    }
+
+    pub fn sheet(&self) -> &Sheet {
+        &self.sheet
+    }
+
+    /// Asks `dialogs` for files to open and places to save to, instead of the system.
+    pub fn set_dialogs(&mut self, dialogs: Box<dyn FileDialogs>) {
+        self.dialogs = dialogs;
+    }
+
+    /// The worksheet's file, once opened or saved.
+    pub fn path(&self) -> Option<&Path> {
+        self.path.as_deref()
+    }
+
+    /// Whether the worksheet changed since it was last opened or saved.
+    pub fn modified(&self) -> bool {
+        self.sheet.worksheet() != &self.saved
+    }
+
+    /// What waits for the answer to whether to save the changes first, while it is asked.
+    pub fn question(&self) -> Option<&Pending> {
+        self.question.as_ref()
+    }
+
+    /// The message shown, until it is dismissed.
+    pub fn notice(&self) -> Option<&str> {
+        self.notice.as_deref()
+    }
+
+    /// The worksheet's name and whether it changed, as titles show it: `*name` on Windows
+    /// and Linux, `name — Edited` on macOS.
+    pub fn document_title(&self) -> String {
+        let name = document::name(self.path.as_deref());
+        match (self.modified(), self.keymap.platform()) {
+            (false, _) => name,
+            (true, Platform::Mac) => format!("{name} — Edited"),
+            (true, _) => format!("*{name}"),
+        }
+    }
+
+    /// Opens the worksheet in the file at `path`, or tells why it can't. Changes to the one
+    /// shown are lost: ask first ([`Pending::Open`]).
+    pub fn open(&mut self, path: &Path) {
+        match document::read(path) {
+            Ok(worksheet) => {
+                self.saved = worksheet.clone();
+                self.sheet.set_worksheet(worksheet);
+                self.path = Some(path.to_owned());
+            }
+            Err(error) => self.notice = Some(format!("{error:#}")),
+        }
+    }
+
+    /// Saves the worksheet to its file, or where the save dialog says if it has none yet.
+    /// Whether it was saved.
+    fn save(&mut self) -> bool {
+        match self.path.clone() {
+            Some(path) => self.save_to(path),
+            None => self.save_as(),
+        }
+    }
+
+    /// Saves the worksheet where the save dialog says. Whether it was saved.
+    fn save_as(&mut self) -> bool {
+        let name = match &self.path {
+            Some(path) => document::name(Some(path)),
+            None => format!("Untitled.{}", document::EXTENSION),
+        };
+        match self.dialogs.save(&name) {
+            Some(path) => self.save_to(document::with_extension(path)),
+            None => false,
+        }
+    }
+
+    fn save_to(&mut self, path: PathBuf) -> bool {
+        let worksheet = self.sheet.worksheet().clone();
+        match document::write(&path, &worksheet) {
+            Ok(()) => {
+                self.saved = worksheet;
+                self.path = Some(path);
+                true
+            }
+            Err(error) => {
+                self.notice = Some(format!("{error:#}"));
+                false
+            }
+        }
+    }
+
+    /// Does `pending`, once the changes are saved or the user lets them go: asks first if
+    /// there are any.
+    pub fn after_saving(&mut self, ctx: &egui::Context, pending: Pending) {
+        if self.modified() {
+            self.question = Some(pending);
+        } else {
+            self.carry_out(ctx, pending);
+        }
+    }
+
+    fn carry_out(&mut self, ctx: &egui::Context, pending: Pending) {
+        match pending {
+            Pending::New => {
+                self.sheet.set_worksheet(Worksheet::default());
+                self.saved = Worksheet::default();
+                self.path = None;
+            }
+            Pending::Open(path) => self.open(&path),
+            Pending::Close => {
+                self.closing = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+        }
+    }
+
+    /// Acts on the answer to whether to save the changes before what waits.
+    fn answer(&mut self, ctx: &egui::Context, answer: Answer) {
+        let Some(pending) = self.question.take() else {
+            return;
+        };
+        match answer {
+            Answer::Save if self.save() => self.carry_out(ctx, pending),
+            Answer::Save | Answer::Cancel => {}
+            Answer::DontSave => self.carry_out(ctx, pending),
+        }
+    }
+
+    /// Sets the window's title to the worksheet's, when it changed.
+    fn update_title(&mut self, ctx: &egui::Context) {
+        let title = format!("{} — {APP_NAME}", self.document_title());
+        if title != self.title {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
+            self.title = title;
+        }
+    }
+
+    pub fn shortcuts_open(&self) -> bool {
+        self.shortcuts_open
+    }
+
+    pub fn settings_open(&self) -> bool {
+        self.settings_open
+    }
+
+    pub fn about_open(&self) -> bool {
+        self.about_open
+    }
+
+    pub fn settings(&self) -> &Settings {
+        &self.options.settings
+    }
+
+    /// Changes the settings; the theme applies from the next frame.
+    pub fn set_settings(&mut self, settings: Settings) {
+        self.options.settings = settings;
+    }
+
+    /// Has System follow `mode` (the system's app mode, read on Windows and Linux) instead
+    /// of the system's theme as winit reports it, wherever the mode is known, and the
+    /// selection the system's accent color.
+    pub fn follow_app_mode(&mut self, mode: AppMode) {
+        mode.refresh_accent();
+        self.app_mode = mode;
+    }
+
+    /// Applies the theme before the first frame. Call it once the app mode is known and the
+    /// native menu attached.
+    pub fn start(&mut self, ctx: &egui::Context) {
+        self.apply_theme(ctx);
+    }
+
+    /// Applies the theme setting to egui, the title bar and the native menus, when it, the
+    /// system's theme or the app mode changed. Again on a change of the system's: Windows
+    /// puts the title bar back to the system's mode then, whatever the window was set to.
+    /// Following an app mode, System is applied as Light or Dark. On macOS with the native
+    /// menus the system's appearance comes from AppKit instead, and is applied to egui
+    /// only: the window and the menus follow the system themselves. The light and dark
+    /// looks are made again when the accent color changed.
+    fn apply_theme(&mut self, ctx: &egui::Context) {
+        let accent = self.app_mode.accent();
+        if self.accent_applied != Some(accent) {
+            self.accent_applied = Some(accent);
+            theme::apply(ctx, accent);
+        }
+        let theme = self.options.settings.theme;
+        let appkit = cfg!(target_os = "macos") && self.native_menu.is_some();
+        let app_dark = if appkit {
+            appkit_dark(theme)
+        } else {
+            self.app_mode.dark()
+        };
+        let now = (theme, ctx.system_theme(), app_dark);
+        if self.theme_applied == Some(now) {
+            return;
+        }
+        self.theme_applied = Some(now);
+        let shown = match (theme, app_dark) {
+            (Theme::System, Some(true)) => Theme::Dark,
+            (Theme::System, Some(false)) => Theme::Light,
+            (theme, _) => theme,
+        };
+        let window = if appkit { theme } else { shown };
+        ctx.set_theme(shown.preference());
+        ctx.send_viewport_cmd(egui::ViewportCommand::SetTheme(window.window()));
+        if let Some(menu) = &self.native_menu {
+            menu.set_theme(window);
+        }
+        // Back to System from a forced theme, AppKit tells the system's appearance now
+        // that the menus no longer force one on the application.
+        if appkit
+            && theme == Theme::System
+            && app_dark.is_none()
+            && let Some(dark) = appkit_dark(theme)
+        {
+            let shown = if dark { Theme::Dark } else { Theme::Light };
+            ctx.set_theme(shown.preference());
+            self.theme_applied = Some((theme, ctx.system_theme(), Some(dark)));
+        }
+    }
+
+    fn menu_state(&self) -> AppMenuState {
+        AppMenuState {
+            overlay: self.windows.active().is_some(),
+            active: self.sheet.active(),
+            undo: self.sheet.can_undo(),
+            redo: self.sheet.can_redo(),
+            zoom: self.sheet.zoom(),
+            text_mode: self.sheet.text_mode(),
+            palette: self.options.settings.palette,
+            grid: self.options.settings.grid,
+            menu_bar: self.options.settings.menu_bar,
+            menu_button: self.menu_button.is_some(),
+        }
+    }
+
+    /// The windows over the worksheet that are open.
+    fn open_overlays(&self) -> Vec<Overlay> {
+        Overlay::ALL
+            .into_iter()
+            .filter(|&overlay| match overlay {
+                Overlay::Settings => self.settings_open,
+                Overlay::Shortcuts => self.shortcuts_open,
+                Overlay::About => self.about_open,
+            })
+            .collect()
+    }
+
+    /// Brings `overlay`'s window in front and makes it the active one, as choosing an open
+    /// window again does.
+    fn bring_to_front(&mut self, ctx: &egui::Context, overlay: Overlay) {
+        overlay.bring_to_front(ctx);
+        self.windows.activate(Some(overlay));
+    }
+
+    /// The window that has the keyboard: one over the worksheet, or the main window
+    /// (`None`).
+    pub fn active_window(&self) -> Option<Overlay> {
+        self.windows.active()
+    }
+
+    fn overlay_open(&mut self, overlay: Overlay) -> &mut bool {
+        match overlay {
+            Overlay::Settings => &mut self.settings_open,
+            Overlay::Shortcuts => &mut self.shortcuts_open,
+            Overlay::About => &mut self.about_open,
+        }
+    }
+
+    /// One frame: handles menus and keys, and draws the window.
+    pub fn frame(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        // Before any control is shown, so the focus moves before they read it.
+        let open = self.open_overlays();
+        self.windows.begin_frame(&ctx, &open);
+        let focused = ctx.input(|i| i.viewport().focused).unwrap_or(false);
+        if focused && !self.focused {
+            self.app_mode.refresh_accent();
+        }
+        self.focused = focused;
+        self.apply_theme(&ctx);
+        // The window's close button, or the system quitting: unsaved changes are asked about
+        // first.
+        if ctx.input(|i| i.viewport().close_requested()) && !self.closing && self.modified() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.question = Some(Pending::Close);
+        }
+        self.update_title(&ctx);
+
+        let mut actions = self
+            .native_menu
+            .as_ref()
+            .map(NativeMenu::poll)
+            .unwrap_or_default();
+        actions.extend(self.key_actions(&ctx));
+        // AppKit's points are egui's at a zoom factor of 1.
+        let insets = self.chrome.as_ref().map(|chrome| {
+            chrome.follow_full_screen();
+            chrome.follow_live_resize();
+            chrome.insets().scaled(1.0 / ctx.zoom_factor())
+        });
+        if let (Some(chrome), Some(insets)) = (&self.chrome, insets)
+            && title_bar::drag_strip(ui, insets.top)
+        {
+            chrome.double_click();
+        }
+        if let Some(platform) = self.egui_menus()
+            && !self.menu_bar_hidden()
+        {
+            let state = self.menu_state();
+            egui::Panel::top("menu bar").show(ui, |ui| {
+                actions.extend(egui_menu_bar(ui, platform, &state));
+            });
+        }
+        let state = self.menu_state();
+        let platform = self.keymap.platform();
+        match insets {
+            // macOS: the toolbar unified with the title bar.
+            Some(insets) => {
+                let title = self.document_title();
+                let bar = TitleBar {
+                    height: insets.top,
+                    left: insets.left,
+                    title: &title,
+                };
+                actions.extend(title_bar::show(ui, bar, &state, platform));
+                self.menu_button = None;
+            }
+            // Elsewhere a bar of its own under the menu bar, across the window.
+            None => {
+                let menu = self.menu_bar_hidden().then(|| match self.egui_menus() {
+                    Some(platform) => MenuButton::Egui(platform),
+                    None => MenuButton::Native,
+                });
+                let (action, menu_button) = toolbar::panel(ui, menu, &state, platform);
+                actions.extend(action);
+                self.menu_button = menu_button;
+            }
+        }
+        for action in actions {
+            self.perform(&ctx, action);
+        }
+        shortcuts_window(&ctx, &mut self.shortcuts_open, platform);
+        about_window(&ctx, &mut self.about_open);
+        let mut settings = self.options.settings.clone();
+        if settings_window(&ctx, &mut self.settings_open, &mut settings) {
+            self.set_settings(settings);
+            self.apply_theme(&ctx);
+        }
+        if self.question.is_some() {
+            let name = document::name(self.path.as_deref());
+            if let Some(answer) = unsaved_question(&ctx, &name) {
+                self.answer(&ctx, answer);
+            }
+        } else if let Some(message) = &self.notice
+            && notice(&ctx, message)
+        {
+            self.notice = None;
+        }
+        if self.native_menu.is_some() {
+            let state = self.menu_state();
+            let bar = !self.menu_bar_hidden();
+            if let Some(menu) = &mut self.native_menu {
+                menu.update(&state);
+                menu.show_bar(bar);
+            }
+        }
+        let keys = self.windows.active().is_none()
+            && !self.dialog_open()
+            && !egui::Popup::is_any_open(&ctx);
+        let palette = self.options.settings.palette.then(|| {
+            let target = self.sheet.palette_target();
+            palette::panel(ui, &self.sheet.fonts().math, target)
+        });
+        if let Some(Some(insert)) = palette {
+            self.sheet.palette(&ctx, insert);
+        }
+        self.sheet.set_mode(self.options.settings.formula_mode);
+        self.sheet.set_grid(self.options.settings.grid);
+        self.sheet.set_imaginary(self.options.settings.imaginary);
+        egui::CentralPanel::default()
+            .frame(egui::Frame::central_panel(ui.style()).fill(theme::content_fill(ui.visuals())))
+            .show(ui, |ui| self.sheet.show(ui, keys));
+        if let Some(message) = self.sheet.take_notice() {
+            self.notice = Some(message);
+        }
+        // Once every control is shown.
+        self.windows.end_frame(&ctx);
+    }
+
+    /// Carries out `action`, unless it is disabled now.
+    pub fn perform(&mut self, ctx: &egui::Context, action: Action) {
+        // Esc and ⌘W close the active window, if it is one over the worksheet.
+        if matches!(action, Action::Close | Action::Deselect)
+            && let Some(active) = self.windows.active()
+        {
+            *self.overlay_open(active) = false;
+            return;
+        }
+        let state = self.menu_state();
+        if !state.enabled(action) {
+            // Esc with nothing to take back.
+            if action == Action::Deselect
+                && let Some(chrome) = &self.chrome
+            {
+                chrome.escape();
+            }
+            return;
+        }
+        match action {
+            Action::Close => {}
+            Action::Quit => self.after_saving(ctx, Pending::Close),
+            Action::New => self.after_saving(ctx, Pending::New),
+            Action::Open => {
+                if let Some(path) = self.dialogs.open() {
+                    self.after_saving(ctx, Pending::Open(path));
+                }
+            }
+            Action::Save => {
+                self.save();
+            }
+            Action::SaveAs => {
+                self.save_as();
+            }
+            Action::Undo => self.sheet.undo(ctx),
+            Action::Redo => self.sheet.redo(ctx),
+            Action::Shortcuts => self.shortcuts_open = !self.shortcuts_open,
+            Action::About => {
+                self.about_open = true;
+                self.bring_to_front(ctx, Overlay::About);
+            }
+            Action::Settings => {
+                self.settings_open = true;
+                self.bring_to_front(ctx, Overlay::Settings);
+            }
+            Action::ZoomIn => self.sheet.step_zoom(true),
+            Action::ZoomOut => self.sheet.step_zoom(false),
+            Action::ActualSize => self.sheet.set_zoom(1.0),
+            Action::Zoom(percent) => self.sheet.set_zoom(f32::from(percent) / 100.0),
+            Action::ToggleMenuBar => self.set_settings(Settings {
+                menu_bar: !self.options.settings.menu_bar,
+                ..self.options.settings.clone()
+            }),
+            Action::ShowMenu => self.show_menu(ctx),
+            Action::Deselect => self.sheet.deselect(ctx),
+            Action::ToggleTextMode => self.sheet.toggle_mode(ctx),
+            Action::EditGraphically | Action::EditAsText => {
+                let text = action == Action::EditAsText;
+                if self.sheet.text_mode() == Some(!text) {
+                    self.sheet.toggle_mode(ctx);
+                }
+            }
+            Action::ToggleGrid => self.set_settings(Settings {
+                grid: !self.options.settings.grid,
+                ..self.options.settings.clone()
+            }),
+            Action::TogglePalette => self.set_settings(Settings {
+                palette: !self.options.settings.palette,
+                ..self.options.settings.clone()
+            }),
+            Action::InsertPicture => {
+                if let Some(path) = self.dialogs.picture() {
+                    self.insert_picture(ctx, &path);
+                }
+            }
+        }
+    }
+
+    /// Puts the picture in the file at `path` on the page, or tells why it can't.
+    fn insert_picture(&mut self, ctx: &egui::Context, path: &Path) {
+        let inserted = std::fs::read(path)
+            .map_err(|e| e.to_string())
+            .and_then(|data| self.sheet.insert_picture(ctx, data, None));
+        if let Err(reason) = inserted {
+            self.notice = Some(format!("Cannot insert {}: {reason}", path.display()));
+        }
+    }
+
+    /// Whether a modal dialog is open (the question about unsaved changes, a notice),
+    /// which has the keys.
+    fn dialog_open(&self) -> bool {
+        self.question.is_some() || self.notice.is_some()
+    }
+
+    /// The actions of this frame's key presses. While a region's text has the keyboard,
+    /// only keys with ⌘ (Ctrl) act, and the text field doesn't see them (it would undo on
+    /// its own). Esc with a menu or popup open only closes it. While a window over the
+    /// worksheet is active, it has the keys without ⌘ (Ctrl), as the system's active window
+    /// does, but Esc (which closes it) and F10 (the menus'). A modal dialog has all keys.
+    fn key_actions(&self, ctx: &egui::Context) -> Vec<Action> {
+        if self.dialog_open() {
+            return Vec::new();
+        }
+        let text = ctx.text_edit_focused();
+        let window = self.windows.active().is_some();
+        let to_window = |action: Action, modifiers: egui::Modifiers| {
+            window && !modifiers.command && !matches!(action, Action::Deselect | Action::ShowMenu)
+        };
+        let popup = egui::Popup::is_any_open(ctx);
+        let mut actions = Vec::new();
+        ctx.input_mut(|i| {
+            i.events.retain(|event| {
+                let Event::Key {
+                    key,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } = *event
+                else {
+                    return true;
+                };
+                if text && !modifiers.command {
+                    return true;
+                }
+                let action = if self.menu_takes_keys() {
+                    self.keymap.egui_action(key, modifiers)
+                } else {
+                    self.keymap.action(key, modifiers)
+                }
+                .filter(|&a| !to_window(a, modifiers));
+                actions.extend(action);
+                !(text && action.is_some())
+            });
+        });
+        actions
+            .into_iter()
+            .filter(|&a| !(popup && a == Action::Deselect))
+            .collect()
+    }
+}
+
+impl eframe::App for App {
+    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        self.frame(ui);
+    }
+
+    /// Keeps the settings for the next run.
+    fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        self.options.settings.save(storage);
+    }
+}
+
+/// What the menus show: what can be done now, and the toggles' states.
+struct AppMenuState {
+    /// Whether a window over the worksheet is active, for Close to close it.
+    overlay: bool,
+    /// Whether the insertion point is shown or a region edited, for Esc to end it.
+    active: bool,
+    undo: bool,
+    redo: bool,
+    zoom: f32,
+    /// Whether the formula edited is in text mode; `None` while none is edited.
+    text_mode: Option<bool>,
+    palette: bool,
+    grid: bool,
+    menu_bar: bool,
+    /// Whether the toolbar has its menu button, for Show Menu to open.
+    menu_button: bool,
+}
+
+impl MenuState for AppMenuState {
+    fn enabled(&self, action: Action) -> bool {
+        match action {
+            Action::Close => self.overlay,
+            Action::Deselect => self.overlay || self.active,
+            Action::ShowMenu => self.menu_button,
+            Action::Undo => self.undo,
+            Action::Redo => self.redo,
+            Action::ZoomIn => self.zoom < ZOOMS[ZOOMS.len() - 1] - 1e-3,
+            Action::ZoomOut => self.zoom > ZOOMS[0] + 1e-3,
+            Action::ActualSize => (self.zoom - 1.0).abs() > 1e-3,
+            Action::ToggleTextMode | Action::EditGraphically | Action::EditAsText => {
+                self.text_mode.is_some()
+            }
+            _ => true,
+        }
+    }
+
+    fn checked(&self, action: Action) -> Option<bool> {
+        match action {
+            Action::ToggleMenuBar => Some(self.menu_bar),
+            Action::EditGraphically => Some(self.text_mode == Some(false)),
+            Action::EditAsText => Some(self.text_mode == Some(true)),
+            Action::TogglePalette => Some(self.palette),
+            Action::ToggleGrid => Some(self.grid),
+            _ => None,
+        }
+    }
+
+    fn zoom(&self) -> f32 {
+        self.zoom
+    }
+}
+
+/// Starts the window, with the worksheet in the file at `path` if there is one, and runs
+/// until it closes.
+pub fn run(path: Option<PathBuf>) -> Result<()> {
+    // macOS titles the app menu with the process name.
+    #[cfg(target_os = "macos")]
+    objc2_foundation::NSProcessInfo::processInfo()
+        .setProcessName(objc2_foundation::ns_string!(APP_NAME));
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title(APP_NAME)
+            .with_app_id("mathgui")
+            .with_inner_size([1100.0, 800.0])
+            .with_min_inner_size(MIN_WINDOW_SIZE)
+            // macOS: the title bar unified with the header bar egui draws.
+            .with_fullsize_content_view(cfg!(target_os = "macos"))
+            .with_titlebar_shown(!cfg!(target_os = "macos"))
+            .with_title_shown(!cfg!(target_os = "macos")),
+        ..Default::default()
+    };
+    let creator: eframe::AppCreator<'static> = Box::new(move |cc| {
+        let options = Options {
+            settings: Settings::load(cc.storage),
+            ..Options::default()
+        };
+        let native = options.menus == Menus::Native;
+        let mut app = App::new(&cc.egui_ctx, options);
+        app.follow_app_mode(AppMode::watch(&cc.egui_ctx));
+        // Without it, egui draws the menu bar.
+        if native {
+            match NativeMenu::attach(cc) {
+                Ok(menu) => app.set_native_menu(menu),
+                Err(error) => eprintln!("mathgui: no native menu bar: {error}"),
+            }
+        }
+        if let Some(chrome) = Chrome::attach() {
+            app.set_chrome(chrome);
+        }
+        app.start(&cc.egui_ctx);
+        if let Some(path) = &path {
+            app.open(path);
+        }
+        Ok(Box::new(app))
+    });
+    eframe::run_native(APP_NAME, options, creator)
+        .map_err(|e| anyhow::anyhow!("cannot open a window: {e}"))
+}
+
+/// Under System, whether the system's appearance is dark as AppKit tells it; `None` under
+/// a forced theme, while the menus still force one, and off macOS. egui's system theme is
+/// winit's report, which takes a theme forced on the menus for the system's and keeps it
+/// after (see [`crate::app_mode::appkit_dark`]).
+fn appkit_dark(theme: Theme) -> Option<bool> {
+    #[cfg(target_os = "macos")]
+    if theme == Theme::System {
+        return crate::app_mode::appkit_dark();
+    }
+    let _ = theme;
+    None
+}

@@ -1,0 +1,340 @@
+//! The editing tree of a formula, as the graphical editor changes it: a row of nodes, some
+//! of which (fractions, scripts, roots, parentheses) hold rows of their own. An empty row
+//! is a placeholder, shown as a box to fill. The language's parser reads the AST from it
+//! (M1); typing changes it, never the AST directly, so a formula can be incomplete while it
+//! is typed.
+//!
+//! The caret sits between two nodes of a row, at its start or at its end: a path of
+//! [`Step`]s from the formula's row down to the row it is in, and its offset there.
+//!
+//! [`Row::linear`] writes a tree as text mode's syntax, which the parser reads: that is how
+//! graphical mode's formulas get their meaning, and how the file keeps them.
+
+use crate::typeset::DEFINE;
+
+/// What an empty row is written as in text mode's syntax: a box the parser refuses.
+pub const PLACEHOLDER: char = '\u{25A0}';
+
+/// A sequence of nodes, laid out side by side.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Row {
+    pub nodes: Vec<Node>,
+}
+
+/// One part of a row.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Node {
+    /// A character: a letter or digit of a name or number, an operator or a punctuation mark.
+    Char(char),
+    /// A fraction: the numerator over the denominator.
+    Frac { num: Row, den: Row },
+    /// A superscript, raised after the node before it.
+    Sup(Row),
+    /// A subscript, lowered after the node before it: the literal subscript of a name
+    /// (`x_1`).
+    Sub(Row),
+    /// A square root over its row.
+    Sqrt(Row),
+    /// Parentheses around a row, as tall as it is.
+    Paren(Row),
+}
+
+impl Row {
+    pub fn new(nodes: Vec<Node>) -> Row {
+        Row { nodes }
+    }
+
+    /// A row of plain characters.
+    pub fn chars(text: &str) -> Row {
+        Row::new(text.chars().map(Node::Char).collect())
+    }
+
+    pub fn len(&self) -> usize {
+        self.nodes.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.nodes.is_empty()
+    }
+
+    /// The row at the end of `path`, if the path leads to one.
+    pub fn row_at(&self, path: &[Step]) -> Option<&Row> {
+        path.iter().try_fold(self, |row, step| {
+            row.nodes.get(step.node)?.child(step.child)
+        })
+    }
+
+    /// The row at the end of `path`, to change, if the path leads to one.
+    pub fn row_at_mut(&mut self, path: &[Step]) -> Option<&mut Row> {
+        path.iter().try_fold(self, |row, step| {
+            row.nodes.get_mut(step.node)?.child_mut(step.child)
+        })
+    }
+
+    /// The row as text mode's syntax: a fraction and its parts in parentheses, a superscript
+    /// after `^` in parentheses, a subscript after `_`, a root as `sqrt(…)`, a power of ten
+    /// after a cross (`1.5×10⁹`, as formulas are typeset) as an exponent (`1.5e9`), `≔` as
+    /// `:=`, and an empty row as [`PLACEHOLDER`]. Read by the parser, it means what the tree
+    /// shows.
+    pub fn linear(&self) -> String {
+        let mut text = String::new();
+        self.write_linear(&mut text);
+        text
+    }
+
+    fn write_linear(&self, text: &mut String) {
+        if self.is_empty() {
+            text.push(PLACEHOLDER);
+            return;
+        }
+        let nodes = &self.nodes;
+        let mut i = 0;
+        while i < nodes.len() {
+            match &nodes[i] {
+                Node::Char('\u{D7}') => {
+                    if let [Node::Char('1'), Node::Char('0'), Node::Sup(exponent), ..] =
+                        &nodes[i + 1..]
+                        && exponent
+                            .nodes
+                            .iter()
+                            .all(|n| matches!(n, Node::Char(c) if c.is_ascii_digit() || *c == '-'))
+                        && !exponent.is_empty()
+                    {
+                        text.push('e');
+                        exponent.write_linear(text);
+                        i += 4;
+                        continue;
+                    }
+                    text.push('*');
+                }
+                Node::Char(DEFINE) => text.push_str(":="),
+                Node::Char(c) => text.push(*c),
+                Node::Frac { num, den } => {
+                    text.push_str("((");
+                    num.write_linear(text);
+                    text.push_str(")/(");
+                    den.write_linear(text);
+                    text.push_str("))");
+                }
+                Node::Sup(row) => {
+                    text.push_str("^(");
+                    row.write_linear(text);
+                    text.push(')');
+                }
+                Node::Sub(row) => {
+                    text.push('_');
+                    row.write_linear(text);
+                    // `x_1 y` is two names; `x_1y` would be one.
+                    if matches!(nodes.get(i + 1), Some(Node::Char(c)) if c.is_alphanumeric() || *c == '_')
+                    {
+                        text.push(' ');
+                    }
+                }
+                Node::Sqrt(row) => {
+                    text.push_str("sqrt(");
+                    row.write_linear(text);
+                    text.push(')');
+                }
+                Node::Paren(row) => {
+                    text.push('(');
+                    row.write_linear(text);
+                    text.push(')');
+                }
+            }
+            i += 1;
+        }
+    }
+
+    /// Every caret position in the row and the rows inside it, in the order moving right
+    /// visits them.
+    pub fn carets(&self) -> Vec<Caret> {
+        let mut carets = Vec::new();
+        let mut caret = Some(Caret::start());
+        while let Some(c) = caret {
+            caret = c.right(self);
+            carets.push(c);
+        }
+        carets
+    }
+}
+
+impl Node {
+    /// How many rows the node holds.
+    pub fn child_count(&self) -> usize {
+        match self {
+            Node::Char(_) => 0,
+            Node::Frac { .. } => 2,
+            Node::Sup(_) | Node::Sub(_) | Node::Sqrt(_) | Node::Paren(_) => 1,
+        }
+    }
+
+    /// The node's row `index`, in the order the caret visits them.
+    pub fn child(&self, index: usize) -> Option<&Row> {
+        match (self, index) {
+            (Node::Frac { num, .. }, 0) => Some(num),
+            (Node::Frac { den, .. }, 1) => Some(den),
+            (Node::Sup(row) | Node::Sub(row) | Node::Sqrt(row) | Node::Paren(row), 0) => Some(row),
+            _ => None,
+        }
+    }
+
+    pub fn child_mut(&mut self, index: usize) -> Option<&mut Row> {
+        match (self, index) {
+            (Node::Frac { num, .. }, 0) => Some(num),
+            (Node::Frac { den, .. }, 1) => Some(den),
+            (Node::Sup(row) | Node::Sub(row) | Node::Sqrt(row) | Node::Paren(row), 0) => Some(row),
+            _ => None,
+        }
+    }
+}
+
+/// One step down from a row: into row `child` of its node `node`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Step {
+    pub node: usize,
+    pub child: usize,
+}
+
+/// A place between two nodes of a row: the row's path from the formula's, and the number
+/// of its nodes before the caret.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Caret {
+    pub path: Vec<Step>,
+    pub offset: usize,
+}
+
+impl Caret {
+    /// At the start of the formula.
+    pub fn start() -> Caret {
+        Caret::default()
+    }
+
+    /// At the end of the formula `root`.
+    pub fn end(root: &Row) -> Caret {
+        Caret {
+            path: Vec::new(),
+            offset: root.len(),
+        }
+    }
+
+    /// The caret one place to the right in `root`: past a character, into the first row of
+    /// a node that has rows, from the end of a row into the node's next row or past the
+    /// node. `None` at the end of the formula, or if the caret isn't in `root`.
+    pub fn right(&self, root: &Row) -> Option<Caret> {
+        let row = root.row_at(&self.path)?;
+        if let Some(node) = row.nodes.get(self.offset) {
+            return Some(if node.child_count() > 0 {
+                self.enter(0, 0)
+            } else {
+                Caret {
+                    offset: self.offset + 1,
+                    ..self.clone()
+                }
+            });
+        }
+        let (parent, step) = self.leave()?;
+        let node = root.row_at(&parent.path)?.nodes.get(step.node)?;
+        Some(if step.child + 1 < node.child_count() {
+            parent.enter(step.child + 1, 0)
+        } else {
+            Caret {
+                offset: step.node + 1,
+                ..parent
+            }
+        })
+    }
+
+    /// The caret one place to the left in `root`, the reverse of [`right`](Self::right).
+    /// `None` at the start of the formula, or if the caret isn't in `root`.
+    pub fn left(&self, root: &Row) -> Option<Caret> {
+        let row = root.row_at(&self.path)?;
+        if self.offset > 0 {
+            let before = row.nodes.get(self.offset - 1)?;
+            let count = before.child_count();
+            return Some(if count > 0 {
+                let caret = Caret {
+                    offset: self.offset - 1,
+                    ..self.clone()
+                };
+                let last = before.child(count - 1)?.len();
+                caret.enter(count - 1, last)
+            } else {
+                Caret {
+                    offset: self.offset - 1,
+                    ..self.clone()
+                }
+            });
+        }
+        let (parent, step) = self.leave()?;
+        if step.child > 0 {
+            let node = root.row_at(&parent.path)?.nodes.get(step.node)?;
+            let end = node.child(step.child - 1)?.len();
+            Some(parent.enter(step.child - 1, end))
+        } else {
+            Some(parent)
+        }
+    }
+
+    /// Into row `child` of the node after the caret, at `offset`.
+    fn enter(&self, child: usize, offset: usize) -> Caret {
+        let mut path = self.path.clone();
+        path.push(Step {
+            node: self.offset,
+            child,
+        });
+        Caret { path, offset }
+    }
+
+    /// The caret before the node whose row the caret is in, and the step into that row;
+    /// `None` in the formula's own row.
+    fn leave(&self) -> Option<(Caret, Step)> {
+        let mut path = self.path.clone();
+        let step = path.pop()?;
+        Some((
+            Caret {
+                path,
+                offset: step.node,
+            },
+            step,
+        ))
+    }
+
+    /// Puts `c` at the caret in `root` and moves the caret past it; whether it could.
+    pub fn insert(&mut self, root: &mut Row, c: char) -> bool {
+        let Some(row) = root.row_at_mut(&self.path) else {
+            return false;
+        };
+        if self.offset > row.len() {
+            return false;
+        }
+        row.nodes.insert(self.offset, Node::Char(c));
+        self.offset += 1;
+        true
+    }
+
+    /// Removes the character before the caret in `root`; before a node with rows, moves
+    /// into its last row instead, as the left arrow does. Whether anything changed.
+    pub fn backspace(&mut self, root: &mut Row) -> bool {
+        let Some(row) = root.row_at(&self.path) else {
+            return false;
+        };
+        match self.offset.checked_sub(1).and_then(|i| row.nodes.get(i)) {
+            Some(Node::Char(_)) => {
+                if let Some(row) = root.row_at_mut(&self.path) {
+                    row.nodes.remove(self.offset - 1);
+                    self.offset -= 1;
+                    return true;
+                }
+                false
+            }
+            Some(_) => match self.left(root) {
+                Some(caret) => {
+                    *self = caret;
+                    true
+                }
+                None => false,
+            },
+            None => false,
+        }
+    }
+}

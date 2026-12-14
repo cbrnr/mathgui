@@ -1,0 +1,25 @@
+# mathgui 1
+@text 72,40
+Definitions hold below them; functions see what is defined above them.
+@math 72,72
+g := 9.81
+@math 72,96
+h(t) := g*t^2/2
+@math 72,120
+h(2) =
+@math 300,120
+g := 1
+@math 72,144
+h(2) + g =
+@math 72,168
+area(w, l) := w*l
+@math 72,192
+area(3, 4) =
+@math 72,216
+v_0 := 2.5*m
+@math 72,240
+m := 4
+@math 72,264
+v_0 := 2.5*m
+@math 72,288
+v_0 =

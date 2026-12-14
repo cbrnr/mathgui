@@ -1,0 +1,353 @@
+//! Formulas laid out: where their parts go, and where the caret can be.
+
+use mathgui_core::rows::{Caret, Node, Row, Step};
+use mathgui_layout::{Item, MathFont, layout, layout_with_inset};
+use proptest::prelude::*;
+
+const SIZE: f32 = 20.0;
+
+/// `x^2/(1+y)=`: a fraction with a superscript in its numerator.
+fn sample() -> Row {
+    Row::new(vec![
+        Node::Frac {
+            num: Row::new(vec![Node::Char('x'), Node::Sup(Row::chars("2"))]),
+            den: Row::chars("1+y"),
+        },
+        Node::Char('='),
+    ])
+}
+
+fn glyphs(items: &[Item]) -> Vec<(char, f32, f32, f32)> {
+    items
+        .iter()
+        .filter_map(|item| match *item {
+            Item::Glyph {
+                c,
+                x,
+                baseline,
+                size,
+                ..
+            } => Some((c, x, baseline, size)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn glyph(items: &[Item], c: char) -> (f32, f32, f32) {
+    let (_, x, baseline, size) = glyphs(items)
+        .into_iter()
+        .find(|g| g.0 == c)
+        .unwrap_or_else(|| panic!("no glyph {c}"));
+    (x, baseline, size)
+}
+
+#[test]
+fn a_fraction_puts_its_numerator_above_the_bar_and_its_denominator_below() {
+    let font = MathFont::stix();
+    let formula = layout(&font, &sample(), SIZE);
+    let bar = formula
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::Rule(rect) => Some(*rect),
+            _ => None,
+        })
+        .expect("a fraction bar");
+    let (_, x_baseline, x_size) = glyph(&formula.items, '\u{1D465}');
+    let (_, one_baseline, _) = glyph(&formula.items, '1');
+    assert!(x_baseline < bar.top, "numerator above the bar");
+    assert!(one_baseline > bar.bottom, "denominator below it");
+    // The bar on the math axis, above the baseline.
+    assert!(bar.bottom < 0.0);
+    // Numerator and denominator at full size.
+    assert_eq!(x_size, SIZE);
+    // The equals sign after the fraction, on the baseline.
+    let (eq_x, eq_baseline, _) = glyph(&formula.items, '=');
+    assert_eq!(eq_baseline, 0.0);
+    assert!(eq_x > bar.right);
+    assert!(formula.ascent > -x_baseline && formula.descent > one_baseline);
+}
+
+#[test]
+fn a_superscript_is_smaller_and_raised() {
+    let font = MathFont::stix();
+    let formula = layout(&font, &sample(), SIZE);
+    let (x_x, x_baseline, _) = glyph(&formula.items, '\u{1D465}');
+    let (two_x, two_baseline, two_size) = glyph(&formula.items, '2');
+    assert!(two_size < SIZE);
+    assert!(two_baseline < x_baseline);
+    assert!(two_x > x_x);
+}
+
+#[test]
+fn an_empty_row_is_a_placeholder() {
+    let font = MathFont::stix();
+    let row = Row::new(vec![Node::Frac {
+        num: Row::chars("a"),
+        den: Row::default(),
+    }]);
+    let formula = layout(&font, &row, SIZE);
+    let placeholder = formula
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::Placeholder(rect) => Some(*rect),
+            _ => None,
+        })
+        .expect("a placeholder");
+    assert!(placeholder.top > 0.0, "in the denominator");
+}
+
+#[test]
+fn clicking_a_glyph_puts_the_caret_beside_it() {
+    let font = MathFont::stix();
+    let formula = layout(&font, &sample(), SIZE);
+    let (x, baseline, _) = glyph(&formula.items, '\u{1D466}');
+    // Just right of y's start, half way up: the place before it in the denominator.
+    let caret = formula.caret_at(x + 1.0, baseline - 4.0);
+    let denominator = vec![Step { node: 0, child: 1 }];
+    assert_eq!(
+        caret,
+        Some(Caret {
+            path: denominator,
+            offset: 2
+        })
+    );
+    // Far right of everything: the end of the formula.
+    assert_eq!(
+        formula.caret_at(formula.width + 50.0, 0.0),
+        Some(Caret::end(&sample()))
+    );
+}
+
+#[test]
+fn tall_contents_get_drawn_parentheses() {
+    let font = MathFont::stix();
+    let small = layout(&font, &Row::new(vec![Node::Paren(Row::chars("a"))]), SIZE);
+    assert_eq!(glyphs(&small.items).len(), 3);
+    let tall = Row::new(vec![Node::Paren(sample())]);
+    let tall = layout(&font, &tall, SIZE);
+    let arcs = tall
+        .items
+        .iter()
+        .filter(|item| matches!(item, Item::Path { .. }))
+        .count();
+    assert_eq!(arcs, 2);
+}
+
+/// `x_1^2`: the superscript goes above the subscript, the subscript below the baseline.
+#[test]
+fn a_superscript_after_a_subscript_goes_above_it() {
+    let font = MathFont::stix();
+    let row = Row::new(vec![
+        Node::Char('x'),
+        Node::Sub(Row::chars("1")),
+        Node::Sup(Row::chars("2")),
+    ]);
+    let formula = layout(&font, &row, SIZE);
+    let (one_x, one_baseline, one_size) = glyph(&formula.items, '1');
+    let (two_x, two_baseline, _) = glyph(&formula.items, '2');
+    assert!(one_size < SIZE);
+    assert!(one_baseline > 0.0, "subscript lowered");
+    assert!(two_baseline < 0.0, "superscript raised");
+    assert_eq!(one_x, two_x);
+}
+
+#[test]
+fn a_single_letter_is_italic_and_a_longer_name_upright() {
+    let font = MathFont::stix();
+    let formula = layout(&font, &Row::chars("sin+x+2y"), SIZE);
+    let shown: String = glyphs(&formula.items).iter().map(|g| g.0).collect();
+    assert_eq!(shown, "sin+\u{1D465}+2\u{1D466}");
+}
+
+#[test]
+fn a_unit_after_its_number_is_upright_and_a_thin_space_after_it() {
+    let font = MathFont::stix();
+    // 5 m/s² + m: the unit upright, the variable m in italic.
+    let row = Row::new(vec![
+        Node::Char('5'),
+        Node::Frac {
+            num: Row::chars("m"),
+            den: Row::new(vec![Node::Char('s'), Node::Sup(Row::chars("2"))]),
+        },
+        Node::Char('+'),
+        Node::Char('m'),
+    ]);
+    let formula = layout(&font, &row, SIZE);
+    let shown: String = glyphs(&formula.items).iter().map(|g| g.0).collect();
+    assert_eq!(shown, "5ms2+\u{1D45A}");
+    let x = |text: &str, c: char| glyph(&layout(&font, &Row::chars(text), SIZE).items, c).0;
+    let thin = 3.0 / 18.0 * SIZE;
+    assert!((x("5m", 'm') - x("5k", '\u{1D458}') - thin).abs() < 0.01);
+    // A degree sign alone follows its number closely.
+    assert!((x("5m", 'm') - x("5°", '°') - thin).abs() < 0.01);
+}
+
+#[test]
+fn an_inset_goes_between_a_node_and_what_follows() {
+    let font = MathFont::stix();
+    // v = km/h, with 50 set after the `=`.
+    let row = Row::new(vec![
+        Node::Char('v'),
+        Node::Char('='),
+        Node::Frac {
+            num: Row::chars("km"),
+            den: Row::chars("h"),
+        },
+    ]);
+    let plain = layout(&font, &row, SIZE);
+    let number = layout(&font, &Row::chars("50"), SIZE);
+    let inset = layout_with_inset(&font, &row, SIZE, 1, &number);
+    let shift = number.width + 3.0 / 18.0 * SIZE;
+    assert!((inset.width - plain.width - shift).abs() < 0.01);
+    // The inset's glyphs after the `=`, before the unit.
+    let shown: Vec<char> = glyphs(&inset.items).iter().map(|g| g.0).collect();
+    let inset_glyphs: Vec<char> = inset
+        .inset
+        .clone()
+        .map(|i| match inset.items[i] {
+            Item::Glyph { c, .. } => c,
+            _ => ' ',
+        })
+        .collect();
+    assert_eq!(inset_glyphs, ['5', '0']);
+    let (equals, _, _) = glyph(&inset.items, '=');
+    let (five, _, _) = glyph(&inset.items, '5');
+    let (k, _, _) = glyph(&inset.items, 'k');
+    assert!(equals < five && five < k, "{shown:?}");
+    // The caret's places after the `=` moved past it, those before stayed.
+    for (before, after) in plain.carets.iter().zip(&inset.carets) {
+        assert_eq!(before.caret, after.caret);
+        let moved = after.x - before.x;
+        let expected = if before.caret.path.is_empty() && before.caret.offset <= 1 {
+            0.0
+        } else {
+            shift
+        };
+        assert!((moved - expected).abs() < 0.01, "{:?}", before.caret);
+    }
+}
+
+#[test]
+fn a_sign_before_its_operand_has_no_space_around_it() {
+    let font = MathFont::stix();
+    let gap = |text: &str| {
+        let formula = layout(&font, &Row::chars(text), SIZE);
+        let (minus, _, _) = glyph(&formula.items, '\u{2212}');
+        let (one, _, _) = glyph(&formula.items, '1');
+        one - minus
+    };
+    // The same distance from the minus sign to the 1 at the start as after `(`, more
+    // after an operand.
+    assert_eq!(gap("-1"), gap("(-1"));
+    assert!(gap("a-1") > gap("-1"));
+}
+
+fn tree() -> impl Strategy<Value = Row> {
+    let leaf = prop::collection::vec(
+        prop::sample::select(vec!['a', '1', '+', '=', '-']).prop_map(Node::Char),
+        0..3,
+    )
+    .prop_map(Row::new);
+    leaf.prop_recursive(4, 40, 4, |inner| {
+        prop::collection::vec(
+            prop_oneof![
+                prop::sample::select(vec!['a', '1', '+', '=', '-']).prop_map(Node::Char),
+                (inner.clone(), inner.clone()).prop_map(|(num, den)| Node::Frac { num, den }),
+                inner.clone().prop_map(Node::Sup),
+                inner.clone().prop_map(Node::Sub),
+                inner.clone().prop_map(Node::Sqrt),
+                inner.prop_map(Node::Paren),
+            ],
+            0..4,
+        )
+        .prop_map(Row::new)
+    })
+}
+
+proptest! {
+    /// Every place of the caret has a stop, inside the formula's box.
+    #[test]
+    fn every_caret_place_has_a_stop(row in tree()) {
+        let font = MathFont::stix();
+        let formula = layout(&font, &row, SIZE);
+        let places = row.carets();
+        prop_assert_eq!(formula.carets.len(), places.len());
+        for caret in &places {
+            let Some(stop) = formula.stop(caret) else {
+                return Err(TestCaseError::fail(format!("no stop for {caret:?}")));
+            };
+            prop_assert!(stop.x >= 0.0 && stop.x <= formula.width + 1e-3);
+            prop_assert!(-stop.top <= formula.ascent + 1e-3);
+            prop_assert!(stop.bottom <= formula.descent + 1e-3);
+        }
+    }
+
+    /// Glyphs and rules stay inside the formula's box.
+    #[test]
+    fn items_stay_inside(row in tree()) {
+        let font = MathFont::stix();
+        let formula = layout(&font, &row, SIZE);
+        for item in &formula.items {
+            if let Item::Rule(rect) | Item::Placeholder(rect) = item {
+                prop_assert!(rect.left >= -1e-3 && rect.right <= formula.width + 1e-3);
+                prop_assert!(-rect.top <= formula.ascent + 1e-3);
+                prop_assert!(rect.bottom <= formula.descent + 1e-3);
+            }
+        }
+    }
+}
+
+fn at(path: &[(usize, usize)], offset: usize) -> Caret {
+    Caret {
+        path: path
+            .iter()
+            .map(|&(node, child)| Step { node, child })
+            .collect(),
+        offset,
+    }
+}
+
+#[test]
+fn up_and_down_move_between_numerator_and_denominator() {
+    let font = MathFont::stix();
+    let row = sample();
+    let formula = layout(&font, &row, SIZE);
+    // From the end of the denominator `1+y` up to the end of the numerator `x²`, the
+    // nearest place across.
+    let up = formula.vertical(&row, &at(&[(0, 1)], 3), true);
+    assert_eq!(up, Some(at(&[(0, 0)], 2)));
+    // From the start of the numerator, narrower and centered, down to after the `1`.
+    let down = formula.vertical(&row, &at(&[(0, 0)], 0), false);
+    assert_eq!(down, Some(at(&[(0, 1)], 1)));
+    // Out of the superscript, down, after it; up from the numerator, nowhere.
+    let out = formula.vertical(&row, &at(&[(0, 0), (1, 0)], 1), false);
+    assert_eq!(out, Some(at(&[(0, 0)], 2)));
+    assert_eq!(formula.vertical(&row, &at(&[(0, 0)], 1), true), None);
+    assert_eq!(formula.vertical(&row, &at(&[], 1), true), None);
+}
+
+#[test]
+fn each_row_has_a_box_around_what_it_holds() {
+    let font = MathFont::stix();
+    let formula = layout(&font, &sample(), SIZE);
+    let whole = formula.row_box(&[]).expect("the formula's row");
+    let num = formula
+        .row_box(&[Step { node: 0, child: 0 }])
+        .expect("numerator");
+    let den = formula
+        .row_box(&[Step { node: 0, child: 1 }])
+        .expect("denominator");
+    assert_eq!(whole.left, 0.0);
+    assert_eq!(whole.right, formula.width);
+    assert_eq!(
+        (whole.top, whole.bottom),
+        (-formula.ascent, formula.descent)
+    );
+    assert!(num.bottom <= den.top, "{num:?} above {den:?}");
+    for part in [num, den] {
+        assert!(whole.left <= part.left && part.right <= whole.right);
+        assert!(whole.top <= part.top && part.bottom <= whole.bottom);
+    }
+}

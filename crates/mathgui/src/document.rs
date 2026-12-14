@@ -1,0 +1,86 @@
+//! Worksheet files: reading and writing them, their names, and the dialogs that pick one.
+
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result};
+use mathgui_core::worksheet::Worksheet;
+
+/// The extension of worksheet files.
+pub const EXTENSION: &str = "mgw";
+
+/// The dialogs that ask for a file to open or a place to save to. The system's in the
+/// window ([`SystemDialogs`]); tests answer them themselves.
+pub trait FileDialogs {
+    /// The worksheet file to open; `None` if the dialog was canceled.
+    fn open(&mut self) -> Option<PathBuf>;
+    /// Where to save a worksheet, `name` the name suggested; `None` if canceled.
+    fn save(&mut self, name: &str) -> Option<PathBuf>;
+    /// The picture file to put on the page; `None` if the dialog was canceled.
+    fn picture(&mut self) -> Option<PathBuf>;
+}
+
+/// The system's file dialogs.
+pub struct SystemDialogs;
+
+impl FileDialogs for SystemDialogs {
+    fn open(&mut self) -> Option<PathBuf> {
+        rfd::FileDialog::new()
+            .add_filter("MathGUI Worksheet", &[EXTENSION])
+            .pick_file()
+    }
+
+    fn save(&mut self, name: &str) -> Option<PathBuf> {
+        rfd::FileDialog::new()
+            .add_filter("MathGUI Worksheet", &[EXTENSION])
+            .set_file_name(name)
+            .save_file()
+    }
+
+    fn picture(&mut self) -> Option<PathBuf> {
+        rfd::FileDialog::new()
+            .add_filter("Picture", PICTURE_EXTENSIONS)
+            .pick_file()
+    }
+}
+
+/// The extensions of the picture files a worksheet takes; a file's format is told by its
+/// contents (`Format::sniff`), not by its name.
+pub const PICTURE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "svg"];
+
+/// Reads the worksheet in the file at `path`.
+pub fn read(path: &Path) -> Result<Worksheet> {
+    let text =
+        std::fs::read_to_string(path).with_context(|| format!("cannot read {}", path.display()))?;
+    Worksheet::read(&text).with_context(|| format!("cannot open {}", path.display()))
+}
+
+/// Writes `worksheet` to the file at `path`: to a file beside it first, which then takes
+/// its place, so a failed write leaves the old file whole.
+pub fn write(path: &Path, worksheet: &Worksheet) -> Result<()> {
+    let mut temporary = path.as_os_str().to_owned();
+    temporary.push(".saving");
+    let temporary = PathBuf::from(temporary);
+    let written = std::fs::write(&temporary, worksheet.write())
+        .and_then(|()| std::fs::rename(&temporary, path));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&temporary);
+    }
+    written.with_context(|| format!("cannot save {}", path.display()))
+}
+
+/// `path` with the worksheet extension, if it has none.
+pub fn with_extension(path: PathBuf) -> PathBuf {
+    if path.extension().is_some() {
+        path
+    } else {
+        path.with_extension(EXTENSION)
+    }
+}
+
+/// What a worksheet is called in the title and dialogs: its file's name, or Untitled.
+pub fn name(path: Option<&Path>) -> String {
+    path.and_then(Path::file_name).map_or_else(
+        || "Untitled".to_owned(),
+        |n| n.to_string_lossy().into_owned(),
+    )
+}

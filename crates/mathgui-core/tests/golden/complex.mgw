@@ -1,0 +1,15 @@
+# mathgui 1
+@math 72,72
+z := 3 + 4i
+@math 72,96
+abs(z) =
+@math 72,120
+z^2 =
+@math 72,144
+sqrt(-9) =
+@math 72,168
+e^(1i*π) =
+@math 72,192
+arg(1 + 1i)*4 =
+@math 72,216
+ln(-e) =

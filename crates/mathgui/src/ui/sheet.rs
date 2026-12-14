@@ -1,0 +1,2039 @@
+//! The worksheet: a page with math, text and picture regions on it, typeset, edited
+//! graphically or as text, and their results, computed on a worker thread ([`Calculator`]).
+//!
+//! A region is shown typeset through the layout crate: a formula with its result after it
+//! (its number before the unit a formula asks for, `v = 50 km/h`), a text region formatted
+//! from its Markdown. A formula in graphical mode is edited as it is
+//! shown, with the structural editor ([`Editor`]): a caret in its tree of fractions,
+//! scripts and roots. A formula in text mode and a text region show their text while they
+//! have the keyboard, to edit. ⌘E switches the formula edited between the modes; new ones
+//! start in the mode the settings give. A formula edited shows no result, only what was
+//! typed, so no computed number looks like a typed one; an error shows below it.
+//!
+//! A click on the page's empty space puts the insertion point there, a cross; typing starts
+//! a math region at it, and `"` a text region. A click in a region puts the caret there.
+//! Return ends a region and puts the insertion point below it, past any region in the
+//! way; Shift+Return breaks a text region's line, and in a formula is Return too. Esc ends
+//! any region.
+//! A region left empty is removed. Dragging a region by its edge moves it, from one place
+//! on the grid to the next. A formula's or text's place is where its baseline begins,
+//! typeset or edited; a picture's is its left top corner. Every change can be undone.
+//!
+//! A picture comes from Insert → Picture…, a file dropped on the page or a picture pasted;
+//! it goes at the insertion point (a file dropped where it is dropped), at most as wide as
+//! the page. A click selects it: Delete removes it, the arrow keys move it. Dragging it
+//! moves it, and dragging its corner scales it, keeping its proportions.
+
+use std::collections::HashMap;
+
+use eframe::egui::text::{CCursor, CCursorRange};
+use eframe::egui::text_edit::TextEditState;
+use eframe::egui::{
+    self, Color32, CursorIcon, Event, FontId, Id, Key, Pos2, Rect, Sense, Stroke, StrokeKind,
+    TextEdit, Ui, Vec2, pos2, vec2,
+};
+use mathgui_core::ast::Statement;
+use mathgui_core::editor::Editor;
+use mathgui_core::history::History;
+use mathgui_core::parse::parse;
+use mathgui_core::rows::{Caret, Node, Row};
+use mathgui_core::typeset::ImaginaryUnit;
+use mathgui_core::worksheet::{Content, Outcome, Picture, Region, Worksheet};
+use mathgui_core::{markdown, typeset};
+use mathgui_layout::{Fonts, Formula, Item, Text, layout, layout_text, layout_with_inset};
+
+use crate::calc::Calculator;
+use crate::settings::FormulaMode;
+use crate::ui::fonts::face_family;
+use crate::ui::palette::{Insert, Target};
+use crate::ui::picture::{self, Pictures};
+use crate::ui::theme;
+
+/// The size of formulas and text at 100 %, in points.
+pub const FONT_SIZE: f32 = 15.0;
+
+/// The page's size at 100 %: A4 at 96 points per inch. A worksheet longer than a page goes
+/// on to more, below it.
+pub const PAGE: Vec2 = vec2(794.0, 1123.0);
+
+/// The grid regions snap to, in points.
+pub const GRID: f32 = 8.0;
+
+/// The least distance between the grid's lines on the screen, in points.
+const GRID_SPACING: f32 = 6.0;
+
+/// The zoom factors View → Zoom In and Zoom Out step through.
+pub const ZOOMS: [f32; 11] = [0.5, 0.67, 0.75, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 3.0];
+
+/// The room around the page, in points.
+const MARGIN: f32 = 24.0;
+
+/// The edge around a region's text where a drag moves the region, in points at 100 %.
+const EDGE: f32 = 4.0;
+
+/// The least width of a region's text, so that an empty one can be clicked, at 100 %.
+const MIN_WIDTH: f32 = 12.0;
+
+/// The side of the square at a picture's corner that scales it, on screen.
+const CORNER: f32 = 9.0;
+
+/// Where a region goes with no insertion point on an empty page: its left, and its top.
+const START: f32 = 72.0;
+
+/// What undo goes back to: the worksheet and its regions' ids, which keep the keyboard in a
+/// region whose index changes.
+#[derive(Clone, Debug, PartialEq)]
+struct State {
+    worksheet: Worksheet,
+    /// One per region, never used twice.
+    ids: Vec<u64>,
+}
+
+/// What a region shows after its text.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Shown {
+    /// Nothing: a definition, a text region, or no result yet.
+    Nothing,
+    /// The value of a formula `expr =`, as results show it.
+    Value(String),
+    /// Why the formula fails.
+    Error(String),
+}
+
+pub struct Sheet {
+    state: State,
+    history: History<State>,
+    calculator: Calculator,
+    /// The next region's id.
+    next_id: u64,
+    zoom: f32,
+    /// Whether the page shows the grid.
+    grid: bool,
+    /// The letter the imaginary unit is shown as.
+    imaginary: ImaginaryUnit,
+    /// Where typing starts a region, on the page in points at 100 %.
+    point: Option<Pos2>,
+    /// The region whose text has the keyboard (its id), and the group its typing is undone
+    /// in.
+    editing: Option<(u64, u64)>,
+    /// The last undo group given out.
+    group: u64,
+    /// The region Return ended this frame, for the insertion point to go below it.
+    returned: Option<u64>,
+    /// The region being dragged.
+    dragging: Option<Dragging>,
+    /// The page's left top corner where it was last drawn.
+    page_at: Pos2,
+    /// Where each region's text was last drawn, by id.
+    drawn: Vec<(u64, Rect)>,
+    /// How far each region reaches on screen, by id: where it was drawn, and for one edited
+    /// where it reaches typeset too, for regions below to make room for either.
+    extents: Vec<(u64, Rect)>,
+    /// What formulas and text are measured with.
+    fonts: Fonts,
+    /// The structural editor of the region edited in graphical mode.
+    editor: Option<Editor>,
+    /// How new formulas are edited.
+    mode: FormulaMode,
+    /// The formulas switched to the other mode, by id.
+    modes: HashMap<u64, FormulaMode>,
+    /// The trees graphical mode made, by region id and the text they were written as: a
+    /// formula whose text doesn't parse comes back as the tree it was.
+    trees: HashMap<(u64, String), Row>,
+    /// A region clicked this frame (its id), and for a formula in graphical mode the caret's
+    /// place there.
+    clicked: Option<(u64, Option<Caret>)>,
+    /// Regions whose graphical editing ended this frame, and the undo group of their typing.
+    ended: Vec<(u64, u64)>,
+    /// Where the worksheet is on screen: a press outside it (on the toolbar, the palette,
+    /// the menus) leaves the keyboard with the text field that has it.
+    area: Rect,
+    /// How far the worksheet was scrolled when last shown.
+    scrolled: Vec2,
+    /// Whether the middle mouse button, pressed on the worksheet, is panning it.
+    panning: bool,
+    /// The pictures' textures.
+    pictures: Pictures,
+    /// The picture selected (its id), for Delete and the arrow keys.
+    selected: Option<u64>,
+    /// The picture being scaled by its corner (its id), the state before, and its size
+    /// then.
+    scaling: Option<(u64, State, Vec2)>,
+    /// Why a picture dropped or pasted wasn't put on the page, until the window shows it.
+    notice: Option<String>,
+}
+
+impl Sheet {
+    /// An empty worksheet, evaluated by a worker that wakes `ctx`.
+    pub fn new(ctx: &egui::Context) -> Sheet {
+        let mut sheet = Sheet {
+            state: State {
+                worksheet: Worksheet::default(),
+                ids: Vec::new(),
+            },
+            history: History::new(),
+            calculator: Calculator::new(ctx),
+            next_id: 0,
+            zoom: 1.0,
+            grid: false,
+            imaginary: ImaginaryUnit::I,
+            point: None,
+            editing: None,
+            group: 0,
+            returned: None,
+            dragging: None,
+            page_at: Pos2::ZERO,
+            drawn: Vec::new(),
+            extents: Vec::new(),
+            fonts: Fonts::embedded(),
+            editor: None,
+            mode: FormulaMode::default(),
+            modes: HashMap::new(),
+            trees: HashMap::new(),
+            clicked: None,
+            ended: Vec::new(),
+            area: Rect::NOTHING,
+            scrolled: Vec2::ZERO,
+            panning: false,
+            pictures: Pictures::default(),
+            selected: None,
+            scaling: None,
+            notice: None,
+        };
+        sheet.set_worksheet(Worksheet::default());
+        sheet
+    }
+
+    /// What formulas and text are measured with.
+    pub fn fonts(&self) -> &Fonts {
+        &self.fonts
+    }
+
+    pub fn worksheet(&self) -> &Worksheet {
+        &self.state.worksheet
+    }
+
+    /// Puts `worksheet` in place of the one shown (a file opened, a new one), with nothing to
+    /// undo.
+    pub fn set_worksheet(&mut self, worksheet: Worksheet) {
+        let ids = (0..worksheet.regions.len())
+            .map(|_| self.new_id())
+            .collect();
+        self.state = State { worksheet, ids };
+        self.history.clear();
+        self.point = None;
+        self.editing = None;
+        self.editor = None;
+        self.modes.clear();
+        self.trees.clear();
+        self.dragging = None;
+        self.scaling = None;
+        self.selected = None;
+        self.changed();
+    }
+
+    /// The picture selected, by its index.
+    pub fn selected(&self) -> Option<usize> {
+        self.selected.and_then(|id| self.index(id))
+    }
+
+    /// Why a picture dropped or pasted wasn't put on the page, once.
+    pub fn take_notice(&mut self) -> Option<String> {
+        self.notice.take()
+    }
+
+    /// Puts the picture in a file's `data` on the page, selected: at `at` (on the page in
+    /// points at 100 %), or at the insertion point, or below the regions. Why not, if it
+    /// can't be read.
+    pub fn insert_picture(
+        &mut self,
+        ctx: &egui::Context,
+        data: Vec<u8>,
+        at: Option<Pos2>,
+    ) -> Result<(), String> {
+        let picture = picture::read(data)?;
+        self.place_picture(ctx, picture, at);
+        Ok(())
+    }
+
+    /// Puts `picture` on the page as [`Sheet::insert_picture`] does, scaled down to fit the
+    /// page's width from where it goes.
+    fn place_picture(&mut self, ctx: &egui::Context, mut picture: Picture, at: Option<Pos2>) {
+        let at = at.or(self.point).unwrap_or_else(|| self.free_place());
+        let room = (PAGE.x - at.x - GRID).max(8.0 * GRID);
+        if picture.width > room {
+            picture.height *= room / picture.width;
+            picture.width = room;
+        }
+        self.deselect(ctx);
+        let id = self.new_id();
+        self.change(None, |state| {
+            state.worksheet.regions.push(Region {
+                x: at.x,
+                y: at.y,
+                content: Content::Picture(picture),
+            });
+            state.ids.push(id);
+        });
+        self.selected = Some(id);
+    }
+
+    /// A place below every region, at the page's left; near its top on an empty page.
+    fn free_place(&self) -> Pos2 {
+        let bottom = self
+            .extents
+            .iter()
+            .map(|(_, r)| (r.bottom() - self.page_at.y) / self.zoom + EDGE + GRID)
+            .fold(START - GRID, f32::max);
+        snap(pos2(START, bottom.max(START)))
+    }
+
+    /// How new formulas are edited.
+    pub fn set_mode(&mut self, mode: FormulaMode) {
+        self.mode = mode;
+    }
+
+    /// Whether the page shows the grid regions snap to.
+    pub fn set_grid(&mut self, grid: bool) {
+        self.grid = grid;
+    }
+
+    /// The letter formulas and results show the imaginary unit as.
+    pub fn set_imaginary(&mut self, imaginary: ImaginaryUnit) {
+        self.imaginary = imaginary;
+    }
+
+    /// How the formula `id` is edited.
+    fn mode_of(&self, id: u64) -> FormulaMode {
+        self.modes.get(&id).copied().unwrap_or(self.mode)
+    }
+
+    /// The structural editor of the formula edited in graphical mode.
+    pub fn editor(&self) -> Option<&Editor> {
+        self.editor.as_ref()
+    }
+
+    /// Whether the formula edited is in text mode; `None` while no formula is edited.
+    pub fn text_mode(&self) -> Option<bool> {
+        let index = self.editing()?;
+        matches!(
+            self.state.worksheet.regions[index].content,
+            Content::Math(_)
+        )
+        .then_some(self.editor.is_none())
+    }
+
+    /// The tree formula `id` is shown and edited as: its statement typeset if its text
+    /// parses; otherwise the tree graphical mode made for the text, or its characters.
+    fn rows_for(&self, id: u64, text: &str) -> Row {
+        if parse(text).is_ok() {
+            return typeset::formula(text, self.imaginary);
+        }
+        self.trees
+            .get(&(id, text.to_owned()))
+            .cloned()
+            .unwrap_or_else(|| typeset::formula(text, self.imaginary))
+    }
+
+    /// Switches the formula edited between graphical mode and text mode, the caret at its
+    /// end.
+    pub fn toggle_mode(&mut self, ctx: &egui::Context) {
+        let Some((id, _)) = self.editing else {
+            return;
+        };
+        let Some(index) = self.index(id) else {
+            return;
+        };
+        let Content::Math(text) = &self.state.worksheet.regions[index].content else {
+            return;
+        };
+        if self.editor.take().is_some() {
+            self.modes.insert(id, FormulaMode::Text);
+            ctx.memory_mut(|m| m.request_focus(editor_id(id)));
+            caret_to(ctx, editor_id(id), text.chars().count());
+        } else {
+            self.modes.insert(id, FormulaMode::Graphical);
+            ctx.memory_mut(|m| m.surrender_focus(editor_id(id)));
+            self.editor = Some(Editor::new(self.rows_for(id, text)));
+        }
+    }
+
+    /// Starts editing formula `id` in graphical mode, the caret at `caret` or at the end.
+    fn start_graphical(&mut self, id: u64, caret: Option<Caret>) {
+        let Some(index) = self.index(id) else {
+            return;
+        };
+        let mut editor = Editor::new(self.rows_for(id, text(&self.state.worksheet.regions[index])));
+        if let Some(caret) = caret {
+            editor.set_caret(caret);
+        }
+        if self.editing.is_none_or(|(i, _)| i != id) {
+            self.group += 1;
+            self.editing = Some((id, self.group));
+        }
+        self.editor = Some(editor);
+        self.point = None;
+    }
+
+    /// Ends the graphical editing of a formula: its id and the undo group of its typing.
+    fn end_graphical(&mut self) -> Option<(u64, u64)> {
+        self.editor.take()?;
+        self.editing.take()
+    }
+
+    /// Writes the graphical editor's tree into its region, as part of its typing.
+    fn store_editor(&mut self) {
+        let (Some((id, group)), Some(editor)) = (self.editing, &self.editor) else {
+            return;
+        };
+        let Some(index) = self.index(id) else {
+            return;
+        };
+        let root = editor.root().clone();
+        let text = formula_text(&root);
+        self.trees.insert((id, text.clone()), root);
+        self.change(Some(group), |state| {
+            state.worksheet.regions[index].content = Content::Math(text);
+        });
+    }
+
+    /// What has the keyboard, for the palette.
+    pub fn palette_target(&self) -> Target {
+        if self.editor.is_some() {
+            return Target::Graphical;
+        }
+        match self
+            .editing()
+            .map(|i| &self.state.worksheet.regions[i].content)
+        {
+            Some(Content::Math(_)) => Target::FormulaText,
+            Some(Content::Text(_)) => Target::Text,
+            None if self.point.is_some() => Target::Point,
+            Some(Content::Picture(_)) | None => Target::None,
+        }
+    }
+
+    /// Puts in what a palette button does: its keys typed into the formula edited
+    /// graphically, its text into the one edited as text or a text region (not a
+    /// structure), in place of the selection; at the insertion point, a formula started
+    /// with it.
+    pub fn palette(&mut self, ctx: &egui::Context, insert: Insert) {
+        if let Some(editor) = &mut self.editor {
+            editor.type_text(insert.keys);
+            self.store_editor();
+        } else if let Some((id, group)) = self.editing {
+            self.insert_text(ctx, id, group, insert);
+        } else if let Some(point) = self.point {
+            match self.mode {
+                FormulaMode::Graphical => self.start_at(ctx, point, insert.keys),
+                FormulaMode::Text => {
+                    let text = insert.text.trim_start();
+                    self.start_at(ctx, point, text);
+                    if let Some((id, _)) = self.editing {
+                        caret_to(ctx, editor_id(id), text.chars().count() - insert.back);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Inserts `insert`'s text into the text field of region `id` at its caret, in place of
+    /// its selection, as part of the typing of `group`; the caret after it, `back`
+    /// characters before its end. `=` goes at the formula's end.
+    fn insert_text(&mut self, ctx: &egui::Context, id: u64, group: u64, insert: Insert) {
+        let Some(index) = self.index(id) else {
+            return;
+        };
+        let region = &self.state.worksheet.regions[index];
+        let math = matches!(region.content, Content::Math(_));
+        if !math && insert.structure {
+            return;
+        }
+        let old = text(region);
+        let chars = old.chars().count();
+        // Evaluating is the whole formula's: `=` goes at its end, as in graphical mode.
+        let evaluate = math && insert.keys == "=";
+        if evaluate && old.trim_end().ends_with('=') {
+            return;
+        }
+        let (start, end) = TextEditState::load(ctx, editor_id(id))
+            .and_then(|state| state.cursor.char_range())
+            .filter(|_| !evaluate)
+            .map_or((chars, chars), |r| {
+                let (a, b): (usize, usize) = (r.primary.index.into(), r.secondary.index.into());
+                (a.min(b).min(chars), a.max(b).min(chars))
+            });
+        let byte = |c: usize| old.char_indices().nth(c).map_or(old.len(), |(b, _)| b);
+        let new = format!(
+            "{}{}{}",
+            &old[..byte(start)],
+            insert.text,
+            &old[byte(end)..]
+        );
+        let content = if math {
+            Content::Math(new)
+        } else {
+            Content::Text(new)
+        };
+        self.change(Some(group), |state| {
+            state.worksheet.regions[index].content = content;
+        });
+        ctx.memory_mut(|m| m.request_focus(editor_id(id)));
+        let caret = start + insert.text.chars().count() - insert.back;
+        caret_to(ctx, editor_id(id), caret);
+    }
+
+    fn new_id(&mut self) -> u64 {
+        self.next_id += 1;
+        self.next_id
+    }
+
+    /// The insertion point, on the page in points at 100 %.
+    pub fn point(&self) -> Option<Pos2> {
+        self.point
+    }
+
+    /// The index of the region whose text has the keyboard.
+    pub fn editing(&self) -> Option<usize> {
+        self.editing.and_then(|(id, _)| self.index(id))
+    }
+
+    /// Whether the insertion point is shown, a region is edited or a picture selected, for
+    /// Esc to end it.
+    pub fn active(&self) -> bool {
+        self.point.is_some() || self.editing.is_some() || self.selected.is_some()
+    }
+
+    /// Takes away the insertion point, the keyboard from a region and the selection from a
+    /// picture.
+    pub fn deselect(&mut self, ctx: &egui::Context) {
+        self.point = None;
+        self.selected = None;
+        if let Some((id, group)) = self.end_graphical() {
+            self.remove_if_empty(id, group);
+        }
+        if let Some((id, _)) = self.editing {
+            ctx.memory_mut(|m| m.surrender_focus(editor_id(id)));
+        }
+    }
+
+    fn index(&self, id: u64) -> Option<usize> {
+        self.state.ids.iter().position(|&i| i == id)
+    }
+
+    pub fn zoom(&self) -> f32 {
+        self.zoom
+    }
+
+    /// The next zoom factor in `ZOOMS` above (`up`) or below the current one.
+    pub fn step_zoom(&mut self, up: bool) {
+        let next = if up {
+            ZOOMS.iter().find(|&&z| z > self.zoom + 1e-3)
+        } else {
+            ZOOMS.iter().rev().find(|&&z| z < self.zoom - 1e-3)
+        };
+        if let Some(&zoom) = next {
+            self.set_zoom(zoom);
+        }
+    }
+
+    pub fn set_zoom(&mut self, zoom: f32) {
+        self.zoom = zoom.clamp(ZOOMS[0], ZOOMS[ZOOMS.len() - 1]);
+    }
+
+    /// Where a place on the page, in points at 100 %, was last shown on screen.
+    pub fn on_screen(&self, at: Pos2) -> Pos2 {
+        self.page_at + at.to_vec2() * self.zoom
+    }
+
+    /// Where region `index`'s text was last drawn on screen.
+    pub fn region_rect(&self, index: usize) -> Option<Rect> {
+        let id = *self.state.ids.get(index)?;
+        self.drawn.iter().find(|(i, _)| *i == id).map(|(_, r)| *r)
+    }
+
+    pub fn can_undo(&self) -> bool {
+        self.history.can_undo()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        self.history.can_redo()
+    }
+
+    pub fn undo(&mut self, ctx: &egui::Context) {
+        if let Some(before) = self.history.undo(self.state.clone()) {
+            self.restore(ctx, before);
+        }
+    }
+
+    pub fn redo(&mut self, ctx: &egui::Context) {
+        if let Some(after) = self.history.redo(self.state.clone()) {
+            self.restore(ctx, after);
+        }
+    }
+
+    /// Goes back or forth to `state`. The region being edited keeps the keyboard if it is
+    /// still there, the caret at the end of its text.
+    fn restore(&mut self, ctx: &egui::Context, state: State) {
+        self.state = state;
+        self.dragging = None;
+        self.scaling = None;
+        self.selected = self.selected.filter(|&id| self.index(id).is_some());
+        if let Some((id, _)) = self.editing {
+            match self.index(id) {
+                Some(index) if self.editor.is_some() => {
+                    let rows = self.rows_for(id, text(&self.state.worksheet.regions[index]));
+                    self.editor = Some(Editor::new(rows));
+                }
+                Some(index) => {
+                    let chars = text(&self.state.worksheet.regions[index]).chars().count();
+                    caret_to(ctx, editor_id(id), chars);
+                }
+                None => {
+                    ctx.memory_mut(|m| m.surrender_focus(editor_id(id)));
+                    self.editing = None;
+                    self.editor = None;
+                }
+            }
+        }
+        self.changed();
+    }
+
+    /// Makes a change with `change`, which undo takes back, joining the last change of the
+    /// same `group`.
+    fn change(&mut self, group: Option<u64>, change: impl FnOnce(&mut State)) {
+        let before = self.state.clone();
+        change(&mut self.state);
+        if self.state != before {
+            self.history.record(before, group);
+            self.changed();
+        }
+    }
+
+    /// Sends the worksheet to be evaluated again.
+    fn changed(&mut self) {
+        self.calculator.request(self.state.worksheet.clone());
+    }
+
+    /// Whether the results shown are those of the worksheet as it is.
+    pub fn calculated(&self) -> bool {
+        self.calculator.done()
+    }
+
+    /// What region `index` shows after its text, from the newest results: none for a
+    /// region whose text changed since.
+    pub fn shown(&self, index: usize) -> Shown {
+        let Some(outcome) = self.outcome(index) else {
+            return Shown::Nothing;
+        };
+        match (&outcome.result, outcome.shown()) {
+            (Err(message), _) => Shown::Error(message.clone()),
+            (_, Some(value)) => Shown::Value(value),
+            (_, None) => Shown::Nothing,
+        }
+    }
+
+    fn outcome(&self, index: usize) -> Option<&Outcome> {
+        let results = self.calculator.latest()?;
+        let content = &self.state.worksheet.regions.get(index)?.content;
+        if results.worksheet.regions.get(index).map(|r| &r.content) != Some(content) {
+            return None;
+        }
+        results.outcomes.iter().find(|o| o.region == index)
+    }
+
+    /// Draws the page and the regions in what is left of `ui`, scrolling where they don't
+    /// fit, and lets the mouse and keys edit them. Without `keys`, which another window has,
+    /// this frame's keys are left alone.
+    pub fn show(&mut self, ui: &mut Ui, keys: bool) {
+        self.calculator.poll();
+        self.area = ui.max_rect();
+        if keys && !ui.ctx().text_edit_focused() {
+            if self.editor.is_some() {
+                self.editor_keys(ui.ctx());
+            } else {
+                self.pasted_pictures(ui.ctx());
+                if self.selected.is_some() {
+                    self.picture_keys(ui.ctx());
+                } else {
+                    self.point_keys(ui.ctx());
+                }
+            }
+        }
+        let bottom = self
+            .state
+            .worksheet
+            .regions
+            .iter()
+            .map(|r| r.y)
+            .fold(0.0, f32::max);
+        // A page more once regions come near the last one's end.
+        let pages = ((bottom + PAGE.y / 4.0) / PAGE.y).ceil().max(1.0);
+        let zoomed = if keys { self.wheel_zoom(ui) } else { None };
+        let scroll_to = zoomed.or_else(|| self.pan(ui));
+        let zoom = self.zoom;
+        let mut scroll = egui::ScrollArea::both().auto_shrink([false, false]);
+        if let Some(offset) = scroll_to {
+            scroll = scroll.scroll_offset(offset);
+        }
+        let shown = scroll.show(ui, |ui| {
+            let page_size = vec2(PAGE.x, PAGE.y * pages) * zoom;
+            let width = ui.available_width().max(page_size.x + 2.0 * MARGIN);
+            let (rect, response) =
+                ui.allocate_exact_size(vec2(width, page_size.y + 2.0 * MARGIN), Sense::click());
+            let page = Rect::from_min_size(
+                pos2(rect.center().x - page_size.x / 2.0, rect.top() + MARGIN),
+                page_size,
+            );
+            self.page_at = page.min;
+            let colors = Colors::new(ui.ctx());
+            draw_page(ui.painter(), page, pages as usize, zoom, &colors);
+            if self.grid {
+                draw_grid(ui.painter(), page, zoom, colors.grid);
+            }
+            // Files dragged over the window go on the page.
+            if ui.ctx().input(|i| !i.raw.hovered_files.is_empty()) {
+                ui.painter().rect_stroke(
+                    page,
+                    2.0,
+                    Stroke::new(2.0, colors.active),
+                    StrokeKind::Inside,
+                );
+            }
+            let on_page = |at: Pos2| {
+                let on_page = ((at - page.min) / zoom).to_pos2();
+                page.contains(at)
+                    .then(|| snap(on_page.clamp(Pos2::ZERO, (page_size / zoom).to_pos2())))
+            };
+            if response.clicked()
+                && let Some(at) = response.interact_pointer_pos()
+            {
+                self.point = on_page(at);
+                self.selected = None;
+                let ended = self.end_graphical();
+                self.ended.extend(ended);
+            }
+            self.drawn.clear();
+            self.extents.clear();
+            let mut left = Vec::new();
+            for index in 0..self.state.worksheet.regions.len() {
+                if let Some(group) = self.region(ui, index, &colors) {
+                    left.push((self.state.ids[index], group));
+                }
+            }
+            // Once every region has its place this frame, to find room below.
+            if let Some(index) = self.returned.take().and_then(|id| self.index(id)) {
+                self.point = Some(self.room_below(index));
+            }
+            if let Some((id, caret)) = self.clicked.take() {
+                self.edit(ui.ctx(), id, caret);
+            }
+            let ended = std::mem::take(&mut self.ended);
+            for (id, group) in left.into_iter().chain(ended) {
+                self.remove_if_empty(id, group);
+            }
+            if let Some(point) = self.point {
+                draw_point(ui.painter(), self.on_screen(point), zoom, colors.point);
+            }
+            self.pictures.forget_unused();
+            let dropped = ui.ctx().input(|i| {
+                let at = i.pointer.latest_pos().and_then(on_page);
+                (at, i.raw.dropped_files.clone())
+            });
+            if !dropped.1.is_empty() {
+                self.drop_files(ui.ctx(), dropped.0, dropped.1);
+            }
+        });
+        self.scrolled = shown.state.clamped_offset();
+    }
+
+    /// Pans the worksheet with a drag of the middle mouse button that began on it, as CAD
+    /// programs do: where it must scroll to for that, if the pointer moved. A drag of the
+    /// left button on the page's empty space is left for selecting regions.
+    fn pan(&mut self, ui: &Ui) -> Option<Vec2> {
+        let middle = egui::PointerButton::Middle;
+        let (pressed, down, delta, at) = ui.ctx().input(|i| {
+            let p = &i.pointer;
+            (
+                p.button_pressed(middle),
+                p.button_down(middle),
+                p.delta(),
+                p.interact_pos(),
+            )
+        });
+        if pressed && at.is_some_and(|at| self.area.contains(at)) {
+            self.panning = true;
+        }
+        if !down {
+            self.panning = false;
+        }
+        if !self.panning {
+            return None;
+        }
+        ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+        (delta != Vec2::ZERO).then(|| (self.scrolled - delta).max(Vec2::ZERO))
+    }
+
+    /// Zooms with ⌘ (Ctrl) and the mouse wheel, or a pinch on a trackpad, over the
+    /// worksheet in `ui`: the place on the page under the pointer stays under it. Where the
+    /// worksheet must scroll to for that, if the zoom changed.
+    fn wheel_zoom(&mut self, ui: &Ui) -> Option<Vec2> {
+        let area = ui.max_rect();
+        let (delta, pointer) = ui.ctx().input(|i| (i.zoom_delta(), i.pointer.hover_pos()));
+        let pointer = pointer.filter(|p| area.contains(*p))?;
+        if delta == 1.0 {
+            return None;
+        }
+        let before = self.zoom;
+        let under = (pointer - self.page_at) / before;
+        self.set_zoom(before * delta);
+        if self.zoom == before {
+            return None;
+        }
+        // The page as `show` lays it out: centered across the content, below a margin.
+        let page = PAGE.x * self.zoom;
+        let width = area.width().max(page + 2.0 * MARGIN);
+        let left = area.left() + (width - page) / 2.0;
+        let top = area.top() + MARGIN;
+        Some((pos2(left, top) + under * self.zoom - pointer).max(Vec2::ZERO))
+    }
+
+    /// Puts the picture files dropped at `at` on the page, each below the one before. The
+    /// files that can't be read are named in a notice.
+    fn drop_files(
+        &mut self,
+        ctx: &egui::Context,
+        at: Option<Pos2>,
+        files: Vec<egui::DroppedFileHandle>,
+    ) {
+        let mut at = at;
+        let mut failed = Vec::new();
+        for file in files {
+            let name = file.path().file_name().map_or_else(
+                || file.path().display().to_string(),
+                |n| n.to_string_lossy().into_owned(),
+            );
+            match file
+                .bytes()
+                .and_then(|data| self.insert_picture(ctx, data, at))
+            {
+                Ok(()) => {
+                    at = self.selected().and_then(|index| {
+                        let region = &self.state.worksheet.regions[index];
+                        let Content::Picture(picture) = &region.content else {
+                            return None;
+                        };
+                        Some(snap(pos2(region.x, region.y + picture.height + GRID)))
+                    });
+                }
+                Err(reason) => failed.push(format!("{name}: {reason}")),
+            }
+        }
+        if !failed.is_empty() {
+            self.notice = Some(format!("Cannot insert {}", failed.join("; ")));
+        }
+    }
+
+    /// Pictures pasted go on the page, at the insertion point or below the regions.
+    fn pasted_pictures(&mut self, ctx: &egui::Context) {
+        let mut images = Vec::new();
+        ctx.input_mut(|i| {
+            i.events.retain(|event| match event {
+                Event::PasteImage(image) => {
+                    images.push(image.clone());
+                    false
+                }
+                _ => true,
+            });
+        });
+        for image in images {
+            match picture::pasted(&image, ctx.pixels_per_point()) {
+                Ok(picture) => self.place_picture(ctx, picture, None),
+                Err(reason) => self.notice = Some(format!("Cannot paste the picture: {reason}")),
+            }
+        }
+    }
+
+    /// The keys of the picture selected: Delete and Backspace remove it, the arrow keys
+    /// move it a step of the grid.
+    fn picture_keys(&mut self, ctx: &egui::Context) {
+        let Some(index) = self.selected() else {
+            self.selected = None;
+            return;
+        };
+        let mut removed = false;
+        let mut step = Vec2::ZERO;
+        ctx.input_mut(|i| {
+            for key in [Key::Delete, Key::Backspace] {
+                removed |= i.consume_key(egui::Modifiers::NONE, key);
+            }
+            for (key, by) in [
+                (Key::ArrowLeft, vec2(-GRID, 0.0)),
+                (Key::ArrowRight, vec2(GRID, 0.0)),
+                (Key::ArrowUp, vec2(0.0, -GRID)),
+                (Key::ArrowDown, vec2(0.0, GRID)),
+            ] {
+                if i.consume_key(egui::Modifiers::NONE, key) {
+                    step += by;
+                }
+            }
+        });
+        if removed {
+            self.change(None, |state| {
+                state.worksheet.regions.remove(index);
+                state.ids.remove(index);
+            });
+            self.selected = None;
+        } else if step != Vec2::ZERO {
+            self.change(None, |state| {
+                let region = &mut state.worksheet.regions[index];
+                region.x = (region.x + step.x).clamp(0.0, PAGE.x - GRID);
+                region.y = (region.y + step.y).max(0.0);
+            });
+        }
+    }
+
+    /// Starts editing region `id`, clicked: in graphical mode at `caret`, otherwise its text,
+    /// the caret at its end. A formula edited graphically before ends.
+    fn edit(&mut self, ctx: &egui::Context, id: u64, caret: Option<Caret>) {
+        self.selected = None;
+        if self.editing.is_some_and(|(i, _)| i != id) {
+            let ended = self.end_graphical();
+            self.ended.extend(ended);
+        }
+        let Some(index) = self.index(id) else {
+            return;
+        };
+        let region = &self.state.worksheet.regions[index];
+        let math = matches!(region.content, Content::Math(_));
+        if math && self.mode_of(id) == FormulaMode::Graphical {
+            self.start_graphical(id, caret);
+        } else {
+            let chars = text(region).chars().count();
+            ctx.memory_mut(|m| m.request_focus(editor_id(id)));
+            caret_to(ctx, editor_id(id), chars);
+            self.point = None;
+        }
+    }
+
+    /// Region `index`: typeset, edited graphically, or as its text while it has the
+    /// keyboard. Returns the undo group of its typing when its text lost the keyboard.
+    fn region(&mut self, ui: &mut Ui, index: usize, colors: &Colors) -> Option<u64> {
+        let id = self.state.ids[index];
+        let editing = self.editing.is_some_and(|(i, _)| i == id);
+        if let Content::Picture(_) = self.state.worksheet.regions[index].content {
+            self.picture_region(ui, index, colors);
+            None
+        } else if editing && self.editor.is_some() {
+            self.graphical_region(ui, index, colors);
+            None
+        } else if editing || ui.ctx().memory(|m| m.has_focus(editor_id(id))) {
+            self.edited_region(ui, index, colors)
+        } else {
+            self.typeset_region(ui, index, colors);
+            None
+        }
+    }
+
+    /// Region `index` laid out to be shown with what it shows after it.
+    fn typeset(&self, index: usize, shown: &Shown) -> Typeset {
+        let id = self.state.ids[index];
+        match &self.state.worksheet.regions[index].content {
+            Content::Math(text) => {
+                Typeset::math(&self.fonts, &self.rows_for(id, text), shown, self.imaginary)
+            }
+            Content::Text(text) => Typeset::text(&self.fonts, text, self.imaginary),
+            Content::Picture(_) => Typeset::text(&self.fonts, "", self.imaginary),
+        }
+    }
+
+    /// Region `index` typeset (see [`Typeset`]), and the edge around it to drag it by. A
+    /// click on it edits its text, the caret at the end; a click on a link opens it.
+    fn typeset_region(&mut self, ui: &mut Ui, index: usize, colors: &Colors) {
+        let zoom = self.zoom;
+        let ctx = ui.ctx().clone();
+        let id = self.state.ids[index];
+        let region = &self.state.worksheet.regions[index];
+        let shown = self.shown(index);
+        let laid = self.typeset(index, &shown);
+        let at = self.on_screen(pos2(region.x, region.y - laid.baseline()));
+        let size = laid.size();
+        let rect = Rect::from_min_size(
+            at,
+            vec2(size.x.max(MIN_WIDTH), size.y.max(FONT_SIZE)) * zoom,
+        );
+        self.drawn.push((id, rect));
+        self.extents.push((id, rect));
+        let graphical = self.mode_of(id) == FormulaMode::Graphical;
+        let outer = rect.expand(EDGE * zoom);
+        let handle = ui.interact(
+            outer,
+            Id::unique(("mathgui region", id)),
+            Sense::click_and_drag(),
+        );
+        let body = ui.interact(rect, Id::unique(("mathgui body", id)), Sense::click());
+        let label = text(region).to_owned();
+        body.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &label));
+        // Where the pointer is on the region, in points at 100 % from its left top.
+        let pointer = |response: &egui::Response| {
+            response
+                .interact_pointer_pos()
+                .or(response.hover_pos())
+                .map(|p| (p - at) / zoom)
+        };
+        let link = match &laid {
+            Typeset::Text(text) => {
+                pointer(&body).and_then(|p| text.link_at(p.x, p.y).map(|l| l.url.clone()))
+            }
+            Typeset::Math { .. } => None,
+        };
+        if body.hovered() {
+            ctx.set_cursor_icon(if link.is_some() {
+                CursorIcon::PointingHand
+            } else {
+                CursorIcon::Text
+            });
+        } else if handle.hovered() || handle.dragged() {
+            ctx.set_cursor_icon(CursorIcon::Move);
+        }
+        if handle.hovered() || body.hovered() {
+            ui.painter().rect_stroke(
+                outer,
+                2.0 * zoom,
+                Stroke::new(1.0, colors.hover),
+                StrokeKind::Inside,
+            );
+        }
+        let ink = match shown {
+            Shown::Error(_) => colors.error,
+            _ => colors.ink,
+        };
+        let result_ink = if self.calculated() {
+            ink
+        } else {
+            ink.gamma_multiply(0.5)
+        };
+        laid.paint(ui.painter(), at, zoom, ink, result_ink, colors.link);
+        if let Shown::Error(message) = &shown
+            && (body.hovered() || handle.hovered())
+        {
+            egui::Tooltip::always_open(
+                ctx.clone(),
+                ui.layer_id(),
+                Id::unique(("mathgui error", id)),
+                egui::PopupAnchor::Pointer,
+            )
+            .show(|ui| ui.label(message.as_str()));
+        }
+        match link {
+            Some(url) if body.clicked() => ctx.open_url(egui::OpenUrl::new_tab(url)),
+            _ if body.clicked() || handle.clicked() => {
+                // In a formula edited graphically, the caret goes where the click is.
+                let caret = match &laid {
+                    Typeset::Math { formula, result } if graphical && body.clicked() => {
+                        let ascent = Typeset::ascent(formula, result.as_ref());
+                        pointer(&body).and_then(|p| formula.caret_at(p.x, p.y - ascent))
+                    }
+                    _ => None,
+                };
+                self.clicked = Some((id, caret));
+            }
+            _ => {}
+        }
+        self.drag(&handle, id, index);
+    }
+
+    /// Region `index` as its text, editable, an error below it, and the edge around it to
+    /// drag it by. Returns the undo group of its typing when its text lost the keyboard.
+    fn edited_region(&mut self, ui: &mut Ui, index: usize, colors: &Colors) -> Option<u64> {
+        let zoom = self.zoom;
+        let ctx = ui.ctx().clone();
+        let id = self.state.ids[index];
+        let region = &self.state.worksheet.regions[index];
+        let math = matches!(region.content, Content::Math(_));
+        let mut edited = text(region).to_owned();
+        let font = if math {
+            FontId::monospace(FONT_SIZE * zoom)
+        } else {
+            FontId::proportional(FONT_SIZE * zoom)
+        };
+        let at = self.on_screen(pos2(region.x, region.y)) - vec2(0.0, baseline(ui, &font));
+        let shown = self.shown(index);
+        let ink = match shown {
+            Shown::Error(_) => colors.error,
+            _ => colors.ink,
+        };
+        let galley = ui
+            .painter()
+            .layout_no_wrap(edited.clone(), font.clone(), ink);
+        let row = ui.fonts_mut(|f| f.row_height(&font));
+        let size = vec2(
+            galley.size().x.max(MIN_WIDTH * zoom) + 2.0 * zoom,
+            galley.size().y.max(row),
+        );
+        let rect = Rect::from_min_size(at, size);
+        self.drawn.push((id, rect));
+        let typeset = self.typeset(index, &shown);
+        let typeset_at = self.on_screen(pos2(region.x, region.y - typeset.baseline()));
+        self.extents.push((
+            id,
+            rect.union(Rect::from_min_size(typeset_at, typeset.size() * zoom)),
+        ));
+        // No result while the text is edited: all inside the edge is what was typed.
+        let outer = Rect::from_min_size(at, size).expand(EDGE * zoom);
+
+        let handle = ui.interact(
+            outer,
+            Id::unique(("mathgui region", id)),
+            Sense::click_and_drag(),
+        );
+        // Never wrapped: a region is as wide as its longest line. Its width here is that of
+        // the text before this frame's typing, at which egui would wrap the line for a frame.
+        let mut unwrapped = |ui: &Ui, text: &dyn egui::TextBuffer, _wrap_width: f32| {
+            ui.fonts_mut(|f| f.layout_no_wrap(text.as_str().to_owned(), font.clone(), ink))
+        };
+        // Shift+Return breaks a text region's line; Return ends it (below), as a formula.
+        let editor = if math {
+            TextEdit::singleline(&mut edited)
+        } else {
+            TextEdit::multiline(&mut edited).desired_rows(1).return_key(
+                egui::KeyboardShortcut::new(egui::Modifiers::SHIFT, Key::Enter),
+            )
+        };
+        let editor = editor
+            .id(editor_id(id))
+            .frame(egui::Frame::NONE)
+            .margin(egui::Margin::ZERO)
+            .font(font.clone())
+            .text_color(ink)
+            .layouter(&mut unwrapped)
+            .desired_width(size.x)
+            .clip_text(false);
+        // At the region's left top, however wide: as the text grows in the frame of a
+        // keystroke, a centered field (as `Ui::put` places one) would move left for a frame.
+        let place = egui::UiBuilder::new()
+            .max_rect(rect)
+            .layout(egui::Layout::left_to_right(egui::Align::Min));
+        let response = ui.scope_builder(place, |ui| ui.add(editor)).inner;
+        // egui takes the keyboard from the field at a press elsewhere; at one outside the
+        // worksheet (the toolbar, the palette, a menu), it stays, for the button or menu
+        // item to act on the field.
+        let pressed = ctx.input(|i| {
+            (i.pointer.any_down() || i.pointer.any_released())
+                .then(|| i.pointer.latest_pos())
+                .flatten()
+        });
+        let outside =
+            pressed.is_some_and(|p| !self.area.contains(p) || egui::Popup::is_any_open(&ctx));
+        let kept = outside && self.editing.is_some_and(|(i, _)| i == id);
+        if kept && !response.has_focus() {
+            ctx.memory_mut(|m| m.request_focus(editor_id(id)));
+        }
+        let focused = response.has_focus() || kept;
+        // In a formula, which has no lines to break, Shift+Return is Return.
+        let returned = ctx.input(|i| i.key_pressed(Key::Enter) && (math || !i.modifiers.shift));
+        if focused && returned && !math {
+            ctx.memory_mut(|m| m.surrender_focus(editor_id(id)));
+            self.returned = Some(id);
+        }
+
+        if handle.hovered() || handle.dragged() {
+            ctx.set_cursor_icon(CursorIcon::Move);
+        }
+        let outline = if focused {
+            Some(colors.active)
+        } else if handle.hovered() || response.hovered() {
+            Some(colors.hover)
+        } else {
+            None
+        };
+        if let Some(color) = outline {
+            ui.painter().rect_stroke(
+                outer,
+                2.0 * zoom,
+                Stroke::new(1.0, color),
+                StrokeKind::Inside,
+            );
+        }
+        match &shown {
+            Shown::Error(message) => {
+                if focused {
+                    ui.painter().text(
+                        pos2(rect.left(), outer.bottom() + 2.0 * zoom),
+                        egui::Align2::LEFT_TOP,
+                        message,
+                        FontId::proportional(12.0 * zoom),
+                        colors.error,
+                    );
+                } else if response.hovered() || handle.hovered() {
+                    egui::Tooltip::always_open(
+                        ctx.clone(),
+                        ui.layer_id(),
+                        Id::unique(("mathgui error", id)),
+                        egui::PopupAnchor::Pointer,
+                    )
+                    .show(|ui| ui.label(message.as_str()));
+                }
+            }
+            Shown::Value(_) | Shown::Nothing => {}
+        }
+
+        let chars = edited.chars().count();
+        if response.changed() {
+            let group = self.editing.filter(|(i, _)| *i == id).map(|(_, g)| g);
+            let content = if math {
+                Content::Math(edited.replace(['\n', '\r'], " "))
+            } else {
+                Content::Text(edited)
+            };
+            self.change(group, |state| {
+                state.worksheet.regions[index].content = content;
+            });
+        }
+        if focused && self.editing.is_none_or(|(i, _)| i != id) {
+            self.group += 1;
+            self.editing = Some((id, self.group));
+            self.point = None;
+        }
+        // A click on the edge edits the region, the caret at the end of its text.
+        if handle.clicked() {
+            ctx.memory_mut(|m| m.request_focus(editor_id(id)));
+            caret_to(&ctx, editor_id(id), chars);
+        }
+        self.drag(&handle, id, index);
+        // Its editing ends when the text field loses the keyboard, and when the keyboard
+        // went elsewhere between frames, which the field doesn't report.
+        let gone = !focused && !handle.clicked() && self.editing.is_some_and(|(i, _)| i == id);
+        // egui still reports the focus lost a frame after it came back.
+        let lost = response.lost_focus() && !kept && !response.has_focus();
+        if !lost && !gone {
+            return None;
+        }
+        let group = match self.editing {
+            Some((i, group)) if i == id => {
+                self.editing = None;
+                group
+            }
+            _ => 0,
+        };
+        if math && returned {
+            self.returned = Some(id);
+        }
+        Some(group)
+    }
+
+    /// Picture `index`, its outline when it is selected or under the mouse, and its corner,
+    /// whose drag scales it. A click selects it; a drag moves it.
+    fn picture_region(&mut self, ui: &mut Ui, index: usize, colors: &Colors) {
+        let zoom = self.zoom;
+        let ctx = ui.ctx().clone();
+        let id = self.state.ids[index];
+        let region = &self.state.worksheet.regions[index];
+        let Content::Picture(picture) = &region.content else {
+            return;
+        };
+        let at = self.on_screen(pos2(region.x, region.y));
+        let rect = Rect::from_min_size(at, vec2(picture.width, picture.height) * zoom);
+        self.drawn.push((id, rect));
+        self.extents.push((id, rect));
+        let outer = rect.expand(EDGE * zoom);
+        let handle = ui.interact(
+            outer,
+            Id::unique(("mathgui region", id)),
+            Sense::click_and_drag(),
+        );
+        let corner = ui.interact(
+            Rect::from_center_size(rect.right_bottom(), Vec2::splat(CORNER + 4.0)),
+            Id::unique(("mathgui corner", id)),
+            Sense::drag(),
+        );
+        // On white, as printed, in the dark look too: a picture with a clear background
+        // (a plot's black axes) is made for white paper.
+        ui.painter().rect_filled(rect, 0.0, Color32::WHITE);
+        let painted = self.pictures.paint(&ctx, ui.painter(), id, picture, rect);
+        let format = picture.format.name().to_uppercase();
+        let label = match &painted {
+            Ok(()) => format!("{format} picture"),
+            Err(reason) => format!("{format} picture: {reason}"),
+        };
+        handle.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, &label));
+        if let Err(reason) = &painted {
+            let painter = ui.painter().with_clip_rect(rect);
+            painter.rect_filled(rect, 0.0, colors.error.gamma_multiply(0.08));
+            painter.text(
+                rect.left_top() + vec2(4.0, 4.0) * zoom,
+                egui::Align2::LEFT_TOP,
+                reason,
+                FontId::proportional(12.0 * zoom),
+                colors.error,
+            );
+        }
+        let selected = self.selected == Some(id);
+        let hovered = handle.hovered() || corner.hovered();
+        if corner.hovered() || corner.dragged() {
+            ctx.set_cursor_icon(CursorIcon::ResizeNwSe);
+        } else if hovered || handle.dragged() {
+            ctx.set_cursor_icon(CursorIcon::Move);
+        }
+        let outline = match (selected, painted.is_err()) {
+            (true, _) => Some(colors.active),
+            (false, true) => Some(colors.error),
+            (false, false) if hovered => Some(colors.hover),
+            (false, false) => None,
+        };
+        if let Some(color) = outline {
+            ui.painter()
+                .rect_stroke(rect, 0.0, Stroke::new(1.0, color), StrokeKind::Outside);
+        }
+        if selected || hovered || corner.dragged() {
+            ui.painter().rect_filled(
+                Rect::from_center_size(rect.right_bottom(), Vec2::splat(CORNER)),
+                1.0,
+                colors.active,
+            );
+        }
+        if handle.clicked() || handle.drag_started() || corner.drag_started() {
+            self.select(id);
+        }
+        self.drag(&handle, id, index);
+        self.scale(&corner, id, index);
+    }
+
+    /// Selects the picture `id`, ending the editing of any formula and the insertion point.
+    fn select(&mut self, id: u64) {
+        let ended = self.end_graphical();
+        self.ended.extend(ended);
+        self.point = None;
+        self.selected = Some(id);
+    }
+
+    /// Scales picture `index` (`id`) with a drag of its `corner`, keeping its proportions:
+    /// the larger of the two scales the pointer asks for wins. Undo takes the whole drag
+    /// back.
+    fn scale(&mut self, corner: &egui::Response, id: u64, index: usize) {
+        let Content::Picture(picture) = &self.state.worksheet.regions[index].content else {
+            return;
+        };
+        if corner.drag_started() {
+            let size = vec2(picture.width, picture.height);
+            self.scaling = Some((id, self.state.clone(), size));
+        }
+        let Some((_, _, start)) = self.scaling.as_ref().filter(|(i, ..)| *i == id) else {
+            return;
+        };
+        let start = *start;
+        if corner.dragged()
+            && let Some(pointer) = corner.interact_pointer_pos()
+        {
+            let region = &self.state.worksheet.regions[index];
+            let at = self.on_screen(pos2(region.x, region.y));
+            let wanted = ((pointer - at) / self.zoom).max(Vec2::splat(GRID));
+            let size = start * (wanted.x / start.x).max(wanted.y / start.y);
+            if let Content::Picture(picture) = &mut self.state.worksheet.regions[index].content {
+                (picture.width, picture.height) = (size.x.round(), size.y.round());
+            }
+        }
+        if corner.drag_stopped()
+            && let Some((_, before, _)) = self.scaling.take()
+            && self.state != before
+        {
+            self.history.record(before, None);
+        }
+    }
+
+    /// Formula `index` edited in graphical mode: typeset with its caret and selection, an
+    /// error below it, and the edge around it to drag it by. A click in it moves the caret
+    /// there; with Shift, it selects up to there.
+    fn graphical_region(&mut self, ui: &mut Ui, index: usize, colors: &Colors) {
+        let zoom = self.zoom;
+        let ctx = ui.ctx().clone();
+        let id = self.state.ids[index];
+        let region = &self.state.worksheet.regions[index];
+        let shown = self.shown(index);
+        let Some(editor) = &self.editor else {
+            return;
+        };
+        // No result while the formula is edited: all inside the edge is what was typed. An
+        // error still shows, below.
+        let laid = Typeset::math(&self.fonts, editor.root(), &Shown::Nothing, self.imaginary);
+        let at = self.on_screen(pos2(region.x, region.y - laid.baseline()));
+        let size = laid.size();
+        let rect = Rect::from_min_size(
+            at,
+            vec2(size.x.max(MIN_WIDTH), size.y.max(FONT_SIZE)) * zoom,
+        );
+        let outer = rect.expand(EDGE * zoom);
+        let handle = ui.interact(
+            outer,
+            Id::unique(("mathgui region", id)),
+            Sense::click_and_drag(),
+        );
+        let body = ui.interact(rect, Id::unique(("mathgui body", id)), Sense::click());
+        let label = text(region).to_owned();
+        body.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &label));
+        if body.hovered() {
+            ctx.set_cursor_icon(CursorIcon::Text);
+        } else if handle.hovered() || handle.dragged() {
+            ctx.set_cursor_icon(CursorIcon::Move);
+        }
+        ui.painter().rect_stroke(
+            outer,
+            2.0 * zoom,
+            Stroke::new(1.0, colors.active),
+            StrokeKind::Inside,
+        );
+        let ink = match shown {
+            Shown::Error(_) => colors.error,
+            _ => colors.ink,
+        };
+        let result_ink = if self.calculated() {
+            ink
+        } else {
+            ink.gamma_multiply(0.5)
+        };
+        let Typeset::Math { formula, result } = &laid else {
+            return;
+        };
+        let baseline = at + vec2(0.0, Typeset::ascent(formula, result.as_ref()) * zoom);
+        let point = |x: f32, y: f32| baseline + vec2(x, y) * zoom;
+        if let Some(selection) = editor.selection() {
+            let stop = |offset: usize| {
+                formula.stop(&Caret {
+                    path: selection.path.clone(),
+                    offset,
+                })
+            };
+            if let (Some(start), Some(end), Some(row)) = (
+                stop(selection.start),
+                stop(selection.end),
+                formula.row_box(&selection.path),
+            ) {
+                ui.painter().rect_filled(
+                    Rect::from_min_max(point(start.x, row.top), point(end.x, row.bottom)),
+                    0.0,
+                    colors.active.gamma_multiply(0.3),
+                );
+            }
+        }
+        laid.paint(ui.painter(), at, zoom, ink, result_ink, colors.link);
+        if let Some(stop) = formula.stop(editor.caret()) {
+            ui.painter().line_segment(
+                [point(stop.x, stop.top), point(stop.x, stop.bottom)],
+                Stroke::new(1.5, colors.ink),
+            );
+        }
+        if let Shown::Error(message) = &shown {
+            ui.painter().text(
+                pos2(rect.left(), outer.bottom() + 2.0 * zoom),
+                egui::Align2::LEFT_TOP,
+                message,
+                FontId::proportional(12.0 * zoom),
+                colors.error,
+            );
+        }
+        let clicked = body
+            .clicked()
+            .then(|| body.interact_pointer_pos())
+            .flatten()
+            .and_then(|p| {
+                let p = (p - baseline) / zoom;
+                formula.caret_at(p.x, p.y)
+            });
+        let shift = ctx.input(|i| i.modifiers.shift);
+        self.drawn.push((id, rect));
+        self.extents.push((id, rect));
+        if let (Some(caret), Some(editor)) = (clicked, &mut self.editor) {
+            if shift {
+                editor.select_to(caret);
+            } else {
+                editor.set_caret(caret);
+            }
+        }
+        self.drag(&handle, id, index);
+    }
+
+    /// The keys of the formula edited in graphical mode: typing, the arrows, Home and End,
+    /// Backspace and Delete, ⌘A, copying, cutting and pasting, and Return, which ends it.
+    fn editor_keys(&mut self, ctx: &egui::Context) {
+        let Some((id, group)) = self.editing else {
+            return;
+        };
+        let Some(editor) = &mut self.editor else {
+            return;
+        };
+        // For the up and down arrows, which go by where the rows are.
+        let formula = layout(&self.fonts.math, editor.root(), FONT_SIZE);
+        let root = editor.root().clone();
+        let mut changed = false;
+        let mut returned = false;
+        let mut copied = None;
+        ctx.input_mut(|i| {
+            i.events.retain(|event| {
+                match event {
+                    Event::Text(text) => {
+                        editor.type_text(text);
+                        changed = true;
+                    }
+                    Event::Paste(text) => {
+                        editor.insert_row(typeset::formula(text, self.imaginary));
+                        changed = true;
+                    }
+                    Event::Copy | Event::Cut => {
+                        if let Some(selected) = editor.selected() {
+                            copied = Some(formula_text(&selected));
+                            if matches!(event, Event::Cut) {
+                                editor.delete_selection();
+                                changed = true;
+                            }
+                        }
+                    }
+                    Event::Key {
+                        key,
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } => {
+                        let extend = modifiers.shift;
+                        match key {
+                            Key::ArrowLeft => editor.left(extend),
+                            Key::ArrowRight => editor.right(extend),
+                            Key::ArrowUp | Key::ArrowDown => {
+                                let up = *key == Key::ArrowUp;
+                                if let Some(caret) = formula.vertical(&root, editor.caret(), up) {
+                                    editor.set_caret(caret);
+                                }
+                            }
+                            Key::Home => editor.home(),
+                            Key::End => editor.end(),
+                            Key::Backspace => {
+                                editor.backspace();
+                                changed = true;
+                            }
+                            Key::Delete => {
+                                editor.delete();
+                                changed = true;
+                            }
+                            Key::Enter => returned = true,
+                            Key::A if modifiers.command => editor.select_all(),
+                            _ => return true,
+                        }
+                    }
+                    _ => return true,
+                }
+                false
+            });
+        });
+        if let Some(text) = copied {
+            ctx.copy_text(text);
+        }
+        if changed {
+            self.store_editor();
+        }
+        if returned {
+            self.editor = None;
+            self.editing = None;
+            self.returned = Some(id);
+            self.ended.push((id, group));
+        }
+    }
+
+    /// Where Return after region `index` puts the insertion point: on the grid below it (as
+    /// it is edited or typeset, whichever reaches further), at its left, the baseline of a
+    /// line typed there, and further down past any region that would be in the way of it.
+    fn room_below(&self, index: usize) -> Pos2 {
+        // A line of text's height above its baseline.
+        let ascent = Typeset::text(&self.fonts, "", self.imaginary).baseline();
+        let on_page = |rect: Rect| {
+            Rect::from_min_max(
+                ((rect.min - self.page_at) / self.zoom).to_pos2(),
+                ((rect.max - self.page_at) / self.zoom).to_pos2(),
+            )
+            .expand(EDGE)
+        };
+        let below = |rect: Rect| ((rect.bottom() + GRID + ascent) / GRID).ceil() * GRID;
+        let region = &self.state.worksheet.regions[index];
+        let id = self.state.ids[index];
+        let Some(own) = self.extents.iter().find(|(i, _)| *i == id).map(|(_, r)| *r) else {
+            return pos2(region.x, region.y + GRID);
+        };
+        let mut at = pos2(region.x, below(on_page(own)));
+        // A line of text there; each region in its way moves it down, so this ends.
+        while let Some(blocking) = self.extents.iter().map(|(_, r)| on_page(*r)).find(|r| {
+            let line =
+                Rect::from_min_size(at - vec2(0.0, ascent), vec2(4.0 * GRID, 1.2 * FONT_SIZE));
+            r.intersects(line)
+        }) {
+            at.y = below(blocking);
+        }
+        at
+    }
+
+    /// Moves region `index` (`id`) with a drag of its edge, `handle`, from one place on the
+    /// grid to the next as the pointer goes; undo takes the whole drag back.
+    fn drag(&mut self, handle: &egui::Response, id: u64, index: usize) {
+        if handle.drag_started() {
+            let region = &self.state.worksheet.regions[index];
+            let pressed = handle.ctx.input(|i| i.pointer.press_origin());
+            self.dragging = Some(Dragging {
+                id,
+                before: self.state.clone(),
+                at: pos2(region.x, region.y),
+                pressed: pressed
+                    .or(handle.interact_pointer_pos())
+                    .unwrap_or_default(),
+            });
+        }
+        let Some(dragging) = self.dragging.as_mut().filter(|d| d.id == id) else {
+            return;
+        };
+        if handle.dragged()
+            && let Some(pointer) = handle.interact_pointer_pos()
+        {
+            let moved = dragging.at + (pointer - dragging.pressed) / self.zoom;
+            let region = &mut self.state.worksheet.regions[index];
+            // A formula's or text's baseline low enough for its line to be on the page.
+            let top = match region.content {
+                Content::Picture(_) => 0.0,
+                Content::Math(_) | Content::Text(_) => 2.0 * GRID,
+            };
+            let at = snap(moved);
+            let at = pos2(at.x.clamp(0.0, PAGE.x - GRID), at.y.max(top));
+            if at != pos2(region.x, region.y) {
+                (region.x, region.y) = (at.x, at.y);
+                self.changed();
+            }
+        }
+        if handle.drag_stopped()
+            && let Some(Dragging { before, .. }) = self.dragging.take()
+            && self.state != before
+        {
+            self.history.record(before, None);
+        }
+    }
+
+    /// Removes the region `id` if its text is empty, as part of the typing of `group`.
+    fn remove_if_empty(&mut self, id: u64, group: u64) {
+        let Some(index) = self.index(id) else {
+            return;
+        };
+        let region = &self.state.worksheet.regions[index];
+        if matches!(region.content, Content::Picture(_)) || !text(region).trim().is_empty() {
+            return;
+        }
+        self.change(Some(group), |state| {
+            state.worksheet.regions.remove(index);
+            state.ids.remove(index);
+        });
+        self.history.end_group();
+    }
+
+    /// The keys at the insertion point: typing starts a math region there, `"` a text
+    /// region; the arrow keys move the point.
+    fn point_keys(&mut self, ctx: &egui::Context) {
+        let Some(point) = self.point else {
+            return;
+        };
+        let mut typed = String::new();
+        let mut step = Vec2::ZERO;
+        ctx.input_mut(|i| {
+            i.events.retain(|event| match event {
+                Event::Text(text) | Event::Paste(text) => {
+                    typed.push_str(text);
+                    false
+                }
+                _ => true,
+            });
+            for (key, by) in [
+                (Key::ArrowLeft, vec2(-GRID, 0.0)),
+                (Key::ArrowRight, vec2(GRID, 0.0)),
+                (Key::ArrowUp, vec2(0.0, -GRID)),
+                (Key::ArrowDown, vec2(0.0, GRID)),
+            ] {
+                if i.consume_key(egui::Modifiers::NONE, key) {
+                    step += by;
+                }
+            }
+        });
+        if step != Vec2::ZERO {
+            self.point = Some((point + step).clamp(Pos2::ZERO, pos2(PAGE.x - GRID, f32::INFINITY)));
+        }
+        if typed.is_empty() || typed.trim().is_empty() {
+            return;
+        }
+        self.start_at(ctx, point, &typed);
+    }
+
+    /// Starts a region at `point` with `typed`: a text region if it begins with `"`,
+    /// otherwise a formula, in the mode new ones start in.
+    fn start_at(&mut self, ctx: &egui::Context, point: Pos2, typed: &str) {
+        let graphical = !typed.starts_with('"') && self.mode == FormulaMode::Graphical;
+        let (content, chars) = match typed.strip_prefix('"') {
+            Some(rest) => (Content::Text(rest.to_owned()), rest.chars().count()),
+            None if graphical => (Content::Math(String::new()), 0),
+            None => (
+                Content::Math(typed.replace(['\n', '\r'], " ")),
+                typed.chars().count(),
+            ),
+        };
+        let id = self.new_id();
+        self.group += 1;
+        let group = self.group;
+        self.selected = None;
+        self.change(Some(group), |state| {
+            state.worksheet.regions.push(Region {
+                x: point.x,
+                y: point.y,
+                content,
+            });
+            state.ids.push(id);
+        });
+        self.editing = Some((id, group));
+        self.point = None;
+        if graphical {
+            let mut editor = Editor::default();
+            editor.type_text(typed);
+            self.editor = Some(editor);
+            self.store_editor();
+        } else {
+            ctx.memory_mut(|m| m.request_focus(editor_id(id)));
+            caret_to(ctx, editor_id(id), chars);
+        }
+    }
+}
+
+/// The text a formula's tree is kept as: as text mode prints its statement, or, where it
+/// doesn't parse, as the tree is written ([`Row::linear`]).
+fn formula_text(root: &Row) -> String {
+    if root.is_empty() {
+        return String::new();
+    }
+    let linear = root.linear();
+    match parse(&linear) {
+        Ok(statement) => statement.to_string(),
+        Err(_) => linear,
+    }
+}
+
+/// A region laid out to be shown, at 100 %: a formula and its result after it, or text.
+enum Typeset {
+    Math {
+        formula: Formula,
+        result: Option<Formula>,
+    },
+    Text(Text),
+}
+
+impl Typeset {
+    /// A formula's tree laid out with `fonts`, with its result if `shown` has one: after
+    /// it, or, where the formula asks for a unit after its `=`, its number set between the
+    /// two (`v = 50 km/h`, the unit the formula's own); the imaginary unit as `imaginary`.
+    fn math(fonts: &Fonts, rows: &Row, shown: &Shown, imaginary: ImaginaryUnit) -> Typeset {
+        let Shown::Value(value) = shown else {
+            return Typeset::Math {
+                formula: layout(&fonts.math, rows, FONT_SIZE),
+                result: None,
+            };
+        };
+        let equals = rows.nodes.iter().rposition(|n| *n == Node::Char('='));
+        let unit = matches!(parse(&rows.linear()), Ok(Statement::Evaluate(_, Some(_))));
+        match equals {
+            Some(equals) if unit => {
+                let number = layout(
+                    &fonts.math,
+                    &typeset::result_value(value, imaginary),
+                    FONT_SIZE,
+                );
+                Typeset::Math {
+                    formula: layout_with_inset(&fonts.math, rows, FONT_SIZE, equals, &number),
+                    result: None,
+                }
+            }
+            _ => Typeset::Math {
+                formula: layout(&fonts.math, rows, FONT_SIZE),
+                result: Some(layout(
+                    &fonts.math,
+                    &typeset::result(value, imaginary),
+                    FONT_SIZE,
+                )),
+            },
+        }
+    }
+
+    /// A text region's Markdown laid out with `fonts`, the imaginary unit in its math as
+    /// `imaginary`.
+    fn text(fonts: &Fonts, text: &str, imaginary: ImaginaryUnit) -> Typeset {
+        let blocks = markdown::parse(text);
+        Typeset::Text(layout_text(fonts, &blocks, FONT_SIZE, imaginary))
+    }
+
+    /// The height of a formula and its result above their baseline.
+    fn ascent(formula: &Formula, result: Option<&Formula>) -> f32 {
+        result.map_or(formula.ascent, |r| formula.ascent.max(r.ascent))
+    }
+
+    /// How far its (first) baseline lies below its top, where the region's place is.
+    fn baseline(&self) -> f32 {
+        match self {
+            Typeset::Math { formula, result } => Self::ascent(formula, result.as_ref()),
+            Typeset::Text(text) => text.baseline,
+        }
+    }
+
+    fn size(&self) -> Vec2 {
+        match self {
+            Typeset::Math { formula, result } => {
+                let result = result.as_ref();
+                let descent = result.map_or(formula.descent, |r| formula.descent.max(r.descent));
+                vec2(
+                    formula.width + result.map_or(0.0, |r| r.width),
+                    Self::ascent(formula, result) + descent,
+                )
+            }
+            Typeset::Text(text) => vec2(text.width, text.height),
+        }
+    }
+
+    /// Paints it with its left top corner at `at`, `zoom` times as large: in `ink`, a
+    /// result in `result_ink`, links in `link`.
+    fn paint(
+        &self,
+        painter: &egui::Painter,
+        at: Pos2,
+        zoom: f32,
+        ink: Color32,
+        result_ink: Color32,
+        link: Color32,
+    ) {
+        match self {
+            Typeset::Math { formula, result } => {
+                let baseline = at + vec2(0.0, Self::ascent(formula, result.as_ref()) * zoom);
+                paint_items(painter, &formula.items, baseline, zoom, |index| {
+                    if formula.inset.contains(&index) {
+                        result_ink
+                    } else {
+                        ink
+                    }
+                });
+                if let Some(result) = result {
+                    let at = baseline + vec2(formula.width * zoom, 0.0);
+                    paint_items(painter, &result.items, at, zoom, |_| result_ink);
+                }
+            }
+            Typeset::Text(text) => {
+                paint_items(painter, &text.items, at, zoom, |index| {
+                    if text.links.iter().any(|l| l.items.contains(&index)) {
+                        link
+                    } else {
+                        ink
+                    }
+                });
+            }
+        }
+    }
+}
+
+/// Paints laid out `items` from `origin`, `zoom` times as large, each in the color
+/// `color` gives for its index.
+pub(crate) fn paint_items(
+    painter: &egui::Painter,
+    items: &[Item],
+    origin: Pos2,
+    zoom: f32,
+    color: impl Fn(usize) -> Color32,
+) {
+    let point = |x: f32, y: f32| origin + vec2(x, y) * zoom;
+    let rect = |r: &mathgui_layout::Rect| {
+        Rect::from_min_max(point(r.left, r.top), point(r.right, r.bottom))
+    };
+    for (index, item) in items.iter().enumerate() {
+        let color = color(index);
+        match item {
+            Item::Glyph {
+                c,
+                x,
+                baseline,
+                size,
+                face,
+            } => {
+                let font = FontId::new(size * zoom, face_family(*face));
+                let galley = painter.layout_no_wrap(c.to_string(), font, color);
+                // The galley is placed by its left top corner; the glyph by its baseline.
+                let offset = galley
+                    .rows
+                    .first()
+                    .and_then(|row| Some(row.pos.to_vec2() + row.row.glyphs.first()?.pos.to_vec2()))
+                    .unwrap_or_default();
+                painter.galley(point(*x, *baseline) - offset, galley, color);
+            }
+            Item::Rule(r) => {
+                painter.rect_filled(rect(r), 0.0, color);
+            }
+            Item::Placeholder(r) => {
+                painter.rect_stroke(
+                    rect(r),
+                    0.0,
+                    Stroke::new(1.0, color.gamma_multiply(0.5)),
+                    StrokeKind::Inside,
+                );
+            }
+            Item::Path { points, width } => {
+                let points = points.iter().map(|&[x, y]| point(x, y)).collect();
+                painter.add(egui::Shape::line(points, Stroke::new(width * zoom, color)));
+            }
+        }
+    }
+}
+
+/// The id of the text field of the region `id`.
+fn editor_id(id: u64) -> Id {
+    Id::unique(("mathgui editor", id))
+}
+
+/// A region's text, a formula's or a text region's; none for a picture.
+fn text(region: &Region) -> &str {
+    match &region.content {
+        Content::Math(text) | Content::Text(text) => text,
+        Content::Picture(_) => "",
+    }
+}
+
+/// Puts the caret of the text field `id` after its `chars`th character.
+fn caret_to(ctx: &egui::Context, id: Id, chars: usize) {
+    let mut state = TextEditState::load(ctx, id).unwrap_or_default();
+    state
+        .cursor
+        .set_char_range(Some(CCursorRange::one(CCursor::new(chars))));
+    state.store(ctx, id);
+}
+
+/// How far the baseline of a line set in `font` lies below the line's top.
+fn baseline(ui: &Ui, font: &FontId) -> f32 {
+    let galley = ui
+        .painter()
+        .layout_no_wrap("x".to_owned(), font.clone(), Color32::WHITE);
+    galley
+        .rows
+        .first()
+        .and_then(|row| Some(row.pos.y + row.row.glyphs.first()?.pos.y))
+        .unwrap_or(0.0)
+}
+
+/// A region being dragged: its id, the state before the drag, its place then (on the page
+/// in points at 100 %), and where the pointer was pressed, on the screen.
+struct Dragging {
+    id: u64,
+    before: State,
+    at: Pos2,
+    pressed: Pos2,
+}
+
+/// `at` on the grid.
+fn snap(at: Pos2) -> Pos2 {
+    pos2((at.x / GRID).round() * GRID, (at.y / GRID).round() * GRID)
+}
+
+/// The worksheet's colors: paper, its edge, the text, errors, links, the insertion point and
+/// the outlines of the region edited and the one under the mouse.
+struct Colors {
+    paper: Color32,
+    edge: Color32,
+    ink: Color32,
+    error: Color32,
+    link: Color32,
+    point: Color32,
+    active: Color32,
+    hover: Color32,
+    grid: Color32,
+}
+
+impl Colors {
+    /// White paper with black ink in light mode, a dark gray page with light ink in dark
+    /// mode.
+    fn new(ctx: &egui::Context) -> Colors {
+        let dark = ctx.global_style().visuals.dark_mode;
+        let accent = theme::accent(ctx);
+        if dark {
+            Colors {
+                paper: Color32::from_gray(32),
+                edge: Color32::from_gray(60),
+                ink: Color32::from_gray(235),
+                error: Color32::from_rgb(255, 110, 100),
+                link: Color32::from_rgb(110, 170, 255),
+                point: Color32::from_rgb(255, 110, 100),
+                active: accent,
+                hover: Color32::from_gray(90),
+                grid: Color32::from_gray(40),
+            }
+        } else {
+            Colors {
+                paper: Color32::WHITE,
+                edge: Color32::from_gray(200),
+                ink: Color32::from_gray(10),
+                error: Color32::from_rgb(200, 30, 30),
+                link: Color32::from_rgb(20, 90, 200),
+                point: Color32::from_rgb(220, 40, 40),
+                active: accent,
+                hover: Color32::from_gray(190),
+                grid: Color32::from_gray(242),
+            }
+        }
+    }
+}
+
+/// The paper, `pages` pages in `page`, with a dashed line where one ends and the next
+/// begins.
+fn draw_page(painter: &egui::Painter, page: Rect, pages: usize, zoom: f32, colors: &Colors) {
+    let shadow = egui::Shadow {
+        offset: [0, 2],
+        blur: 8,
+        spread: 0,
+        color: Color32::from_black_alpha(40),
+    };
+    painter.add(shadow.as_shape(page, 2.0));
+    painter.rect_filled(page, 2.0, colors.paper);
+    painter.rect_stroke(
+        page,
+        2.0,
+        Stroke::new(1.0, colors.edge),
+        StrokeKind::Outside,
+    );
+    for k in 1..pages {
+        let y = page.top() + k as f32 * PAGE.y * zoom;
+        painter.add(egui::Shape::dashed_line(
+            &[pos2(page.left(), y), pos2(page.right(), y)],
+            Stroke::new(1.0, colors.edge),
+            6.0,
+            4.0,
+        ));
+    }
+}
+
+/// The grid regions snap to over `page`, in thin lines of `color`: every [`GRID`] points,
+/// or every few where those would lie closer than [`GRID_SPACING`] on the screen.
+fn draw_grid(painter: &egui::Painter, page: Rect, zoom: f32, color: Color32) {
+    let mut step = GRID * zoom;
+    while step < GRID_SPACING {
+        step *= 2.0;
+    }
+    let stroke = Stroke::new(1.0, color);
+    // Inside the page's edge, which the paper's outline draws.
+    let (xs, ys) = (page.x_range().shrink(0.5), page.y_range().shrink(0.5));
+    let mut x = page.left() + step;
+    while x < page.right() - 0.5 {
+        painter.vline(x, ys, stroke);
+        x += step;
+    }
+    let mut y = page.top() + step;
+    while y < page.bottom() - 0.5 {
+        painter.hline(xs, y, stroke);
+        y += step;
+    }
+}
+
+/// The insertion point at `at`: a small cross.
+fn draw_point(painter: &egui::Painter, at: Pos2, zoom: f32, color: Color32) {
+    let arm = 5.0 * zoom;
+    let stroke = Stroke::new(1.5, color);
+    painter.line_segment([at - vec2(arm, 0.0), at + vec2(arm, 0.0)], stroke);
+    painter.line_segment([at - vec2(0.0, arm), at + vec2(0.0, arm)], stroke);
+}

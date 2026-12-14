@@ -1,0 +1,370 @@
+//! Formulas as they are typeset: statements and results turned into the editing tree
+//! ([`Row`]) that the layout draws. `/` becomes a fraction, `^` a superscript, `sqrt(x)` a
+//! radical, the part of a name after `_` a subscript, and a number from 10⁶ up or below
+//! 10⁻⁴ a power of ten, as results show them (`1.5e9` is 1.5×10⁹, with a cross, unlike the
+//! dot of a product). A unit follows its number (`5m`; the layout sets it apart and
+//! upright), the units with powers below 0 under a fraction bar. Parentheses go only where
+//! the tree needs them, fewer than in text mode, as a fraction and a superscript already
+//! group their parts. The imaginary unit after a number is `i` or `j`, as
+//! [`ImaginaryUnit`] says: text mode reads both, so the tree's text reads back either way.
+
+use crate::ast::{Expr, Op, Statement, Unit};
+use crate::parse::{parse, parse_expr, parse_unit};
+use crate::rows::{Node, Row};
+use crate::units;
+
+/// The define sign: `:=` as one character.
+pub const DEFINE: char = '\u{2254}';
+
+/// The letter the imaginary unit is shown as after a number: `i`, as mathematics writes it,
+/// or `j`, as electrical engineering does.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ImaginaryUnit {
+    #[default]
+    I,
+    J,
+}
+
+impl ImaginaryUnit {
+    pub const ALL: [ImaginaryUnit; 2] = [ImaginaryUnit::I, ImaginaryUnit::J];
+
+    pub fn letter(self) -> char {
+        match self {
+            ImaginaryUnit::I => 'i',
+            ImaginaryUnit::J => 'j',
+        }
+    }
+}
+
+/// A formula's text typeset: its statement if it parses, or an equation of expressions
+/// (`A = π*r^2`, as text regions show it); otherwise its characters as they were typed.
+pub fn formula(text: &str, imaginary: ImaginaryUnit) -> Row {
+    if let Ok(statement) = parse(text) {
+        return self::statement(&statement, imaginary);
+    }
+    let sides: Result<Vec<Expr>, _> = text.split('=').map(parse_expr).collect();
+    match sides {
+        Ok(sides) if sides.len() > 1 && !text.contains(":=") => {
+            let mut out = Vec::new();
+            for (i, side) in sides.iter().enumerate() {
+                if i > 0 {
+                    out.push(Node::Char('='));
+                }
+                push_expr(&mut out, side, imaginary);
+            }
+            Row::new(out)
+        }
+        _ => Row::chars(text.trim()),
+    }
+}
+
+/// A statement typeset: `f(x) ≔ x² + 1`, `a =`.
+pub fn statement(statement: &Statement, imaginary: ImaginaryUnit) -> Row {
+    let mut out = Vec::new();
+    match statement {
+        Statement::Define { name, params, body } => {
+            push_name(&mut out, name);
+            if !params.is_empty() {
+                let mut inner = Vec::new();
+                for (i, param) in params.iter().enumerate() {
+                    if i > 0 {
+                        inner.push(Node::Char(','));
+                    }
+                    push_name(&mut inner, param);
+                }
+                out.push(Node::Paren(Row::new(inner)));
+            }
+            out.push(Node::Char(DEFINE));
+            push_expr(&mut out, body, imaginary);
+        }
+        Statement::Evaluate(expr, unit) => {
+            push_expr(&mut out, expr, imaginary);
+            out.push(Node::Char('='));
+            if let Some(unit) = unit {
+                push_unit(&mut out, unit);
+            }
+        }
+        Statement::Expr(expr) => push_expr(&mut out, expr, imaginary),
+    }
+    Row::new(out)
+}
+
+/// An expression typeset.
+pub fn expr(expr: &Expr, imaginary: ImaginaryUnit) -> Row {
+    let mut out = Vec::new();
+    push_expr(&mut out, expr, imaginary);
+    Row::new(out)
+}
+
+/// A result as [`crate::value::format`] writes it typeset: `1.5e9` as 1.5×10⁹, `3 - 4i`
+/// with a minus sign, `9.81 m/s^2` with its unit as a fraction.
+pub fn result(text: &str, imaginary: ImaginaryUnit) -> Row {
+    let (number, unit) = split_result(text);
+    let mut out = result_value(number, imaginary).nodes;
+    if let Some(unit) = unit {
+        push_unit(&mut out, &unit);
+    }
+    Row::new(out)
+}
+
+/// A result typeset without its unit: the number a formula with a display unit shows
+/// between `=` and the unit (`50` of `50 km/h`).
+pub fn result_value(text: &str, imaginary: ImaginaryUnit) -> Row {
+    let number = split_result(text).0;
+    match number
+        .strip_prefix('(')
+        .and_then(|inner| inner.strip_suffix(')'))
+    {
+        Some(inner) => Row::new(vec![Node::Paren(result_number(inner, imaginary))]),
+        None => result_number(number, imaginary),
+    }
+}
+
+/// A result's text split into its number and its unit, if it has one.
+fn split_result(text: &str) -> (&str, Option<Unit>) {
+    match text.rsplit_once(' ') {
+        Some((number, unit)) if parse_unit(unit).is_ok() => (number, parse_unit(unit).ok()),
+        _ => match text.strip_suffix('\u{B0}') {
+            Some(number) => (number, Some(Unit::named("\u{B0}"))),
+            None => (text, None),
+        },
+    }
+}
+
+/// A result's number typeset, an `i` after a number as `imaginary`.
+fn result_number(text: &str, imaginary: ImaginaryUnit) -> Row {
+    let mut out = Vec::new();
+    let mut rest = text;
+    while let Some(c) = rest.chars().next() {
+        if c.is_ascii_digit() || c == '.' {
+            let end = number_end(rest);
+            push_number(&mut out, &rest[..end]);
+            rest = &rest[end..];
+            if let Some(after) = rest.strip_prefix('i') {
+                out.push(Node::Char(imaginary.letter()));
+                rest = after;
+            }
+            continue;
+        }
+        if !c.is_whitespace() {
+            out.push(Node::Char(c));
+        }
+        rest = &rest[c.len_utf8()..];
+    }
+    Row::new(out)
+}
+
+/// A unit typeset: `kg·m` over `s²`; units with powers below 0 alone as `s⁻¹`.
+fn push_unit(out: &mut Vec<Node>, unit: &Unit) {
+    let product = |factors: &[(String, i32)], sign: i32| {
+        let mut row = Vec::new();
+        for (i, (name, power)) in factors.iter().enumerate() {
+            if i > 0 {
+                row.push(Node::Char('*'));
+            }
+            row.extend(name.chars().map(Node::Char));
+            if sign * power != 1 {
+                row.push(Node::Sup(Row::chars(&(sign * power).to_string())));
+            }
+        }
+        Row::new(row)
+    };
+    let split = unit.factors.partition_point(|(_, p)| *p >= 0);
+    let (up, down) = unit.factors.split_at(split);
+    if up.is_empty() || down.is_empty() {
+        out.extend(product(&unit.factors, 1).nodes);
+    } else {
+        out.push(Node::Frac {
+            num: product(up, 1),
+            den: product(down, -1),
+        });
+    }
+}
+
+/// How tightly each kind of expression holds together as it is typeset, loosest first: as
+/// text mode prints it, but a fraction is as tight as a name, and a number with an exponent
+/// is a product.
+const SUM: u8 = 1;
+const PRODUCT: u8 = 3;
+const NEG: u8 = 5;
+const QUANTITY: u8 = 6;
+const POWER: u8 = 8;
+const ATOM: u8 = 10;
+
+fn tightness(expr: &Expr) -> u8 {
+    match expr {
+        Expr::Binary(Op::Add | Op::Sub, ..) => SUM,
+        Expr::Binary(Op::Mul, ..) => PRODUCT,
+        Expr::Neg(_) => NEG,
+        Expr::Quantity(..) => QUANTITY,
+        Expr::Number(value) | Expr::Imaginary(value) if shown_number(*value).contains('e') => {
+            QUANTITY
+        }
+        Expr::Binary(Op::Pow, ..) => POWER,
+        Expr::Binary(Op::Div, ..)
+        | Expr::Number(_)
+        | Expr::Imaginary(_)
+        | Expr::Name(_)
+        | Expr::Call(..) => ATOM,
+    }
+}
+
+fn push_expr(out: &mut Vec<Node>, expr: &Expr, imaginary: ImaginaryUnit) {
+    match expr {
+        Expr::Number(value) => push_number(out, &shown_number(*value)),
+        Expr::Imaginary(value) => {
+            push_number(out, &shown_number(*value));
+            out.push(Node::Char(imaginary.letter()));
+        }
+        Expr::Name(name) => push_name(out, name),
+        Expr::Neg(operand) => {
+            out.push(Node::Char('-'));
+            push_operand(out, operand, QUANTITY, false, imaginary);
+        }
+        Expr::Binary(Op::Div, num, den) => out.push(Node::Frac {
+            num: self::expr(num, imaginary),
+            den: self::expr(den, imaginary),
+        }),
+        Expr::Binary(Op::Pow, base, exponent) => {
+            // A fraction or a power raised again needs parentheses to say what is raised.
+            let bare = match &**base {
+                Expr::Binary(Op::Div | Op::Pow, ..) => false,
+                base => tightness(base) == ATOM,
+            };
+            if bare {
+                push_expr(out, base, imaginary);
+            } else {
+                out.push(Node::Paren(self::expr(base, imaginary)));
+            }
+            out.push(Node::Sup(self::expr(exponent, imaginary)));
+        }
+        Expr::Binary(op, left, right) => {
+            let (left_min, right_min, sign) = match op {
+                Op::Add => (SUM, SUM + 1, '+'),
+                Op::Sub => (SUM, SUM + 1, '-'),
+                _ => (PRODUCT, PRODUCT + 1, '*'),
+            };
+            // `(5m)·s`: `5m·s` would be a quantity in m·s.
+            if *op == Op::Mul && ends_with_quantity(left) && starts_with_unit(right) {
+                out.push(Node::Paren(self::expr(left, imaginary)));
+            } else {
+                push_operand(out, left, left_min, NEG >= left_min, imaginary);
+            }
+            out.push(Node::Char(sign));
+            push_operand(out, right, right_min, false, imaginary);
+        }
+        Expr::Quantity(number, unit) => {
+            match &**number {
+                Expr::Number(_) | Expr::Imaginary(_) => push_expr(out, number, imaginary),
+                inner => out.push(Node::Paren(self::expr(inner, imaginary))),
+            }
+            push_unit(out, unit);
+        }
+        Expr::Call(name, args) if name == "sqrt" && args.len() == 1 => {
+            out.push(Node::Sqrt(self::expr(&args[0], imaginary)));
+        }
+        Expr::Call(name, args) => {
+            push_name(out, name);
+            let mut inner = Vec::new();
+            for (i, arg) in args.iter().enumerate() {
+                if i > 0 {
+                    inner.push(Node::Char(','));
+                }
+                push_expr(&mut inner, arg, imaginary);
+            }
+            out.push(Node::Paren(Row::new(inner)));
+        }
+    }
+}
+
+/// `operand`, in parentheses unless it holds together at least `min` tightly; a negation
+/// only where `neg` allows it.
+fn push_operand(out: &mut Vec<Node>, operand: &Expr, min: u8, neg: bool, imaginary: ImaginaryUnit) {
+    let bare = match operand {
+        Expr::Neg(_) => neg,
+        _ => tightness(operand) >= min,
+    };
+    if bare {
+        push_expr(out, operand, imaginary);
+    } else {
+        out.push(Node::Paren(self::expr(operand, imaginary)));
+    }
+}
+
+/// Whether `expr`, typeset where it needs no parentheses, may end with a quantity.
+fn ends_with_quantity(expr: &Expr) -> bool {
+    match expr {
+        Expr::Quantity(..) => true,
+        Expr::Neg(inner) | Expr::Binary(Op::Mul, _, inner) => ends_with_quantity(inner),
+        _ => false,
+    }
+}
+
+/// Whether `expr` typeset may start with a unit's name, which would go on with a unit
+/// before it.
+fn starts_with_unit(expr: &Expr) -> bool {
+    match expr {
+        Expr::Name(name) => units::is_unit(name),
+        Expr::Binary(_, left, _) | Expr::Quantity(left, _) => starts_with_unit(left),
+        _ => false,
+    }
+}
+
+/// A name, the part after its first `_` as a subscript.
+fn push_name(out: &mut Vec<Node>, name: &str) {
+    match name.split_once('_') {
+        Some((base, sub)) if !base.is_empty() && !sub.is_empty() => {
+            out.extend(base.chars().map(Node::Char));
+            out.push(Node::Sub(Row::chars(sub)));
+        }
+        _ => out.extend(name.chars().map(Node::Char)),
+    }
+}
+
+/// `value` written with an exponent from 10⁶ up and below 10⁻⁴, plainly between, every
+/// digit kept.
+fn shown_number(value: f64) -> String {
+    if value != 0.0 && !(1e-4..1e6).contains(&value) {
+        format!("{value:e}")
+    } else {
+        format!("{value}")
+    }
+}
+
+/// A number as text mode writes it, its exponent as a power of ten after a cross.
+fn push_number(out: &mut Vec<Node>, text: &str) {
+    match text.split_once(['e', 'E']) {
+        Some((mantissa, exponent)) => {
+            out.extend(mantissa.chars().map(Node::Char));
+            out.extend([Node::Char('\u{D7}'), Node::Char('1'), Node::Char('0')]);
+            out.push(Node::Sup(Row::chars(exponent.trim_start_matches('+'))));
+        }
+        None => out.extend(text.chars().map(Node::Char)),
+    }
+}
+
+/// Where the number that `text` starts with ends: digits, a point and digits, and an
+/// exponent if digits follow its `e`.
+fn number_end(text: &str) -> usize {
+    let bytes = text.as_bytes();
+    let digits = |mut i: usize| {
+        while bytes.get(i).is_some_and(u8::is_ascii_digit) {
+            i += 1;
+        }
+        i
+    };
+    let mut end = digits(0);
+    if bytes.get(end) == Some(&b'.') {
+        end = digits(end + 1);
+    }
+    if matches!(bytes.get(end), Some(b'e' | b'E')) {
+        let mut exponent = end + 1;
+        if matches!(bytes.get(exponent), Some(b'+' | b'-')) {
+            exponent += 1;
+        }
+        if bytes.get(exponent).is_some_and(u8::is_ascii_digit) {
+            end = digits(exponent);
+        }
+    }
+    end
+}
