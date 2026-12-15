@@ -115,9 +115,17 @@ pub struct Formula {
     /// The items of what [`layout_with_inset`] set into the formula, which is no part of
     /// its tree; empty without one.
     pub inset: std::ops::Range<usize>,
+    /// The items of its units (see [`unit_nodes`]), a fraction's bar among them (`m/s²`),
+    /// to be drawn apart from names.
+    pub units: Vec<std::ops::Range<usize>>,
 }
 
 impl Formula {
+    /// Whether item `index` is part of a unit.
+    pub fn in_unit(&self, index: usize) -> bool {
+        self.units.iter().any(|r| r.contains(&index))
+    }
+
     /// Where the caret is drawn at `caret`, if that is a place in the formula.
     pub fn stop(&self, caret: &Caret) -> Option<&CaretStop> {
         self.carets.iter().find(|s| s.caret == *caret)
@@ -189,6 +197,13 @@ impl Formula {
 
     /// Moves everything by `dx`, `dy`, and takes it into `self`.
     pub(crate) fn place(&mut self, other: Formula, dx: f32, dy: f32) {
+        let offset = self.items.len();
+        self.units.extend(
+            other
+                .units
+                .into_iter()
+                .map(|r| r.start + offset..r.end + offset),
+        );
         self.items
             .extend(other.items.into_iter().map(|item| item.shifted(dx, dy)));
         self.carets
@@ -368,6 +383,7 @@ impl Layout<'_, '_> {
             let width = rect.right + pad;
             return Formula {
                 inset: 0..0,
+                units: Vec::new(),
                 width,
                 ascent: strut_ascent,
                 descent: strut_descent,
@@ -449,7 +465,12 @@ impl Layout<'_, '_> {
             laid.ascent = laid.ascent.max(part.ascent);
             laid.descent = laid.descent.max(part.descent);
             let width = part.width;
+            let start = laid.items.len();
             laid.place(part, at, 0.0);
+            // A unit's row is all unit: the node it is in says so already.
+            if units[index] && !unit {
+                laid.units.push(start..laid.items.len());
+            }
             sub_at = match node {
                 Node::Sub(_) => Some(x),
                 _ => None,
@@ -494,6 +515,7 @@ impl Layout<'_, '_> {
         };
         Formula {
             inset: 0..0,
+            units: Vec::new(),
             width: before + glyph.advance + after,
             ascent: glyph.ascent,
             descent: glyph.descent,
@@ -557,6 +579,7 @@ impl Layout<'_, '_> {
         let width = num.width.max(den.width) + 2.0 * pad;
         let mut laid = Formula {
             inset: 0..0,
+            units: Vec::new(),
             width,
             ascent: up + num.ascent,
             descent: down + den.descent,
@@ -587,6 +610,7 @@ impl Layout<'_, '_> {
         let end = surd + 0.05 * size + body.width + 0.08 * size;
         let mut laid = Formula {
             inset: 0..0,
+            units: Vec::new(),
             width: end + 0.07 * size,
             ascent: -top + rule / 2.0 + extra,
             descent: bottom + rule / 2.0,
@@ -616,6 +640,7 @@ impl Layout<'_, '_> {
         if fits {
             let mut laid = Formula {
                 inset: 0..0,
+                units: Vec::new(),
                 width: open.advance + body.width + close.advance,
                 ascent: open.ascent,
                 descent: open.descent,
@@ -661,6 +686,7 @@ impl Layout<'_, '_> {
         };
         let mut laid = Formula {
             inset: 0..0,
+            units: Vec::new(),
             width: 2.0 * width + body.width,
             ascent: -top,
             descent: bottom,

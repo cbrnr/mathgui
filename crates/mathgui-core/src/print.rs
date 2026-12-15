@@ -233,3 +233,13 @@ pub fn number(value: f64) -> String {
         plain
     }
 }
+
+/// `text` spaced as its statement is printed, where only spaces tell the two apart: the
+/// text a formula typed in text mode shows. `None` where the text doesn't parse, or where
+/// printing it would change more than its spaces (`x·2`, `(a)`, `1.50`), so nothing
+/// typed is ever taken away.
+pub fn tidy(text: &str) -> Option<String> {
+    let printed = crate::parse::parse(text).ok()?.to_string();
+    let bare = |s: &str| s.chars().filter(|c| !c.is_whitespace()).collect::<String>();
+    (bare(&printed) == bare(text)).then_some(printed)
+}

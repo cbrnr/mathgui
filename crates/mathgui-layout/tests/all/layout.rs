@@ -185,6 +185,44 @@ fn a_unit_after_its_number_is_upright_and_a_thin_space_after_it() {
 }
 
 #[test]
+fn a_units_items_are_known_its_fraction_bar_among_them() {
+    let font = MathFont::stix();
+    // 5 m/s² + m: the unit's glyphs and bar, not the number or the variable.
+    let row = Row::new(vec![
+        Node::Char('5'),
+        Node::Frac {
+            num: Row::chars("m"),
+            den: Row::new(vec![Node::Char('s'), Node::Sup(Row::chars("2"))]),
+        },
+        Node::Char('+'),
+        Node::Char('m'),
+    ]);
+    let formula = layout(&font, &row, SIZE);
+    let in_unit: Vec<(String, bool)> = formula
+        .items
+        .iter()
+        .enumerate()
+        .map(|(i, item)| {
+            let what = match item {
+                Item::Glyph { c, .. } => c.to_string(),
+                Item::Rule(_) => "bar".into(),
+                _ => "other".into(),
+            };
+            (what, formula.in_unit(i))
+        })
+        .collect();
+    let unit: Vec<&str> = in_unit
+        .iter()
+        .filter(|(_, u)| *u)
+        .map(|(w, _)| w.as_str())
+        .collect();
+    let mut unit = unit;
+    unit.sort();
+    assert_eq!(unit, ["2", "bar", "m", "s"]);
+    assert_eq!(in_unit.iter().filter(|(_, u)| !*u).count(), 3);
+}
+
+#[test]
 fn an_inset_goes_between_a_node_and_what_follows() {
     let font = MathFont::stix();
     // v = km/h, with 50 set after the `=`.

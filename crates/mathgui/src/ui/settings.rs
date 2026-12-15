@@ -58,6 +58,12 @@ pub fn settings_window(ctx: &egui::Context, open: &mut bool, settings: &mut Sett
                     });
                     ui.end_row();
                     hint(ui, "Typing either works.");
+                    ui.label("Units");
+                    focus::control(ui, Ring::Checkbox, |ui| {
+                        ui.checkbox(&mut settings.muted_units, "Muted")
+                    });
+                    ui.end_row();
+                    hint(ui, "Drawn in gray, apart from names.");
                 });
             ui.add_space(6.0);
             if ui.add(PushButton::new("Restore Defaults")).clicked() {

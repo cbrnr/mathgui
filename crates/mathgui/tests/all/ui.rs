@@ -39,8 +39,15 @@ fn window() -> Harness<'static, App> {
 }
 
 fn window_in(mode: FormulaMode) -> Harness<'static, App> {
+    window_stepping(mode, 0.25)
+}
+
+/// The window, a frame every `dt` seconds: a sixtieth for clicks that are to count as one
+/// double-click, which kittest's quarter of a second between frames nearly takes up.
+fn window_stepping(mode: FormulaMode, dt: f32) -> Harness<'static, App> {
     let mut harness = Harness::builder()
         .with_size(vec2(1100.0, 800.0))
+        .with_step_dt(dt)
         .build_eframe(move |cc| App::new(&cc.egui_ctx, options(mode)));
     harness.run_steps(2);
     harness
@@ -133,7 +140,7 @@ fn typing_at_the_insertion_point_makes_a_formula_and_return_goes_on_below() {
     assert_eq!(harness.state().sheet().point(), None);
     type_text(&mut harness, "+1");
     press(&mut harness, Key::Enter);
-    assert_eq!(regions(&harness), [math(72.0, 72.0, "x := 3+1")]);
+    assert_eq!(regions(&harness), [math(72.0, 72.0, "x := 3 + 1")]);
     assert_eq!(harness.state().sheet().editing(), None);
     let below = harness.state().sheet().point().expect("a point below");
     assert_eq!(below.x, 72.0);
@@ -740,6 +747,135 @@ fn up_and_down_move_between_numerator_and_denominator() {
 }
 
 #[test]
+fn space_selects_a_level_more_of_a_formula_edited_as_text() {
+    let mut harness = window();
+    click_page(&mut harness, pos2(72.0, 72.0));
+    // Typed without spaces, it is spaced as it is printed.
+    type_text(&mut harness, "z:=3*x+5*y");
+    assert_eq!(regions(&harness), [math(72.0, 72.0, "z := 3*x + 5*y")]);
+    // Space is never typed: twice, it selects `y`, then `5*y`, which typing replaces.
+    type_text(&mut harness, " ");
+    type_text(&mut harness, " ");
+    type_text(&mut harness, "w");
+    assert_eq!(regions(&harness), [math(72.0, 72.0, "z := 3*x + w")]);
+    // Three times: `w`, the sum, the definition.
+    for _ in 0..3 {
+        type_text(&mut harness, " ");
+    }
+    type_text(&mut harness, "a");
+    assert_eq!(regions(&harness), [math(72.0, 72.0, "a")]);
+}
+
+/// Drags the pointer from `from` to `to` in steps, then lets go.
+fn drag(harness: &mut Harness<'_, App>, from: Pos2, to: Pos2) {
+    harness.drag_at(from);
+    harness.step();
+    for step in 1..=10 {
+        harness.hover_at(from + (to - from) * step as f32 / 10.0);
+        harness.step();
+    }
+    harness.drop_at(to);
+    harness.run_steps(2);
+}
+
+#[test]
+fn a_drag_selects_in_a_formula_edited_graphically() {
+    let mut harness = window_in(FormulaMode::Graphical);
+    click_page(&mut harness, pos2(72.0, 72.0));
+    type_text(&mut harness, "a+b*c+d");
+    let rect = harness.state().sheet().region_rect(0).expect("drawn");
+    // Across all of it, from its end back to its start: typing replaces the selection.
+    drag(
+        &mut harness,
+        rect.right_center() - vec2(1.0, 0.0),
+        rect.left_center() + vec2(1.0, 0.0),
+    );
+    let selected = harness.state().sheet().editor().and_then(|e| e.selected());
+    assert_eq!(selected.map(|r| r.linear()), Some("a+b*c+d".into()));
+    type_text(&mut harness, "x");
+    assert_eq!(edited_tree(&harness).map(|(t, _)| t), Some("x".into()));
+    // A drag on a formula not edited edits it and selects.
+    press(&mut harness, Key::Enter);
+    assert_eq!(harness.state().sheet().editing(), None);
+    let rect = harness.state().sheet().region_rect(0).expect("drawn");
+    drag(
+        &mut harness,
+        rect.left_center() + vec2(1.0, 0.0),
+        rect.right_center() + vec2(-1.0, 0.0),
+    );
+    assert_eq!(harness.state().sheet().editing(), Some(0));
+    let selected = harness.state().sheet().editor().and_then(|e| e.selected());
+    assert_eq!(selected.map(|r| r.linear()), Some("x".into()));
+}
+
+/// Half a second without input, so that the clicks before don't count with the next.
+fn pause(harness: &mut Harness<'_, App>) {
+    harness.run_steps(30);
+}
+
+/// Clicks twice at `at` in a window stepping fast enough (`window_stepping`).
+fn double_click(harness: &mut Harness<'_, App>, at: Pos2) {
+    pause(harness);
+    for _ in 0..2 {
+        harness.drag_at(at);
+        harness.step();
+        harness.drop_at(at);
+        harness.step();
+    }
+    harness.run_steps(2);
+}
+
+/// Clicks three times at `at`, as [`double_click`].
+fn triple_click(harness: &mut Harness<'_, App>, at: Pos2) {
+    pause(harness);
+    for _ in 0..3 {
+        harness.drag_at(at);
+        harness.step();
+        harness.drop_at(at);
+        harness.step();
+    }
+    harness.run_steps(2);
+}
+
+#[test]
+fn a_double_click_selects_an_operand_and_a_triple_click_all() {
+    for mode in [FormulaMode::Graphical, FormulaMode::Text] {
+        let mut harness = window_stepping(mode, 1.0 / 60.0);
+        click_page(&mut harness, pos2(72.0, 72.0));
+        type_text(&mut harness, "ab:=3*x+5*y");
+        press(&mut harness, Key::Enter);
+        // On the formula's first name, typeset still: typing replaces it.
+        let rect = harness.state().sheet().region_rect(0).expect("drawn");
+        double_click(&mut harness, rect.left_center() + vec2(2.0, 0.0));
+        type_text(&mut harness, "w");
+        assert_eq!(
+            regions(&harness),
+            [math(72.0, 72.0, "w := 3*x + 5*y")],
+            "{mode:?}"
+        );
+        let rect = harness.state().sheet().region_rect(0).expect("drawn");
+        triple_click(&mut harness, rect.left_center() + vec2(2.0, 0.0));
+        type_text(&mut harness, "q");
+        assert_eq!(regions(&harness), [math(72.0, 72.0, "q")], "{mode:?}");
+    }
+}
+
+#[test]
+fn a_double_click_in_text_mode_selects_a_number_whole() {
+    let mut harness = window_stepping(FormulaMode::Text, 1.0 / 60.0);
+    click_page(&mut harness, pos2(72.0, 72.0));
+    type_text(&mut harness, "a:=9.81*x");
+    let text = "a := 9.81*x";
+    assert_eq!(regions(&harness), [math(72.0, 72.0, text)]);
+    // On the `8`, in monospace: egui's word would end at the point.
+    let rect = harness.state().sheet().region_rect(0).expect("drawn");
+    let advance = rect.width() / text.chars().count() as f32;
+    double_click(&mut harness, rect.left_center() + vec2(advance * 7.5, 0.0));
+    type_text(&mut harness, "2");
+    assert_eq!(regions(&harness), [math(72.0, 72.0, "a := 2*x")]);
+}
+
+#[test]
 fn an_unfinished_formula_keeps_its_structure() {
     let mut harness = window_in(FormulaMode::Graphical);
     click_page(&mut harness, pos2(72.0, 72.0));
@@ -769,7 +905,7 @@ fn command_e_switches_a_formula_between_graphical_and_text_mode() {
     assert_eq!(harness.state().sheet().text_mode(), Some(true));
     assert_eq!(text_fields(&harness), 1);
     type_text(&mut harness, "+1");
-    assert_eq!(regions(&harness), [math(72.0, 72.0, "a/b+1")]);
+    assert_eq!(regions(&harness), [math(72.0, 72.0, "a/b + 1")]);
     press_command(&mut harness, command(), Key::E);
     assert_eq!(harness.state().sheet().text_mode(), Some(false));
     let (tree, _) = edited_tree(&harness).expect("a graphical editor");
@@ -1397,6 +1533,7 @@ fn settings_are_kept_between_runs() {
         palette: false,
         grid: true,
         imaginary: mathgui_core::typeset::ImaginaryUnit::J,
+        muted_units: false,
     };
     let mut storage = Memory::default();
     settings.save(&mut storage);

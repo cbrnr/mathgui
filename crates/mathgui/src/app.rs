@@ -585,6 +585,8 @@ impl App {
         self.sheet.set_mode(self.options.settings.formula_mode);
         self.sheet.set_grid(self.options.settings.grid);
         self.sheet.set_imaginary(self.options.settings.imaginary);
+        self.sheet
+            .set_muted_units(self.options.settings.muted_units);
         egui::CentralPanel::default()
             .frame(egui::Frame::central_panel(ui.style()).fill(theme::content_fill(ui.visuals())))
             .show(ui, |ui| self.sheet.show(ui, keys));

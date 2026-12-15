@@ -1,0 +1,565 @@
+//! The parts of a formula that Space selects, one level wider at each press: an operand
+//! (a name or number with its scripts, a call, a structure, a unit), then the product,
+//! sum, list, equation and definition it belongs to, then the structure around its row,
+//! and so on up to the whole formula. `3*x + 5*y`, the caret after `y`, gives `y`, `5*y`,
+//! `3*x + 5*y`.
+//!
+//! The parts are found in the editing tree by the operators' precedence, as the parser
+//! reads them, but from a row that may be incomplete: an operand missing next to an
+//! operator leaves a part out, never all of them. Text mode's text is read as such a tree
+//! too ([`widen_text`]), so Space selects the same parts in both modes.
+//!
+//! A double-click selects the operand under the pointer ([`operand_at`]), the part the
+//! first Space selects, from where Space goes on widening.
+
+use std::collections::HashMap;
+use std::ops::Range;
+
+use crate::editor::Selection;
+use crate::rows::{Caret, Node, Row, Step};
+use crate::typeset::DEFINE;
+use crate::units::unit_nodes;
+
+/// What a part of a row is, from what binds least to what binds most.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Kind {
+    /// `f(x) ≔ x²`.
+    Definition,
+    /// `x + 1 =`, `v = km/h`.
+    Equation,
+    /// `a, b`, the arguments of a call.
+    List,
+    /// `a + b - c`.
+    Sum,
+    /// `a*b/c`.
+    Product,
+    /// `-a`.
+    Negation,
+    /// Operands side by side without an operator: a number and its unit (`5 m`).
+    Juxtaposed,
+    /// An operand: a name or number with its scripts, a call with its name, a structure
+    /// with its scripts, a unit.
+    Operand,
+}
+
+/// A part of a row: its nodes from `start` to `end`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Part {
+    pub start: usize,
+    pub end: usize,
+    pub kind: Kind,
+}
+
+/// A token of a row: an operand's nodes, or an operator.
+#[derive(Clone, Copy, Debug)]
+enum Token {
+    Operand(usize, usize),
+    Op(usize, char),
+}
+
+impl Token {
+    fn range(self) -> (usize, usize) {
+        match self {
+            Token::Operand(start, end) => (start, end),
+            Token::Op(at, _) => (at, at + 1),
+        }
+    }
+}
+
+/// Whether `c` is part of a name or number.
+pub(crate) fn word(c: char) -> bool {
+    c.is_alphanumeric() || c == '.' || c == '_'
+}
+
+/// The level of the operator `c` between two operands; `None` for a character that is no
+/// operator.
+fn level(c: char) -> Option<Kind> {
+    match c {
+        DEFINE => Some(Kind::Definition),
+        '=' => Some(Kind::Equation),
+        ',' => Some(Kind::List),
+        '+' | '-' | '\u{2212}' => Some(Kind::Sum),
+        '*' | '/' | '\u{B7}' | '\u{D7}' | '\u{F7}' | '\u{22C5}' => Some(Kind::Product),
+        _ => None,
+    }
+}
+
+/// The tokens of `row`: operands, units after their numbers among them, and operators.
+/// Spaces are skipped; any other character is an operand of its own.
+fn tokens(row: &Row) -> Vec<Token> {
+    let nodes = &row.nodes;
+    let units = unit_nodes(row);
+    let scripts = |mut i: usize| {
+        while i < nodes.len() && !units[i] && matches!(nodes[i], Node::Sup(_) | Node::Sub(_)) {
+            i += 1;
+        }
+        i
+    };
+    let mut tokens = Vec::new();
+    let mut i = 0;
+    while i < nodes.len() {
+        let start = i;
+        if units[i] {
+            while i < nodes.len() && units[i] {
+                i += 1;
+            }
+            tokens.push(Token::Operand(start, i));
+            continue;
+        }
+        match nodes[i] {
+            Node::Char(' ') => {
+                i += 1;
+                continue;
+            }
+            Node::Char(c) if word(c) => {
+                while i < nodes.len() && !units[i] && matches!(nodes[i], Node::Char(c) if word(c)) {
+                    i += 1;
+                }
+                // A call: its name with its parentheses.
+                if i < nodes.len() && !units[i] && matches!(nodes[i], Node::Paren(_)) {
+                    i += 1;
+                }
+                i = scripts(i);
+            }
+            Node::Char(c) if level(c).is_some() => {
+                tokens.push(Token::Op(i, c));
+                i += 1;
+                continue;
+            }
+            Node::Char(_) => i += 1,
+            Node::Paren(_) | Node::Frac { .. } | Node::Sqrt(_) => i = scripts(i + 1),
+            // Scripts with nothing before them to belong to are an operand of their own.
+            Node::Sup(_) | Node::Sub(_) => i = scripts(i).max(i + 1),
+        }
+        tokens.push(Token::Operand(start, i));
+    }
+    tokens
+}
+
+/// The parts of `row`, in no particular order; parts of more than one kind may cover the
+/// same nodes. The whole row is not among them unless it is a part of its own.
+pub fn parts(row: &Row) -> Vec<Part> {
+    let mut parts = Vec::new();
+    split(&tokens(row), Kind::Definition, &mut parts);
+    parts
+}
+
+/// The kind that comes after `kind`, binding more.
+fn next(kind: Kind) -> Kind {
+    match kind {
+        Kind::Definition => Kind::Equation,
+        Kind::Equation => Kind::List,
+        Kind::List => Kind::Sum,
+        Kind::Sum => Kind::Product,
+        Kind::Product => Kind::Negation,
+        Kind::Negation => Kind::Juxtaposed,
+        Kind::Juxtaposed | Kind::Operand => Kind::Operand,
+    }
+}
+
+/// Adds the parts of `tokens`, read at `kind` and the kinds that bind more, to `parts`.
+fn split(tokens: &[Token], kind: Kind, parts: &mut Vec<Part>) {
+    let (Some(first), Some(last)) = (tokens.first(), tokens.last()) else {
+        return;
+    };
+    let whole = |kind| Part {
+        start: first.range().0,
+        end: last.range().1,
+        kind,
+    };
+    match kind {
+        Kind::Negation => {
+            if let Token::Op(_, '-' | '\u{2212}' | '+') = first {
+                parts.push(whole(kind));
+                return split(&tokens[1..], kind, parts);
+            }
+            split(tokens, next(kind), parts);
+        }
+        Kind::Juxtaposed | Kind::Operand => {
+            if tokens.len() > 1 {
+                parts.push(whole(Kind::Juxtaposed));
+            }
+            for token in tokens {
+                if let Token::Operand(start, end) = *token {
+                    parts.push(Part {
+                        start,
+                        end,
+                        kind: Kind::Operand,
+                    });
+                }
+            }
+        }
+        _ => {
+            // The operators of this level between two operands: a sign after an operator,
+            // or at the start, belongs to a negation instead.
+            let binary = |i: usize| match tokens[i] {
+                Token::Op(_, c) => {
+                    level(c) == Some(kind)
+                        && (kind != Kind::Sum
+                            || i > 0 && matches!(tokens[i - 1], Token::Operand(..)))
+                }
+                Token::Operand(..) => false,
+            };
+            let mut pieces = 0;
+            let mut from = 0;
+            for i in 0..=tokens.len() {
+                if i == tokens.len() || binary(i) {
+                    split(&tokens[from..i], next(kind), parts);
+                    pieces += 1;
+                    from = i + 1;
+                }
+            }
+            if pieces > 1 {
+                parts.push(whole(kind));
+            }
+        }
+    }
+}
+
+/// The part the selection from `start` to `end` in the row at `path` widens to: see the
+/// module's description. With no selection (`start == end`, the caret), the operand at
+/// the caret: before it, or after it where none is before it; after an operator, none.
+pub fn widen(root: &Row, path: &[Step], start: usize, end: usize) -> Option<Selection> {
+    let row = root.row_at(path)?;
+    let parts = parts(row);
+    let select = |start: usize, end: usize| Selection {
+        path: path.to_vec(),
+        start,
+        end,
+    };
+    if start == end {
+        let operands = || parts.iter().filter(|p| p.kind == Kind::Operand);
+        let at = operands()
+            .find(|p| p.start < end && end <= p.end)
+            .or_else(|| operands().find(|p| p.start == end));
+        if let Some(part) = at {
+            return Some(select(part.start, part.end));
+        }
+        if end > 0 {
+            return None;
+        }
+    }
+    let wider = parts
+        .iter()
+        .filter(|p| p.start <= start && end <= p.end && (p.start, p.end) != (start, end))
+        .min_by_key(|p| p.end - p.start);
+    if let Some(part) = wider {
+        return Some(select(part.start, part.end));
+    }
+    if (start, end) != (0, row.len()) && !row.is_empty() {
+        return Some(select(0, row.len()));
+    }
+    // The structure the row is in, as the operand it is part of in its own row.
+    let (step, parent) = path.split_last()?;
+    let around = parts_around(root, parent, step.node)?;
+    Some(Selection {
+        path: parent.to_vec(),
+        start: around.0,
+        end: around.1,
+    })
+}
+
+/// The operand at `caret` in `root`, which a double-click there selects: the one after the
+/// caret if `after` (the pointer was right of it), the one before it otherwise; the one on
+/// the other side where there is none on that one. `None` between two operators, and in
+/// an empty row.
+pub fn operand_at(root: &Row, caret: &Caret, after: bool) -> Option<Selection> {
+    let row = root.row_at(&caret.path)?;
+    let at = caret.offset;
+    let parts = parts(row);
+    let operands = || parts.iter().filter(|p| p.kind == Kind::Operand);
+    let before_it = || operands().find(|p| p.start < at && at <= p.end);
+    let after_it = || operands().find(|p| p.start <= at && at < p.end);
+    let part = if after {
+        after_it().or_else(before_it)
+    } else {
+        before_it().or_else(after_it)
+    }?;
+    Some(Selection {
+        path: caret.path.clone(),
+        start: part.start,
+        end: part.end,
+    })
+}
+
+/// The least part of the row at `path` that holds its node `node`.
+fn parts_around(root: &Row, path: &[Step], node: usize) -> Option<(usize, usize)> {
+    let row = root.row_at(path)?;
+    parts(row)
+        .iter()
+        .filter(|p| p.start <= node && node < p.end)
+        .min_by_key(|p| p.end - p.start)
+        .map(|p| (p.start, p.end))
+        .or(Some((node, node + 1)))
+}
+
+/// The kind of part nodes `start` to `end` of `row` are, the one that binds least where
+/// parts of more than one kind cover them; `None` if they are no part.
+pub fn kind_of(row: &Row, start: usize, end: usize) -> Option<Kind> {
+    parts(row)
+        .iter()
+        .filter(|p| (p.start, p.end) == (start, end))
+        .map(|p| p.kind)
+        .min()
+}
+
+/// The nodes between carets `a` and `b`, in the row both are in or around: a caret in a
+/// structure's row stands for the whole structure in a row further out. The selection a
+/// drag from `a` to `b` makes.
+pub fn between(a: &Caret, b: &Caret) -> Selection {
+    let common = a
+        .path
+        .iter()
+        .zip(&b.path)
+        .take_while(|(x, y)| x.node == y.node && x.child == y.child)
+        .count();
+    let range = |caret: &Caret| match caret.path.get(common) {
+        Some(step) => (step.node, step.node + 1),
+        None => (caret.offset, caret.offset),
+    };
+    let (from, to) = (range(a), range(b));
+    Selection {
+        path: a.path[..common].to_vec(),
+        start: from.0.min(to.0),
+        end: from.1.max(to.1),
+    }
+}
+
+/// Text mode's text read as an editing tree, and the characters each node came from.
+struct Read {
+    row: Row,
+    /// For each row of the tree, by its path, the range of characters of each node.
+    chars: HashMap<Vec<Step>, Vec<Range<usize>>>,
+}
+
+impl Read {
+    /// `text` as a tree: parentheses as [`Node::Paren`], a power as [`Node::Sup`] (`^2`,
+    /// `^-1`, `^(a+b)`), `:=` as `≔`, spaces left out.
+    fn new(text: &str) -> Read {
+        let text: Vec<char> = text.chars().collect();
+        let mut chars = HashMap::new();
+        let mut at = 0;
+        let row = read_row(&text, &mut at, &[], false, &mut chars);
+        Read { row, chars }
+    }
+
+    /// The caret at character `at` of the text.
+    fn caret(&self, at: usize) -> Caret {
+        let mut path = Vec::new();
+        loop {
+            let ranges = self.chars.get(&path).map_or(&[][..], Vec::as_slice);
+            let row = self.row.row_at(&path);
+            let inside = ranges.iter().enumerate().find(|(i, r)| {
+                r.start < at
+                    && at < r.end
+                    && row
+                        .and_then(|row| row.nodes.get(*i))
+                        .is_some_and(|n| n.child_count() > 0)
+            });
+            match inside {
+                Some((node, _)) => path.push(Step { node, child: 0 }),
+                None => {
+                    let offset = ranges.iter().filter(|r| r.start < at).count();
+                    return Caret { path, offset };
+                }
+            }
+        }
+    }
+
+    /// The characters of `selection`.
+    fn range(&self, selection: &Selection) -> Option<Range<usize>> {
+        let ranges = self.chars.get(&selection.path)?;
+        let first = ranges.get(selection.start)?;
+        let last = ranges.get(selection.end.checked_sub(1)?)?;
+        Some(first.start..last.end)
+    }
+}
+
+/// The row that starts at `text[*at]`, up to a `)` if `closed` (not taken), or the end.
+fn read_row(
+    text: &[char],
+    at: &mut usize,
+    path: &[Step],
+    closed: bool,
+    chars: &mut HashMap<Vec<Step>, Vec<Range<usize>>>,
+) -> Row {
+    let mut nodes = Vec::new();
+    let mut ranges = Vec::new();
+    let child = |nodes: &Vec<Node>| {
+        let mut path = path.to_vec();
+        path.push(Step {
+            node: nodes.len(),
+            child: 0,
+        });
+        path
+    };
+    while let Some(&c) = text.get(*at) {
+        let start = *at;
+        if c.is_whitespace() {
+            *at += 1;
+            continue;
+        }
+        if c == ')' && closed {
+            break;
+        }
+        let after_word = matches!(nodes.last(), Some(Node::Char(c)) if word(*c));
+        let node = match c {
+            '(' => {
+                *at += 1;
+                let inner = read_row(text, at, &child(&nodes), true, chars);
+                if text.get(*at) == Some(&')') {
+                    *at += 1;
+                }
+                Node::Paren(inner)
+            }
+            '^' => {
+                *at += 1;
+                while text.get(*at).is_some_and(|c| c.is_whitespace()) {
+                    *at += 1;
+                }
+                let path = child(&nodes);
+                match text.get(*at) {
+                    Some('(') => {
+                        *at += 1;
+                        let inner = read_row(text, at, &path, true, chars);
+                        if text.get(*at) == Some(&')') {
+                            *at += 1;
+                        }
+                        Node::Sup(inner)
+                    }
+                    Some(&c) if word(c) || c == '-' || c == '\u{2212}' => {
+                        let mut inner = Vec::new();
+                        let mut inner_ranges = Vec::new();
+                        let mut first = true;
+                        while let Some(&c) = text.get(*at) {
+                            let sign = first && (c == '-' || c == '\u{2212}');
+                            if !(word(c) || sign) {
+                                break;
+                            }
+                            inner.push(Node::Char(c));
+                            inner_ranges.push(*at..*at + 1);
+                            *at += 1;
+                            first = false;
+                        }
+                        chars.insert(path, inner_ranges);
+                        Node::Sup(Row::new(inner))
+                    }
+                    _ => Node::Char('^'),
+                }
+            }
+            ':' if text.get(*at + 1) == Some(&'=') => {
+                *at += 2;
+                Node::Char(DEFINE)
+            }
+            c if (c.is_ascii_digit() || c == '.') && !after_word => {
+                // A number, its exponent's sign standing as a digit: `1.5e-9` is one operand.
+                let end = number_end(text, start);
+                for (i, &c) in text[start..end].iter().enumerate() {
+                    let c = if matches!(c, '+' | '-') { '0' } else { c };
+                    nodes.push(Node::Char(c));
+                    ranges.push(start + i..start + i + 1);
+                }
+                *at = end;
+                continue;
+            }
+            c => {
+                *at += 1;
+                Node::Char(c)
+            }
+        };
+        nodes.push(node);
+        ranges.push(start..*at);
+    }
+    chars.insert(path.to_vec(), ranges);
+    Row::new(nodes)
+}
+
+/// Where the number that starts at `text[start]` ends, as the parser reads it.
+fn number_end(text: &[char], start: usize) -> usize {
+    let digits = |mut i: usize| {
+        while text.get(i).is_some_and(char::is_ascii_digit) {
+            i += 1;
+        }
+        i
+    };
+    let mut end = digits(start);
+    if text.get(end) == Some(&'.') {
+        end = digits(end + 1);
+    }
+    if matches!(text.get(end), Some('e' | 'E')) {
+        let mut exponent = end + 1;
+        if matches!(text.get(exponent), Some('+' | '-')) {
+            exponent += 1;
+        }
+        if text.get(exponent).is_some_and(char::is_ascii_digit) {
+            end = digits(exponent);
+        }
+    }
+    end
+}
+
+/// The characters of the operand at character `at` of text mode's `text`, as
+/// [`operand_at`] finds it.
+pub fn operand_at_text(text: &str, at: usize, after: bool) -> Option<Range<usize>> {
+    let read = Read::new(text);
+    let operand = operand_at(&read.row, &read.caret(at), after)?;
+    read.range(&operand)
+}
+
+/// The characters of text mode's `text` that the selection of characters `selected`
+/// widens to (see the module's description), the caret where `selected` is empty.
+pub fn widen_text(text: &str, selected: Range<usize>) -> Option<Range<usize>> {
+    let read = Read::new(text);
+    let (a, b) = (read.caret(selected.start), read.caret(selected.end));
+    let from = between(&a, &b);
+    let wider = widen(&read.row, &from.path, from.start, from.end)?;
+    read.range(&wider)
+}
+
+/// The characters of text mode's `text` that are units, as the parser reads them (see
+/// [`unit_nodes`]): `m/s^2` of `9.81 m/s^2`, `km/h` of `v = km/h`; spaces inside a unit
+/// included, in order.
+pub fn unit_chars(text: &str) -> Vec<Range<usize>> {
+    let read = Read::new(text);
+    let mut found = Vec::new();
+    units_in(&read, &read.row, &mut Vec::new(), &mut found);
+    found.sort_by_key(|r| r.start);
+    // A unit's nodes side by side are one range, with the spaces between them.
+    let mut joined: Vec<Range<usize>> = Vec::new();
+    for range in found {
+        match joined.last_mut() {
+            Some(last)
+                if text
+                    .chars()
+                    .skip(last.end)
+                    .take(range.start.saturating_sub(last.end))
+                    .all(char::is_whitespace) =>
+            {
+                last.end = last.end.max(range.end);
+            }
+            _ => joined.push(range),
+        }
+    }
+    joined
+}
+
+/// Adds the characters of the units in `row`, at `path` in `read`'s tree, to `found`.
+fn units_in(read: &Read, row: &Row, path: &mut Vec<Step>, found: &mut Vec<Range<usize>>) {
+    let Some(ranges) = read.chars.get(path.as_slice()) else {
+        return;
+    };
+    let units = unit_nodes(row);
+    for (index, node) in row.nodes.iter().enumerate() {
+        if units[index] {
+            found.extend(ranges.get(index).cloned());
+            continue;
+        }
+        for child in 0..node.child_count() {
+            if let Some(inner) = node.child(child) {
+                path.push(Step { node: index, child });
+                units_in(read, inner, path, found);
+                path.pop();
+            }
+        }
+    }
+}

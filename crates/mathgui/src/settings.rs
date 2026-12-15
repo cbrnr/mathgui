@@ -10,6 +10,7 @@ const FORMULA_MODE_KEY: &str = "mathgui.formula_mode";
 const PALETTE_KEY: &str = "mathgui.palette";
 const GRID_KEY: &str = "mathgui.grid";
 const IMAGINARY_KEY: &str = "mathgui.imaginary_unit";
+const MUTED_UNITS_KEY: &str = "mathgui.muted_units";
 
 /// How a formula is edited: graphically, as a tree of fractions, scripts and roots with a
 /// caret in it, or as text mode's linear syntax.
@@ -113,6 +114,9 @@ pub struct Settings {
     pub grid: bool,
     /// The letter formulas and results show the imaginary unit as.
     pub imaginary: ImaginaryUnit,
+    /// Whether units are drawn in a muted color, set apart from names, in formulas edited
+    /// either way and in results.
+    pub muted_units: bool,
 }
 
 impl Default for Settings {
@@ -124,6 +128,7 @@ impl Default for Settings {
             palette: true,
             grid: false,
             imaginary: ImaginaryUnit::I,
+            muted_units: true,
         }
     }
 }
@@ -156,6 +161,9 @@ impl Settings {
                         .find(|u| v.trim() == u.letter().to_string())
                 })
                 .unwrap_or(defaults.imaginary),
+            muted_units: get(MUTED_UNITS_KEY)
+                .and_then(|v| v.trim().parse().ok())
+                .unwrap_or(defaults.muted_units),
         }
     }
 
@@ -167,5 +175,6 @@ impl Settings {
         storage.set_string(PALETTE_KEY, self.palette.to_string());
         storage.set_string(GRID_KEY, self.grid.to_string());
         storage.set_string(IMAGINARY_KEY, self.imaginary.letter().to_string());
+        storage.set_string(MUTED_UNITS_KEY, self.muted_units.to_string());
     }
 }

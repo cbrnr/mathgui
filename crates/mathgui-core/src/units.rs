@@ -350,6 +350,12 @@ pub fn unit_nodes(row: &Row) -> Vec<bool> {
         end
     };
     let name = |range: std::ops::Range<usize>| -> String { range.filter_map(char_at).collect() };
+    // Whether the letters ending at `end` go on as a longer name, which is no unit: `h_max`
+    // (a subscript, or `_` in text mode's text), `m2`.
+    let goes_on = |end: usize| {
+        matches!(nodes.get(end), Some(Node::Sub(_)))
+            || char_at(end).is_some_and(|c| c.is_alphanumeric() || c == '_')
+    };
     // A structure holding only units.
     let group = |i: usize| {
         matches!(nodes.get(i), Some(Node::Frac { .. } | Node::Paren(_)))
@@ -373,7 +379,7 @@ pub fn unit_nodes(row: &Row) -> Vec<bool> {
                 if letter(next) {
                     let end = name_end(next);
                     let called = matches!(nodes.get(end), Some(Node::Paren(_)));
-                    if !called && crate::units::is_unit(&name(next..end)) {
+                    if !called && !goes_on(end) && crate::units::is_unit(&name(next..end)) {
                         units[i..end].iter_mut().for_each(|u| *u = true);
                         i = end;
                         continue;
@@ -412,7 +418,7 @@ pub fn unit_nodes(row: &Row) -> Vec<bool> {
                     Some(rest) if !is_unit(&written) && is_unit(rest) => i + 1,
                     _ => i,
                 };
-                if is_unit(&name(start..end)) {
+                if !goes_on(end) && is_unit(&name(start..end)) {
                     units[start..end].iter_mut().for_each(|u| *u = true);
                     after_unit = true;
                     after_number = false;

@@ -12,6 +12,7 @@ pub mod eval;
 pub mod history;
 pub mod markdown;
 pub mod parse;
+pub mod parts;
 pub mod print;
 pub mod rows;
 pub mod typeset;

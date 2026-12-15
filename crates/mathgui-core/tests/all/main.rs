@@ -4,6 +4,7 @@ mod editor;
 mod eval;
 mod history;
 mod markdown;
+mod parts;
 mod rows;
 mod syntax;
 mod typeset;

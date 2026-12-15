@@ -4,6 +4,7 @@ use mathgui_core::ast::{Expr, Op, Statement};
 use mathgui_core::editor::Editor;
 use mathgui_core::parse::parse;
 use mathgui_core::rows::{Caret, Node, Row, Step};
+use mathgui_core::typeset::{self, ImaginaryUnit};
 use proptest::prelude::*;
 
 /// `row` written out to compare: `{num/den}`, `^{…}`, `_{…}`, `√{…}`, `(…)`, and the caret
@@ -201,6 +202,8 @@ fn space_widens_the_selection_up_the_tree() {
     editor.widen();
     assert_eq!(editor.selected(), Some(Row::chars("c")));
     editor.widen();
+    assert_eq!(editor.selected(), Some(Row::chars("b*c")));
+    editor.widen();
     assert_eq!(editor.selected(), Some(Row::chars("a+b*c")));
     // A fraction of the selection.
     editor.fraction();
@@ -218,6 +221,107 @@ fn space_widens_the_selection_up_the_tree() {
     editor.type_char('^');
     editor.type_char('2');
     assert_eq!(shown(&editor), "1+{a/b}^{2|}");
+}
+
+/// What each Space selects in `editor`, as text mode's syntax, until it selects no more.
+fn widened(mut editor: Editor) -> Vec<String> {
+    let mut selected = Vec::new();
+    for _ in 0..12 {
+        editor.widen();
+        let Some(row) = editor.selected() else { break };
+        let text = row.linear();
+        if selected.last() == Some(&text) {
+            break;
+        }
+        selected.push(text);
+    }
+    selected
+}
+
+#[test]
+fn space_widens_by_the_operators_precedence() {
+    // The term, the sum, the definition.
+    assert_eq!(
+        widened(typed("z:3*x+5*y")),
+        ["y", "5*y", "3*x+5*y", "z:=3*x+5*y"]
+    );
+    // From the middle of the formula, the caret after `x`.
+    let mut editor = typed("z:3*x+5*y");
+    for _ in 0..4 {
+        editor.left(false);
+    }
+    assert_eq!(widened(editor), ["x", "3*x", "3*x+5*y", "z:=3*x+5*y"]);
+    // A negation binds more than a product; an evaluation's left side is a part.
+    let mut editor = typed("a*-b+c=");
+    editor.left(false);
+    assert_eq!(widened(editor.clone()), ["c", "a*-b+c", "a*-b+c="]);
+    editor.left(false);
+    editor.left(false);
+    assert_eq!(widened(editor), ["b", "-b", "a*-b", "a*-b+c", "a*-b+c="]);
+    // A number with its unit is a part, the unit one of its own.
+    assert_eq!(widened(typed("2*5m")), ["m", "5m", "2*5m"]);
+    // An argument, the arguments, the call, then the product it is part of.
+    let mut editor = typed("2*f(a,b+c");
+    assert_eq!(
+        widened(editor.clone()),
+        ["c", "b+c", "a,b+c", "f(a,b+c)", "2*f(a,b+c)"]
+    );
+    // After an operator, nothing.
+    editor.type_char('+');
+    editor.widen();
+    assert_eq!(editor.selected(), None);
+    // A fraction's denominator, the fraction, then what it is part of.
+    assert_eq!(
+        widened(typed("1+a/b*c")),
+        ["c", "b*c", "((a)/(b*c))", "1+((a)/(b*c))"]
+    );
+}
+
+#[test]
+fn a_selection_space_made_is_multiplied_in_parentheses_only_where_needed() {
+    let mut editor = typed("a+b*c");
+    editor.type_text("  *d");
+    assert_eq!(shown(&editor), "a+b*c*d|");
+    editor.type_text("   *e");
+    assert_eq!(shown(&editor), "(a+b*c*d)*e|");
+}
+
+/// The caret after the `n`th place moving right from the start of `editor`'s formula.
+fn place(editor: &Editor, n: usize) -> Caret {
+    editor.root().carets()[n].clone()
+}
+
+#[test]
+fn a_drag_selects_in_the_row_around_both_ends() {
+    // In one row: from the press to the pointer, either way.
+    let mut editor = typed("a+b*c");
+    editor.set_caret(place(&editor, 2));
+    editor.select_to(place(&editor, 5));
+    assert_eq!(editor.selected(), Some(Row::chars("b*c")));
+    editor.select_to(place(&editor, 0));
+    assert_eq!(editor.selected(), Some(Row::chars("a+")));
+    assert_eq!(shown(&editor), "|a+b*c");
+    // From a denominator out into its row: the whole fraction, then back into the
+    // denominator, a part of it again.
+    let mut editor = typed("1+a/bc");
+    let den = Caret {
+        path: vec![Step { node: 2, child: 1 }],
+        offset: 1,
+    };
+    editor.set_caret(den.clone());
+    editor.select_to(Caret::start());
+    assert_eq!(
+        editor.selected().map(|r| r.linear()),
+        Some("1+((a)/(bc))".into())
+    );
+    editor.select_to(Caret {
+        offset: 2,
+        ..den.clone()
+    });
+    assert_eq!(editor.selected(), Some(Row::chars("c")));
+    // Back where it began: no selection.
+    editor.select_to(den);
+    assert_eq!(editor.selected(), None);
 }
 
 #[test]
@@ -359,4 +463,69 @@ proptest! {
             prop_assert!(editor.root().carets().contains(caret));
         }
     }
+}
+
+#[test]
+fn space_from_a_units_denominator_goes_up_through_the_quantity() {
+    // As a formula of the worksheet is edited again: typeset from its text.
+    let root = typeset::formula("v_0 := sqrt(2*9.81 m/s^2*h_max)", ImaginaryUnit::I);
+    let mut editor = Editor::new(root.clone());
+    // The caret at the end of the unit's denominator, after `s²`.
+    let den = root
+        .carets()
+        .into_iter()
+        .filter(|c| c.path.last().is_some_and(|s| s.child == 1))
+        .max_by_key(|c| c.offset)
+        .expect("a denominator");
+    editor.set_caret(den);
+    assert_eq!(
+        widened(editor),
+        [
+            "s^(2)",
+            "((m)/(s^(2)))",
+            "9.81((m)/(s^(2)))",
+            "2*9.81((m)/(s^(2)))*h_max",
+            "sqrt(2*9.81((m)/(s^(2)))*h_max)",
+            "v_0:=sqrt(2*9.81((m)/(s^(2)))*h_max)",
+        ]
+    );
+}
+
+#[test]
+fn a_double_click_selects_the_operand_on_the_pointers_side() {
+    // `5m`: the caret between them, the number left of it and its unit right.
+    let mut editor = typed("2*5m+1");
+    let between = Caret {
+        path: Vec::new(),
+        offset: 3,
+    };
+    editor.select_operand(between.clone(), false);
+    assert_eq!(editor.selected(), Some(Row::chars("5")));
+    editor.select_operand(between, true);
+    assert_eq!(editor.selected(), Some(Row::chars("m")));
+    // Typing replaces it; Space widens from it.
+    let mut replaced = editor.clone();
+    replaced.type_char('s');
+    assert_eq!(shown(&replaced), "2*5s|+1");
+    editor.widen();
+    assert_eq!(editor.selected(), Some(Row::chars("5m")));
+    // Next to an operator, the operand on the other side.
+    let mut editor = typed("2*5m+1");
+    editor.select_operand(
+        Caret {
+            path: Vec::new(),
+            offset: 1,
+        },
+        true,
+    );
+    assert_eq!(editor.selected(), Some(Row::chars("2")));
+    // Between two operators: none, only the caret there.
+    let mut editor = typed("a*-b");
+    let caret = Caret {
+        path: Vec::new(),
+        offset: 2,
+    };
+    editor.select_operand(caret.clone(), true);
+    assert_eq!(editor.selected(), None);
+    assert_eq!(editor.caret(), &caret);
 }

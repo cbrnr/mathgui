@@ -36,6 +36,8 @@ use mathgui_core::ast::Statement;
 use mathgui_core::editor::Editor;
 use mathgui_core::history::History;
 use mathgui_core::parse::parse;
+use mathgui_core::parts;
+use mathgui_core::print::tidy;
 use mathgui_core::rows::{Caret, Node, Row};
 use mathgui_core::typeset::ImaginaryUnit;
 use mathgui_core::worksheet::{Content, Outcome, Picture, Region, Worksheet};
@@ -111,6 +113,8 @@ pub struct Sheet {
     grid: bool,
     /// The letter the imaginary unit is shown as.
     imaginary: ImaginaryUnit,
+    /// Whether units are drawn in [`Colors::unit`], apart from names.
+    muted_units: bool,
     /// Where typing starts a region, on the page in points at 100 %.
     point: Option<Pos2>,
     /// The region whose text has the keyboard (its id), and the group its typing is undone
@@ -177,6 +181,7 @@ impl Sheet {
             zoom: 1.0,
             grid: false,
             imaginary: ImaginaryUnit::I,
+            muted_units: true,
             point: None,
             editing: None,
             group: 0,
@@ -296,6 +301,11 @@ impl Sheet {
     /// Whether the page shows the grid regions snap to.
     pub fn set_grid(&mut self, grid: bool) {
         self.grid = grid;
+    }
+
+    /// Whether units are drawn muted, apart from names, in formulas and results.
+    pub fn set_muted_units(&mut self, muted: bool) {
+        self.muted_units = muted;
     }
 
     /// The letter formulas and results show the imaginary unit as.
@@ -935,6 +945,32 @@ impl Sheet {
         }
     }
 
+    /// The colors a formula showing `shown` is drawn in: its results dimmed until they are
+    /// those of the worksheet as it is, all of it red with an error.
+    fn inks(&self, shown: &Shown, colors: &Colors) -> Inks {
+        let error = matches!(shown, Shown::Error(_));
+        let ink = if error { colors.error } else { colors.ink };
+        let unit = if self.muted_units && !error {
+            colors.unit
+        } else {
+            ink
+        };
+        let dim = |c: Color32| {
+            if self.calculated() {
+                c
+            } else {
+                c.gamma_multiply(0.5)
+            }
+        };
+        Inks {
+            ink,
+            unit,
+            result: dim(ink),
+            result_unit: dim(unit),
+            link: colors.link,
+        }
+    }
+
     /// Region `index` laid out to be shown with what it shows after it.
     fn typeset(&self, index: usize, shown: &Shown) -> Typeset {
         let id = self.state.ids[index];
@@ -971,7 +1007,15 @@ impl Sheet {
             Id::unique(("mathgui region", id)),
             Sense::click_and_drag(),
         );
-        let body = ui.interact(rect, Id::unique(("mathgui body", id)), Sense::click());
+        // A drag on a formula edited graphically selects in it: the same widget as the body
+        // of the formula edited (`graphical_region`), which goes on with the drag.
+        let math = matches!(region.content, Content::Math(_));
+        let sense = if math && graphical {
+            Sense::click_and_drag()
+        } else {
+            Sense::click()
+        };
+        let body = ui.interact(rect, Id::unique(("mathgui body", id)), sense);
         let label = text(region).to_owned();
         body.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &label));
         // Where the pointer is on the region, in points at 100 % from its left top.
@@ -1004,16 +1048,8 @@ impl Sheet {
                 StrokeKind::Inside,
             );
         }
-        let ink = match shown {
-            Shown::Error(_) => colors.error,
-            _ => colors.ink,
-        };
-        let result_ink = if self.calculated() {
-            ink
-        } else {
-            ink.gamma_multiply(0.5)
-        };
-        laid.paint(ui.painter(), at, zoom, ink, result_ink, colors.link);
+        let inks = self.inks(&shown, colors);
+        laid.paint(ui.painter(), at, zoom, &inks);
         if let Shown::Error(message) = &shown
             && (body.hovered() || handle.hovered())
         {
@@ -1027,12 +1063,21 @@ impl Sheet {
         }
         match link {
             Some(url) if body.clicked() => ctx.open_url(egui::OpenUrl::new_tab(url)),
-            _ if body.clicked() || handle.clicked() => {
-                // In a formula edited graphically, the caret goes where the click is.
+            _ if body.clicked() || handle.clicked() || body.drag_started() => {
+                // In a formula edited graphically, the caret goes where the click is, or
+                // where the drag began.
+                let pressed = if body.drag_started() {
+                    ctx.input(|i| i.pointer.press_origin())
+                        .map(|p| (p - at) / zoom)
+                } else {
+                    pointer(&body)
+                };
                 let caret = match &laid {
-                    Typeset::Math { formula, result } if graphical && body.clicked() => {
+                    Typeset::Math { formula, result }
+                        if graphical && (body.clicked() || body.drag_started()) =>
+                    {
                         let ascent = Typeset::ascent(formula, result.as_ref());
-                        pointer(&body).and_then(|p| formula.caret_at(p.x, p.y - ascent))
+                        pressed.and_then(|p| formula.caret_at(p.x, p.y - ascent))
                     }
                     _ => None,
                 };
@@ -1089,9 +1134,21 @@ impl Sheet {
         );
         // Never wrapped: a region is as wide as its longest line. Its width here is that of
         // the text before this frame's typing, at which egui would wrap the line for a frame.
+        // A formula's units in their own color, as typeset.
+        let unit_ink = math.then(|| self.inks(&shown, colors).unit);
         let mut unwrapped = |ui: &Ui, text: &dyn egui::TextBuffer, _wrap_width: f32| {
-            ui.fonts_mut(|f| f.layout_no_wrap(text.as_str().to_owned(), font.clone(), ink))
+            let text = text.as_str();
+            match unit_ink.filter(|&unit| unit != ink) {
+                Some(unit) => {
+                    let job = units_apart(text, &font, ink, unit);
+                    ui.fonts_mut(|f| f.layout_job(job))
+                }
+                None => ui.fonts_mut(|f| f.layout_no_wrap(text.to_owned(), font.clone(), ink)),
+            }
         };
+        if math && ctx.memory(|m| m.has_focus(editor_id(id))) {
+            text_mode_space(&ctx, editor_id(id), &edited);
+        }
         // Shift+Return breaks a text region's line; Return ends it (below), as a formula.
         let editor = if math {
             TextEdit::singleline(&mut edited)
@@ -1114,7 +1171,32 @@ impl Sheet {
         let place = egui::UiBuilder::new()
             .max_rect(rect)
             .layout(egui::Layout::left_to_right(egui::Align::Min));
-        let response = ui.scope_builder(place, |ui| ui.add(editor)).inner;
+        let output = ui.scope_builder(place, |ui| editor.show(ui)).inner;
+        let response = output.response.response;
+        // In a formula, a double-click selects the operand under the pointer and a
+        // triple-click all of it, in place of egui's word and line.
+        if math && (response.double_clicked() || response.triple_clicked()) {
+            let galley = &output.galley;
+            let selected = if response.triple_clicked() {
+                Some(0..edited.chars().count())
+            } else {
+                response.interact_pointer_pos().and_then(|p| {
+                    let p = p - output.galley_pos;
+                    let at = galley.cursor_from_pos(p);
+                    let after = p.x > galley.pos_from_cursor(at).min.x;
+                    parts::operand_at_text(&edited, at.index.into(), after)
+                })
+            };
+            if let Some(range) = selected {
+                let mut state = TextEditState::load(&ctx, editor_id(id)).unwrap_or_default();
+                state.cursor.set_char_range(Some(CCursorRange::two(
+                    CCursor::new(range.start),
+                    CCursor::new(range.end),
+                )));
+                state.store(&ctx, editor_id(id));
+                ctx.request_repaint();
+            }
+        }
         // egui takes the keyboard from the field at a press elsewhere; at one outside the
         // worksheet (the toolbar, the palette, a menu), it stays, for the button or menu
         // item to act on the field.
@@ -1178,6 +1260,9 @@ impl Sheet {
             Shown::Value(_) | Shown::Nothing => {}
         }
 
+        if math && response.changed() {
+            tidy_text(&ctx, editor_id(id), &mut edited);
+        }
         let chars = edited.chars().count();
         if response.changed() {
             let group = self.editing.filter(|(i, _)| *i == id).map(|(_, g)| g);
@@ -1343,7 +1428,9 @@ impl Sheet {
 
     /// Formula `index` edited in graphical mode: typeset with its caret and selection, an
     /// error below it, and the edge around it to drag it by. A click in it moves the caret
-    /// there; with Shift, it selects up to there.
+    /// there; with Shift, it selects up to there. A drag in it selects from where it began
+    /// to the pointer. A double-click selects the operand under the pointer, a triple-click
+    /// the whole formula.
     fn graphical_region(&mut self, ui: &mut Ui, index: usize, colors: &Colors) {
         let zoom = self.zoom;
         let ctx = ui.ctx().clone();
@@ -1368,10 +1455,14 @@ impl Sheet {
             Id::unique(("mathgui region", id)),
             Sense::click_and_drag(),
         );
-        let body = ui.interact(rect, Id::unique(("mathgui body", id)), Sense::click());
+        let body = ui.interact(
+            rect,
+            Id::unique(("mathgui body", id)),
+            Sense::click_and_drag(),
+        );
         let label = text(region).to_owned();
         body.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &label));
-        if body.hovered() {
+        if body.hovered() || body.dragged() {
             ctx.set_cursor_icon(CursorIcon::Text);
         } else if handle.hovered() || handle.dragged() {
             ctx.set_cursor_icon(CursorIcon::Move);
@@ -1382,15 +1473,7 @@ impl Sheet {
             Stroke::new(1.0, colors.active),
             StrokeKind::Inside,
         );
-        let ink = match shown {
-            Shown::Error(_) => colors.error,
-            _ => colors.ink,
-        };
-        let result_ink = if self.calculated() {
-            ink
-        } else {
-            ink.gamma_multiply(0.5)
-        };
+        let inks = self.inks(&shown, colors);
         let Typeset::Math { formula, result } = &laid else {
             return;
         };
@@ -1415,7 +1498,7 @@ impl Sheet {
                 );
             }
         }
-        laid.paint(ui.painter(), at, zoom, ink, result_ink, colors.link);
+        laid.paint(ui.painter(), at, zoom, &inks);
         if let Some(stop) = formula.stop(editor.caret()) {
             ui.painter().line_segment(
                 [point(stop.x, stop.top), point(stop.x, stop.bottom)],
@@ -1431,22 +1514,60 @@ impl Sheet {
                 colors.error,
             );
         }
+        let caret_at = |p: Pos2| {
+            let p = (p - baseline) / zoom;
+            formula.caret_at(p.x, p.y)
+        };
         let clicked = body
             .clicked()
             .then(|| body.interact_pointer_pos())
             .flatten()
+            .and_then(caret_at);
+        // The operand double-clicked: by the caret nearest the pointer, on the side of it
+        // the pointer is.
+        let double = body
+            .double_clicked()
+            .then(|| body.interact_pointer_pos())
+            .flatten()
             .and_then(|p| {
-                let p = (p - baseline) / zoom;
-                formula.caret_at(p.x, p.y)
+                let caret = caret_at(p)?;
+                let stop = formula.stop(&caret)?;
+                Some((caret, (p - baseline).x / zoom > stop.x))
             });
+        let triple = body.triple_clicked();
+        // A drag that began on the formula typeset began editing it, the caret where it
+        // began; one that begins here puts the caret there first.
+        let began = body
+            .drag_started()
+            .then(|| ctx.input(|i| i.pointer.press_origin()))
+            .flatten()
+            .and_then(caret_at);
+        let dragged = body
+            .dragged()
+            .then(|| body.interact_pointer_pos())
+            .flatten()
+            .and_then(caret_at);
         let shift = ctx.input(|i| i.modifiers.shift);
         self.drawn.push((id, rect));
         self.extents.push((id, rect));
-        if let (Some(caret), Some(editor)) = (clicked, &mut self.editor) {
-            if shift {
-                editor.select_to(caret);
-            } else {
+        if let Some(editor) = &mut self.editor {
+            if let Some(caret) = clicked {
+                if shift {
+                    editor.select_to(caret);
+                } else {
+                    editor.set_caret(caret);
+                }
+            }
+            if triple {
+                editor.select_all();
+            } else if let Some((caret, after)) = double {
+                editor.select_operand(caret, after);
+            }
+            if let Some(caret) = began.filter(|_| !shift) {
                 editor.set_caret(caret);
+            }
+            if let Some(caret) = dragged {
+                editor.select_to(caret);
             }
         }
         self.drag(&handle, id, index);
@@ -1670,10 +1791,15 @@ impl Sheet {
         let (content, chars) = match typed.strip_prefix('"') {
             Some(rest) => (Content::Text(rest.to_owned()), rest.chars().count()),
             None if graphical => (Content::Math(String::new()), 0),
-            None => (
-                Content::Math(typed.replace(['\n', '\r'], " ")),
-                typed.chars().count(),
-            ),
+            // In text mode as typed there, spaced as it is printed.
+            None => {
+                let mut text: String = typed.chars().filter(|c| !c.is_whitespace()).collect();
+                if let Some(tidied) = tidy(&text) {
+                    text = tidied;
+                }
+                let chars = text.chars().count();
+                (Content::Math(text), chars)
+            }
         };
         let id = self.new_id();
         self.group += 1;
@@ -1793,43 +1919,53 @@ impl Typeset {
         }
     }
 
-    /// Paints it with its left top corner at `at`, `zoom` times as large: in `ink`, a
-    /// result in `result_ink`, links in `link`.
-    fn paint(
-        &self,
-        painter: &egui::Painter,
-        at: Pos2,
-        zoom: f32,
-        ink: Color32,
-        result_ink: Color32,
-        link: Color32,
-    ) {
+    /// Paints it with its left top corner at `at`, `zoom` times as large, in `inks`.
+    fn paint(&self, painter: &egui::Painter, at: Pos2, zoom: f32, inks: &Inks) {
         match self {
             Typeset::Math { formula, result } => {
                 let baseline = at + vec2(0.0, Self::ascent(formula, result.as_ref()) * zoom);
                 paint_items(painter, &formula.items, baseline, zoom, |index| {
                     if formula.inset.contains(&index) {
-                        result_ink
+                        inks.result
+                    } else if formula.in_unit(index) {
+                        inks.unit
                     } else {
-                        ink
+                        inks.ink
                     }
                 });
                 if let Some(result) = result {
                     let at = baseline + vec2(formula.width * zoom, 0.0);
-                    paint_items(painter, &result.items, at, zoom, |_| result_ink);
+                    paint_items(painter, &result.items, at, zoom, |index| {
+                        if result.in_unit(index) {
+                            inks.result_unit
+                        } else {
+                            inks.result
+                        }
+                    });
                 }
             }
             Typeset::Text(text) => {
                 paint_items(painter, &text.items, at, zoom, |index| {
                     if text.links.iter().any(|l| l.items.contains(&index)) {
-                        link
+                        inks.link
                     } else {
-                        ink
+                        inks.ink
                     }
                 });
             }
         }
     }
+}
+
+/// The colors a region is drawn in.
+struct Inks {
+    ink: Color32,
+    /// Units, apart from names: [`Colors::unit`] where units are muted.
+    unit: Color32,
+    /// A result, dimmed while it is not the worksheet's as it is.
+    result: Color32,
+    result_unit: Color32,
+    link: Color32,
 }
 
 /// Paints laid out `items` from `origin`, `zoom` times as large, each in the color
@@ -1897,6 +2033,100 @@ fn text(region: &Region) -> &str {
     }
 }
 
+/// Space in a formula edited as text, the text field `id` holding `text`: it widens the
+/// selection a level, as in graphical mode (see [`parts`]), and is never typed. Spaces in
+/// other text typed (an input method's) are left out too: the formula's text is spaced as
+/// it is printed ([`tidy_text`]).
+fn text_mode_space(ctx: &egui::Context, id: Id, text: &str) {
+    let mut widen = false;
+    ctx.input_mut(|i| {
+        i.events.retain_mut(|event| match event {
+            Event::Text(typed) if typed.contains(' ') => {
+                if typed.trim().is_empty() {
+                    widen = true;
+                    return false;
+                }
+                typed.retain(|c| c != ' ');
+                true
+            }
+            _ => true,
+        });
+    });
+    if !widen {
+        return;
+    }
+    let mut state = TextEditState::load(ctx, id).unwrap_or_default();
+    let Some(range) = state.cursor.char_range() else {
+        return;
+    };
+    let [start, end] = range.sorted_cursors().map(|c| usize::from(c.index));
+    if let Some(wider) = parts::widen_text(text, start..end) {
+        state.cursor.set_char_range(Some(CCursorRange::two(
+            CCursor::new(wider.start),
+            CCursor::new(wider.end),
+        )));
+        state.store(ctx, id);
+    }
+}
+
+/// Spaces the formula `text`, typed as text in the field `id`, as it is printed, where
+/// only spaces change ([`tidy`]); the caret and selection stay by the same characters.
+fn tidy_text(ctx: &egui::Context, id: Id, text: &mut String) {
+    let Some(tidied) = tidy(text) else {
+        return;
+    };
+    if tidied == *text {
+        return;
+    }
+    let mut state = TextEditState::load(ctx, id).unwrap_or_default();
+    if let Some(range) = state.cursor.char_range() {
+        // A place in the text as the number of characters before it that are no spaces,
+        // and back, right after the last of them.
+        let solid =
+            |text: &str, at: usize| text.chars().take(at).filter(|c| !c.is_whitespace()).count();
+        let place = |count: usize| {
+            if count == 0 {
+                return 0;
+            }
+            tidied
+                .chars()
+                .enumerate()
+                .filter(|(_, c)| !c.is_whitespace())
+                .nth(count - 1)
+                .map_or(tidied.chars().count(), |(i, _)| i + 1)
+        };
+        let moved = |c: CCursor| CCursor::new(place(solid(text, c.index.into())));
+        state.cursor.set_char_range(Some(CCursorRange::two(
+            moved(range.secondary),
+            moved(range.primary),
+        )));
+        state.store(ctx, id);
+    }
+    *text = tidied;
+}
+
+/// Text mode's `text` laid out in `font` on one line, in `ink`, its units
+/// ([`parts::unit_chars`]) in `unit`.
+fn units_apart(text: &str, font: &FontId, ink: Color32, unit: Color32) -> egui::text::LayoutJob {
+    let mut job = egui::text::LayoutJob::default();
+    let format = |color| egui::TextFormat::simple(font.clone(), color);
+    // Characters to bytes, the text's end among them.
+    let byte = |chars: usize| {
+        text.char_indices()
+            .nth(chars)
+            .map_or(text.len(), |(i, _)| i)
+    };
+    let mut at = 0;
+    for range in parts::unit_chars(text) {
+        let (start, end) = (byte(range.start), byte(range.end));
+        job.append(&text[at..start], 0.0, format(ink));
+        job.append(&text[start..end], 0.0, format(unit));
+        at = end;
+    }
+    job.append(&text[at..], 0.0, format(ink));
+    job
+}
+
 /// Puts the caret of the text field `id` after its `chars`th character.
 fn caret_to(ctx: &egui::Context, id: Id, chars: usize) {
     let mut state = TextEditState::load(ctx, id).unwrap_or_default();
@@ -1938,6 +2168,8 @@ struct Colors {
     paper: Color32,
     edge: Color32,
     ink: Color32,
+    /// Units, muted: at least 4.5:1 against the paper still.
+    unit: Color32,
     error: Color32,
     link: Color32,
     point: Color32,
@@ -1957,6 +2189,7 @@ impl Colors {
                 paper: Color32::from_gray(32),
                 edge: Color32::from_gray(60),
                 ink: Color32::from_gray(235),
+                unit: Color32::from_gray(150),
                 error: Color32::from_rgb(255, 110, 100),
                 link: Color32::from_rgb(110, 170, 255),
                 point: Color32::from_rgb(255, 110, 100),
@@ -1969,6 +2202,7 @@ impl Colors {
                 paper: Color32::WHITE,
                 edge: Color32::from_gray(200),
                 ink: Color32::from_gray(10),
+                unit: Color32::from_gray(100),
                 error: Color32::from_rgb(200, 30, 30),
                 link: Color32::from_rgb(20, 90, 200),
                 point: Color32::from_rgb(220, 40, 40),

@@ -14,9 +14,10 @@
 //!   as text mode reads it is x² + 1. A subscript is part of a name, so anything but a
 //!   letter or digit leaves it. Fractions, roots and parentheses hold what is typed in them
 //!   until the caret leaves them.
-//! - Space widens the selection: the operand before the caret, then its whole row, then the
-//!   structure around the row with its operand, and so on up to the whole formula. After an
-//!   operator it does nothing. What is typed next acts on a selection Space made: an
+//! - Space widens the selection a level at a press: the operand at the caret, then the
+//!   product, sum, equation or definition it is part of, by the operators' precedence, then
+//!   its whole row, then the structure around the row, and so on up to the whole formula
+//!   (see [`crate::parts`]). After an operator it does nothing. What is typed next acts on a selection Space made: an
 //!   operator goes after it (`*` puts parentheses around more than one operand), a letter
 //!   or digit too, so `x := 3` typed with its spaces is x ≔ 3. Typing replaces a selection
 //!   made otherwise (Shift with the arrows, ⌘A).
@@ -25,9 +26,12 @@
 //!   it takes the structure apart, keeping what it held (a fraction just made of `x` goes
 //!   back to `x`). Delete removes the character after the caret.
 //!
-//! The selection is a range of nodes in the caret's row, from an anchor to the caret.
+//! The selection is a range of nodes in the caret's row, from an anchor to the caret. A
+//! drag selects from where it began to the pointer, in the row both are in or around; a
+//! double-click the operand under the pointer ([`Editor::select_operand`]).
 
 use crate::commands::command;
+use crate::parts::{self, Kind, word};
 use crate::rows::{Caret, Node, Row, Step};
 use crate::typeset::DEFINE;
 
@@ -40,6 +44,8 @@ pub struct Editor {
     anchor: Option<usize>,
     /// Whether Space made the selection, which what is typed then acts on.
     widened: bool,
+    /// Where the selection [`Editor::select_to`] made began, with that selection.
+    origin: Option<(Caret, Selection)>,
 }
 
 /// A range of nodes in one row: the row's path and the nodes from `start` to `end`.
@@ -65,6 +71,7 @@ impl Editor {
             caret,
             anchor: None,
             widened: false,
+            origin: None,
         }
     }
 
@@ -88,16 +95,52 @@ impl Editor {
         }
     }
 
-    /// Selects from the caret to `caret`, if both are in the same row; otherwise puts the
-    /// caret there.
+    /// Selects from where the selection began (the caret without one) to `caret`: in the
+    /// row both are in, or the structures they are in, in the row around them both.
     pub fn select_to(&mut self, caret: Caret) {
-        if caret.path == self.caret.path {
-            let anchor = self.anchor.unwrap_or(self.caret.offset);
+        if self.root.row_at(&caret.path).is_none() {
+            return;
+        }
+        let from = match &self.origin {
+            Some((origin, made)) if self.selection().as_ref() == Some(made) => origin.clone(),
+            _ => Caret {
+                path: self.caret.path.clone(),
+                offset: self.anchor.unwrap_or(self.caret.offset),
+            },
+        };
+        let selection = parts::between(&from, &caret);
+        if selection.start == selection.end {
             self.set_caret(caret);
-            self.anchor = Some(anchor);
-            self.widened = false;
+            return;
+        }
+        // The caret at the end the pointer is at: where each lies in the selection's row.
+        let depth = selection.path.len();
+        let at = |c: &Caret| c.path.get(depth).map_or(c.offset, |s| s.node);
+        let forward = at(&caret) >= at(&from);
+        let (anchor, offset) = if forward {
+            (selection.start, selection.end)
         } else {
-            self.set_caret(caret);
+            (selection.end, selection.start)
+        };
+        self.caret = Caret {
+            path: selection.path.clone(),
+            offset,
+        };
+        self.anchor = Some(anchor);
+        self.widened = false;
+        self.origin = Some((from, selection));
+    }
+
+    /// Selects the operand at `caret`, after it if `after`, as a double-click does (see
+    /// [`parts::operand_at`]): typing replaces it, as any selection of the mouse, and Space
+    /// widens from it. Without one there, puts the caret at `caret`.
+    pub fn select_operand(&mut self, caret: Caret, after: bool) {
+        let operand = parts::operand_at(&self.root, &caret, after);
+        self.set_caret(caret);
+        if let Some(operand) = operand {
+            self.caret.path = operand.path;
+            self.select(operand.start, operand.end);
+            self.widened = false;
         }
     }
 
@@ -231,7 +274,12 @@ impl Editor {
                 self.anchor = None;
                 self.caret.offset = selection.end;
                 let product = matches!(c, '*' | '\u{B7}' | '\u{D7}' | '\u{22C5}');
-                if product && operand_start(self.row(), selection.end) != selection.start {
+                // A sum, or more, multiplied goes in parentheses; a product needs none.
+                let loose = match parts::kind_of(self.row(), selection.start, selection.end) {
+                    Some(kind) => kind <= Kind::Sum,
+                    None => operand_start(self.row(), selection.end) != selection.start,
+                };
+                if product && loose {
                     self.anchor = Some(selection.start);
                     self.parens();
                     self.caret.path.pop();
@@ -414,40 +462,17 @@ impl Editor {
         }
     }
 
-    /// Widens the selection: the operand before the caret (or after it, at the start of a
-    /// row), then the whole row, then the structure around it with its operand. Right after
-    /// an operator, nothing.
+    /// Widens the selection a level: see [`crate::parts`]. Right after an operator,
+    /// nothing.
     pub fn widen(&mut self) {
-        let len = self.row().len();
         let (start, end) = match self.selection() {
             Some(s) => (s.start, s.end),
             None => (self.caret.offset, self.caret.offset),
         };
-        if start == end {
-            let before = operand_start(self.row(), end);
-            if before < end {
-                return self.select(before, end);
-            }
-            if end > 0 {
-                // After an operator: nothing to select.
-                return;
-            }
-            let after = operand_end(self.row(), start);
-            if after > start {
-                return self.select(start, after);
-            }
+        if let Some(wider) = parts::widen(&self.root, &self.caret.path, start, end) {
+            self.caret.path = wider.path;
+            self.select(wider.start, wider.end);
         }
-        if (start, end) != (0, len) && len > 0 {
-            return self.select(0, len);
-        }
-        let Some(step) = self.caret.path.pop() else {
-            return;
-        };
-        self.anchor = None;
-        let row = self.row();
-        let end = operand_end_scripts(row, step.node + 1);
-        let start = operand_start(row, end);
-        self.select(start, end);
     }
 
     /// Moves the caret one place left, into and out of structures; with a selection, to its
@@ -623,11 +648,6 @@ fn all_empty(node: &Node) -> bool {
         && (0..node.child_count()).all(|i| node.child(i).is_none_or(Row::is_empty))
 }
 
-/// Whether `c` is part of a name or number.
-fn word(c: char) -> bool {
-    c.is_alphanumeric() || c == '.' || c == '_'
-}
-
 /// Where the operand that ends at `end` in `row` starts: a name or number with its scripts,
 /// a structure with its scripts, a call with its name, a unit after its number (the `m` of
 /// `5m`). `end` if there is none.
@@ -661,32 +681,4 @@ fn operand_start(row: &Row, end: usize) -> usize {
     }
     // Scripts with nothing before them to belong to are an operand of their own.
     if i == end { end } else { i }
-}
-
-/// Where the operand that starts at `start` in `row` ends, with its scripts; `start` if
-/// there is none.
-fn operand_end(row: &Row, start: usize) -> usize {
-    let nodes = &row.nodes;
-    let mut i = start;
-    match nodes.get(i) {
-        Some(Node::Char(c)) if word(*c) => {
-            while matches!(nodes.get(i), Some(Node::Char(c)) if word(*c)) {
-                i += 1;
-            }
-            if matches!(nodes.get(i), Some(Node::Paren(_))) {
-                i += 1;
-            }
-        }
-        Some(Node::Paren(_) | Node::Frac { .. } | Node::Sqrt(_)) => i += 1,
-        _ => return start,
-    }
-    operand_end_scripts(row, i)
-}
-
-/// `end` past the scripts that follow it in `row`.
-fn operand_end_scripts(row: &Row, mut end: usize) -> usize {
-    while matches!(row.nodes.get(end), Some(Node::Sup(_) | Node::Sub(_))) {
-        end += 1;
-    }
-    end
 }
