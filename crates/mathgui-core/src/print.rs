@@ -69,16 +69,36 @@ impl Display for Expr {
 impl Display for Statement {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         match self {
-            Statement::Define { name, params, body } if params.is_empty() => {
-                write!(f, "{name} := {body}")
+            Statement::Define {
+                name,
+                params,
+                body,
+                shown,
+            } => {
+                if params.is_empty() {
+                    write!(f, "{name} := {body}")?;
+                } else {
+                    write!(f, "{name}({}) := {body}", params.join(", "))?;
+                }
+                match shown {
+                    Some(unit) => write_shown(f, unit.as_ref()),
+                    None => Ok(()),
+                }
             }
-            Statement::Define { name, params, body } => {
-                write!(f, "{name}({}) := {body}", params.join(", "))
+            Statement::Evaluate(expr, unit) => {
+                write!(f, "{expr}")?;
+                write_shown(f, unit.as_ref())
             }
-            Statement::Evaluate(expr, None) => write!(f, "{expr} ="),
-            Statement::Evaluate(expr, Some(unit)) => write!(f, "{expr} = {unit}"),
             Statement::Expr(expr) => write!(f, "{expr}"),
         }
+    }
+}
+
+/// The `=` that shows a value, and the unit it is shown in: ` =`, ` = km/h`.
+fn write_shown(f: &mut Formatter<'_>, unit: Option<&Unit>) -> fmt::Result {
+    match unit {
+        Some(unit) => write!(f, " = {unit}"),
+        None => f.write_str(" ="),
     }
 }
 

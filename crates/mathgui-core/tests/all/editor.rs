@@ -107,9 +107,15 @@ fn a_colon_is_the_define_sign() {
             name: "f".into(),
             params: vec!["x".into()],
             body: Expr::binary(Op::Pow, Expr::name("x"), Expr::Number(2.0)),
+            shown: None,
         }
     );
     assert_eq!(meaning(&typed("x:3")), parse("x := 3").expect("parses"));
+    // `=` after a definition's value shows it.
+    assert_eq!(
+        meaning(&typed("x:3+4=")),
+        parse("x := 3 + 4 =").expect("parses")
+    );
 }
 
 #[test]

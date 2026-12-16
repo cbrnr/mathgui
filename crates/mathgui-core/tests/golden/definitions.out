@@ -9,3 +9,5 @@ v_0 := 2.5*m  error: m is defined only further down
 m := 4
 v_0 := 2.5*m
 v_0 = 10
+r := 2.5 = 2.5
+r^2 = 6.25

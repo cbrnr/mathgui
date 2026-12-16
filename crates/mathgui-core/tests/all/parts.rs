@@ -50,6 +50,21 @@ fn space_selects_the_same_parts_in_text_mode() {
             "v := 1.5e-3 m/s^2*x"
         ]
     );
+    // A definition that shows its value: the `=` after it binds less than `:=`.
+    assert_eq!(
+        widened("x := 5 m + 3| m ="),
+        [
+            "3",
+            "3 m",
+            "5 m + 3 m",
+            "x := 5 m + 3 m",
+            "x := 5 m + 3 m ="
+        ]
+    );
+    assert_eq!(
+        widened("v := 1| m/s = km/h"),
+        ["1", "1 m/s", "v := 1 m/s", "v := 1 m/s = km/h"]
+    );
     // Before an operand, after an operator, that operand; text that doesn't parse still
     // has parts.
     assert_eq!(widened("a +| b"), ["b", "a + b"]);

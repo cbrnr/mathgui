@@ -282,8 +282,13 @@ impl Worksheet {
                 },
             };
             let _ = match (&outcome.statement, &outcome.result) {
-                (Some(Statement::Evaluate(expr, unit)), Ok(Some(value))) => {
-                    writeln!(report, "{expr} = {}", format(*value, unit.as_ref()))
+                // The value in place of its display unit: `v = 3.6 km/h`.
+                (Some(statement), Ok(Some(value))) if statement.display_unit().is_some() => {
+                    let unit = statement.display_unit();
+                    let written = unit
+                        .and_then(|unit| written.strip_suffix(&format!(" = {unit}")))
+                        .unwrap_or(&written);
+                    writeln!(report, "{written} = {}", format(*value, unit))
                 }
                 (_, Ok(Some(value))) => writeln!(report, "{written} {}", format(*value, None)),
                 (_, Ok(None)) => writeln!(report, "{written}"),
@@ -301,10 +306,7 @@ impl Outcome {
         let Ok(Some(value)) = &self.result else {
             return None;
         };
-        let unit = match &self.statement {
-            Some(Statement::Evaluate(_, unit)) => unit.as_ref(),
-            _ => None,
-        };
+        let unit = self.statement.as_ref().and_then(Statement::display_unit);
         Some(format(*value, unit))
     }
 }

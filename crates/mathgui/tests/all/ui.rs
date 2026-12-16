@@ -164,6 +164,20 @@ fn results_show_after_their_formulas() {
 }
 
 #[test]
+fn a_definition_ending_in_equals_shows_its_value() {
+    let mut harness = window();
+    type_formulas(
+        &mut harness,
+        &["x := 3 + 4 =", "v := 36 km/h = m/s", "x*v ="],
+    );
+    calculate(&mut harness);
+    let sheet = harness.state().sheet();
+    assert_eq!(sheet.shown(0), Shown::Value("7".into()));
+    assert_eq!(sheet.shown(1), Shown::Value("10 m/s".into()));
+    assert_eq!(sheet.shown(2), Shown::Value("70 m/s".into()));
+}
+
+#[test]
 fn a_change_is_evaluated_again() {
     let mut harness = window();
     type_formulas(&mut harness, &["a := 2", "a^2 ="]);

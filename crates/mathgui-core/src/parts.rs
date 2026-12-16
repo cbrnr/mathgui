@@ -1,6 +1,6 @@
 //! The parts of a formula that Space selects, one level wider at each press: an operand
 //! (a name or number with its scripts, a call, a structure, a unit), then the product,
-//! sum, list, equation and definition it belongs to, then the structure around its row,
+//! sum, list, definition and equation it belongs to, then the structure around its row,
 //! and so on up to the whole formula. `3*x + 5*y`, the caret after `y`, gives `y`, `5*y`,
 //! `3*x + 5*y`.
 //!
@@ -23,10 +23,10 @@ use crate::units::unit_nodes;
 /// What a part of a row is, from what binds least to what binds most.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Kind {
+    /// `x + 1 =`, `v = km/h`, `x ≔ 5 =`.
+    Equation,
     /// `f(x) ≔ x²`.
     Definition,
-    /// `x + 1 =`, `v = km/h`.
-    Equation,
     /// `a, b`, the arguments of a call.
     List,
     /// `a + b - c`.
@@ -140,15 +140,15 @@ fn tokens(row: &Row) -> Vec<Token> {
 /// same nodes. The whole row is not among them unless it is a part of its own.
 pub fn parts(row: &Row) -> Vec<Part> {
     let mut parts = Vec::new();
-    split(&tokens(row), Kind::Definition, &mut parts);
+    split(&tokens(row), Kind::Equation, &mut parts);
     parts
 }
 
 /// The kind that comes after `kind`, binding more.
 fn next(kind: Kind) -> Kind {
     match kind {
-        Kind::Definition => Kind::Equation,
-        Kind::Equation => Kind::List,
+        Kind::Equation => Kind::Definition,
+        Kind::Definition => Kind::List,
         Kind::List => Kind::Sum,
         Kind::Sum => Kind::Product,
         Kind::Product => Kind::Negation,

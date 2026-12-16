@@ -81,14 +81,30 @@ impl std::ops::Neg for Expr {
 /// What a math region says.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Statement {
-    /// `x := 5` defines a variable, `f(x, y) := x*y` a function.
+    /// `x := 5` defines a variable, `f(x, y) := x*y` a function. A variable's definition
+    /// may show its value too: `shown` is `Some` for `x := 5 m + 3 m =`, with the unit for
+    /// `v := 1 m/s = km/h`.
     Define {
         name: String,
         params: Vec<String>,
         body: Expr,
+        shown: Option<Option<Unit>>,
     },
     /// `expr =` shows the value of `expr`; `expr = km/h` shows it in a unit.
     Evaluate(Expr, Option<Unit>),
     /// An expression on its own, shown but not evaluated for a result.
     Expr(Expr),
+}
+
+impl Statement {
+    /// The unit the statement shows its value in: `km/h` in `v = km/h`.
+    pub fn display_unit(&self) -> Option<&Unit> {
+        match self {
+            Statement::Define {
+                shown: Some(unit), ..
+            }
+            | Statement::Evaluate(_, unit) => unit.as_ref(),
+            _ => None,
+        }
+    }
 }

@@ -58,11 +58,16 @@ pub fn formula(text: &str, imaginary: ImaginaryUnit) -> Row {
     }
 }
 
-/// A statement typeset: `f(x) ≔ x² + 1`, `a =`.
+/// A statement typeset: `f(x) ≔ x² + 1`, `a =`, `x ≔ 5 m + 3 m =`.
 pub fn statement(statement: &Statement, imaginary: ImaginaryUnit) -> Row {
     let mut out = Vec::new();
     match statement {
-        Statement::Define { name, params, body } => {
+        Statement::Define {
+            name,
+            params,
+            body,
+            shown,
+        } => {
             push_name(&mut out, name);
             if !params.is_empty() {
                 let mut inner = Vec::new();
@@ -76,17 +81,25 @@ pub fn statement(statement: &Statement, imaginary: ImaginaryUnit) -> Row {
             }
             out.push(Node::Char(DEFINE));
             push_expr(&mut out, body, imaginary);
+            if let Some(unit) = shown {
+                push_shown(&mut out, unit.as_ref());
+            }
         }
         Statement::Evaluate(expr, unit) => {
             push_expr(&mut out, expr, imaginary);
-            out.push(Node::Char('='));
-            if let Some(unit) = unit {
-                push_unit(&mut out, unit);
-            }
+            push_shown(&mut out, unit.as_ref());
         }
         Statement::Expr(expr) => push_expr(&mut out, expr, imaginary),
     }
     Row::new(out)
+}
+
+/// The `=` that shows a value, and the unit it is shown in.
+fn push_shown(out: &mut Vec<Node>, unit: Option<&Unit>) {
+    out.push(Node::Char('='));
+    if let Some(unit) = unit {
+        push_unit(out, unit);
+    }
 }
 
 /// An expression typeset.

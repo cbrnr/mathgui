@@ -32,7 +32,6 @@ use eframe::egui::{
     self, Color32, CursorIcon, Event, FontId, Id, Key, Pos2, Rect, Sense, Stroke, StrokeKind,
     TextEdit, Ui, Vec2, pos2, vec2,
 };
-use mathgui_core::ast::Statement;
 use mathgui_core::editor::Editor;
 use mathgui_core::history::History;
 use mathgui_core::parse::parse;
@@ -1861,7 +1860,7 @@ impl Typeset {
             };
         };
         let equals = rows.nodes.iter().rposition(|n| *n == Node::Char('='));
-        let unit = matches!(parse(&rows.linear()), Ok(Statement::Evaluate(_, Some(_))));
+        let unit = parse(&rows.linear()).is_ok_and(|s| s.display_unit().is_some());
         match equals {
             Some(equals) if unit => {
                 let number = layout(

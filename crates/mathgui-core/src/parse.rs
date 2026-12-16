@@ -13,6 +13,7 @@
 //!   is an error. In a function's body, a parameter named like a unit after a number is
 //!   an error too, as it reads either way.
 //! - `expr = unit` shows the value in a unit: `v = km/h`.
+//! - A variable's definition can show its value: `x := 5 m + 3 m =`, `v := 1 m/s = km/h`.
 //! - Names start with a letter and go on with letters, digits and `_`: `x_1`, `α`, `v_max`.
 //!   A backslash command is a Greek letter in a name (`\alpha_1` is `α_1`); see
 //!   [`crate::commands`].
@@ -81,26 +82,23 @@ pub fn parse(text: &str) -> Result<Statement, ParseError> {
             }
             parser.params = params.clone();
             let body = parser.expr(0)?;
-            Statement::Define { name, params, body }
-        }
-        Token::Equals => {
-            let span = parser.span();
-            parser.next();
-            let unit = match parser.peek() {
-                Token::End => None,
-                Token::Name(name) if units::is_unit(name) => Some(parser.unit()?),
-                Token::Open => Some(parser.unit()?),
-                _ => {
-                    return Err(ParseError {
-                        message: "= comes only at the end, or before the unit to show the \
-                                  value in; define with :="
-                            .into(),
-                        span,
-                    });
+            let shown = match parser.peek() {
+                Token::Equals if !params.is_empty() => {
+                    return Err(parser.error(format!(
+                        "a function has no value to show; evaluate a call such as {name}(1) ="
+                    )));
                 }
+                Token::Equals => Some(parser.shown()?),
+                _ => None,
             };
-            Statement::Evaluate(expr, unit)
+            Statement::Define {
+                name,
+                params,
+                body,
+                shown,
+            }
         }
+        Token::Equals => Statement::Evaluate(expr, parser.shown()?),
         _ => Statement::Expr(expr),
     };
     parser.end()?;
@@ -403,6 +401,23 @@ impl Parser {
         ParseError {
             message: message.into(),
             span: self.span(),
+        }
+    }
+
+    /// Reads the `=` that shows a value, and the unit to show it in after it, if any.
+    fn shown(&mut self) -> Result<Option<Unit>, ParseError> {
+        let span = self.span();
+        self.next();
+        match self.peek() {
+            Token::End => Ok(None),
+            Token::Name(name) if units::is_unit(name) => Ok(Some(self.unit()?)),
+            Token::Open => Ok(Some(self.unit()?)),
+            _ => Err(ParseError {
+                message: "= comes only at the end, or before the unit to show the value in; \
+                          define with :="
+                    .into(),
+                span,
+            }),
         }
     }
 

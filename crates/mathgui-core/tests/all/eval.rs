@@ -1,6 +1,5 @@
 //! Evaluation: arithmetic, definitions and their order, functions, built-ins and errors.
 
-use mathgui_core::ast::Statement;
 use mathgui_core::eval::Scope;
 use mathgui_core::parse::parse;
 use mathgui_core::value::format;
@@ -13,10 +12,7 @@ fn run(lines: &[&str]) -> Vec<String> {
         .map(|line| {
             let statement = parse(line).unwrap_or_else(|e| panic!("{line}: {e}"));
             match scope.run(&statement) {
-                Ok(Some(value)) => match &statement {
-                    Statement::Evaluate(_, unit) => format(value, unit.as_ref()),
-                    _ => format(value, None),
-                },
+                Ok(Some(value)) => format(value, statement.display_unit()),
                 Ok(None) => "ok".into(),
                 Err(error) => format!("error: {error}"),
             }
@@ -46,6 +42,29 @@ fn computes_arithmetic() {
 fn definitions_hold_below_them() {
     let shown = run(&["a := 2", "b := 3*a", "b =", "a := 10", "b =", "a ="]);
     assert_eq!(shown, ["ok", "ok", "6", "ok", "6", "10"]);
+}
+
+#[test]
+fn a_definition_can_show_its_value() {
+    let shown = run(&[
+        "x := 5 m + 3 m =",
+        "x*2 =",
+        "v := 36 km/h = m/s",
+        "w := v = kg",
+        "w =",
+        "y := 1/0 =",
+    ]);
+    assert_eq!(
+        shown,
+        [
+            "8 m",
+            "16 m",
+            "10 m/s",
+            "error: the value is in m/s, which can't be shown in kg",
+            "10 m/s",
+            "error: division by zero",
+        ]
+    );
 }
 
 #[test]

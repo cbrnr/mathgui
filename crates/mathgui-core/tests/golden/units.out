@@ -35,3 +35,5 @@ v = kg  error: the value is in m/s, which can't be shown in kg
 2x =  error: x is no unit; to multiply, write 2*x (column 2)
 f(t) := 3t^2  error: t is a parameter here, but after a number it is a unit; to multiply by the parameter, write 3*t (column 10)
 x := 5 m^2*°C  error: °C stands alone: it can't be combined with other units or raised to a power (use K) (column 8)
+d := 1.5 km + 300 m = 1800 m
+d/2 min = 54 km/h

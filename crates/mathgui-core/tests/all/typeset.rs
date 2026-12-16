@@ -138,7 +138,7 @@ proptest! {
     #[test]
     fn typeset_statements_read_back_the_same(
         body in exprs(),
-        kind in 0..3,
+        kind in 0..4,
         unit in prop::option::of(units()),
     ) {
         let statement = match kind {
@@ -146,8 +146,15 @@ proptest! {
                 name: "f".into(),
                 params: vec!["x".into(), "y_1".into()],
                 body,
+                shown: None,
             },
-            1 => Statement::Evaluate(body, unit),
+            1 => Statement::Define {
+                name: "v_0".into(),
+                params: Vec::new(),
+                body,
+                shown: Some(unit),
+            },
+            2 => Statement::Evaluate(body, unit),
             _ => Statement::Expr(body),
         };
         let text = typeset::statement(&statement, I).linear();

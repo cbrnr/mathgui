@@ -239,6 +239,25 @@ fn reads_statements() {
             name: "f".into(),
             params: vec!["x".into(), "y".into()],
             body: expr("x*y"),
+            shown: None,
+        })
+    );
+    assert_eq!(
+        parse("x := 5 m + 3 m ="),
+        Ok(Statement::Define {
+            name: "x".into(),
+            params: Vec::new(),
+            body: expr("5 m + 3 m"),
+            shown: Some(None),
+        })
+    );
+    assert_eq!(
+        parse("v:=1 m/s=km/h"),
+        Ok(Statement::Define {
+            name: "v".into(),
+            params: Vec::new(),
+            body: expr("1 m/s"),
+            shown: Some(Some(unit("km/h"))),
         })
     );
     assert_eq!(
@@ -259,7 +278,21 @@ fn says_why_and_where_text_does_not_parse() {
         ("1 + 2)", ") has no ( before it", ")"),
         ("a b", "an operator is missing before b", "b"),
         ("2(x + 1)", "an operator is missing before (", "("),
-        ("x := 3 =", "= comes only at the end; define with :=", "="),
+        (
+            "x := 3 m = m =",
+            "= comes only at the end; define with :=",
+            "=",
+        ),
+        (
+            "x := 3 = 4",
+            "= comes only at the end, or before the unit to show the value in; define with :=",
+            "=",
+        ),
+        (
+            "f(x) := x^2 =",
+            "a function has no value to show; evaluate a call such as f(1) =",
+            "=",
+        ),
         ("x : 3", "write := to define", ":"),
         (
             "2*x := 3",
@@ -407,7 +440,7 @@ proptest! {
         name in prop::sample::select(vec!["f", "v_0"]),
         params in prop::sample::subsequence(vec!["x", "y", "z"], 0..3),
         body in exprs(),
-        kind in 0..3,
+        kind in 0..4,
         unit in prop::option::of(units()),
     ) {
         let statement = match kind {
@@ -415,8 +448,15 @@ proptest! {
                 name: name.into(),
                 params: params.into_iter().map(String::from).collect(),
                 body,
+                shown: None,
             },
-            1 => Statement::Evaluate(body, unit),
+            1 => Statement::Define {
+                name: name.into(),
+                params: Vec::new(),
+                body,
+                shown: Some(unit),
+            },
+            2 => Statement::Evaluate(body, unit),
             _ => Statement::Expr(body),
         };
         let text = statement.to_string();

@@ -9,7 +9,7 @@ use std::collections::HashMap;
 
 use num_complex::Complex64;
 
-use crate::ast::{Expr, Op, Statement};
+use crate::ast::{Expr, Op, Statement, Unit};
 use crate::builtins::{self, Arity, unit_text};
 use crate::units;
 use crate::value::{Value, format};
@@ -28,6 +28,20 @@ pub enum EvalError {
 
 fn other(message: impl Into<String>) -> EvalError {
     EvalError::Other(message.into())
+}
+
+/// `value`, if it can be shown in `unit`: a unit of its dimension.
+fn shows(value: Value, unit: Option<&Unit>) -> Result<Value, EvalError> {
+    if let Some(unit) = unit {
+        let scale = units::scale(unit).ok_or_else(|| other(format!("{unit} is no unit")))?;
+        if scale.dim != value.dim {
+            return Err(other(format!(
+                "the value is in {}, which can't be shown in {unit}",
+                unit_text(value.dim)
+            )));
+        }
+    }
+    Ok(value)
 }
 
 /// The definitions made so far, in order.
@@ -64,8 +78,8 @@ impl Scope {
     }
 
     /// Runs `statement` after the ones before: a definition is made (a variable's value
-    /// computed), an evaluation gives its value. A variable whose value fails is still
-    /// defined, so that what uses it says so.
+    /// computed), an evaluation gives its value, and so does a definition that shows it.
+    /// A variable whose value fails is still defined, so that what uses it says so.
     pub fn run(&mut self, statement: &Statement) -> Result<Option<Value>, EvalError> {
         let top = Context {
             before: self.definitions.len(),
@@ -73,16 +87,27 @@ impl Scope {
             function: None,
         };
         match statement {
-            Statement::Define { name, params, body } if params.is_empty() => {
+            Statement::Define {
+                name,
+                params,
+                body,
+                shown,
+            } if params.is_empty() => {
                 let value = self.eval(body, top);
                 let definition = match value {
                     Ok(value) => Definition::Value(value),
                     Err(_) => Definition::Failed,
                 };
                 self.define(name, definition);
-                value.map(|_| None)
+                let value = value?;
+                match shown {
+                    Some(unit) => shows(value, unit.as_ref()).map(Some),
+                    None => Ok(None),
+                }
             }
-            Statement::Define { name, params, body } => {
+            Statement::Define {
+                name, params, body, ..
+            } => {
                 let definition = Definition::Function {
                     params: params.clone(),
                     body: body.clone(),
@@ -92,17 +117,7 @@ impl Scope {
             }
             Statement::Evaluate(expr, unit) => {
                 let value = self.eval(expr, top)?;
-                if let Some(unit) = unit {
-                    let scale =
-                        units::scale(unit).ok_or_else(|| other(format!("{unit} is no unit")))?;
-                    if scale.dim != value.dim {
-                        return Err(other(format!(
-                            "the value is in {}, which can't be shown in {unit}",
-                            unit_text(value.dim)
-                        )));
-                    }
-                }
-                Ok(Some(value))
+                shows(value, unit.as_ref()).map(Some)
             }
             Statement::Expr(expr) => self.eval(expr, top).map(|_| None),
         }
