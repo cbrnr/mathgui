@@ -541,7 +541,12 @@ fn save_new_and_open_bring_a_worksheet_back() {
     }));
     type_formulas(&mut harness, &["x := 1", "x ="]);
     assert!(harness.state().modified());
-    assert_eq!(harness.state().document_title(), "*Untitled");
+    let edited = if cfg!(target_os = "macos") {
+        "Untitled — Edited"
+    } else {
+        "*Untitled"
+    };
+    assert_eq!(harness.state().document_title(), edited);
     press_command(&mut harness, command(), Key::S);
     assert_eq!(
         harness.state().path(),
