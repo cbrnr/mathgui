@@ -7,6 +7,8 @@ A cross-platform worksheet calculator for everyday engineering and science calcu
 - Text regions in a subset of Markdown, with inline math
 - PNG, JPEG, and SVG pictures, kept in the worksheet file
 
+The first start opens a tour of what MathGUI can do; Help → Interactive Tour brings it back.
+
 MathGUI is in early development.
 
 ## Building
@@ -15,7 +17,6 @@ MathGUI needs a recent stable Rust (see `rust-version` in `Cargo.toml`).
 
 ```
 cargo run -p mathgui --release                     # open the app
-cargo run -p mathgui --release -- examples/demo.mgw   # open the tour of what MathGUI can do
 cargo run -p mathgui -- eval examples/demo.mgw     # print a worksheet's results
 cargo test --workspace
 ```

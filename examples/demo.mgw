@@ -1,6 +1,6 @@
 # mathgui 1
 @text 72,80
-# A tour of MathGUI
+# Tour of MathGUI
 @text 72,112
 A worksheet is a page you can calculate on. Explanations are on the left, formulas on the right.
 Every formula here is live: change one, and the results that depend on it follow. ⌘Z undoes.

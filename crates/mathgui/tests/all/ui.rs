@@ -619,6 +619,82 @@ fn unsaved_changes_are_asked_about_first() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// The worksheet of the tour, as its file in the repository has it.
+fn tour() -> Worksheet {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/demo.mgw");
+    let text = std::fs::read_to_string(path).expect("the tour's file");
+    Worksheet::read(&text).expect("a worksheet")
+}
+
+#[test]
+fn the_help_menu_opens_the_tour_as_a_new_worksheet() {
+    let dir = scratch("tour");
+    let mut harness = window();
+    harness.state_mut().set_dialogs(Box::new(Dialogs {
+        save: Some(dir.join("mine.mgw")),
+        ..Dialogs::default()
+    }));
+    // Changes to the worksheet shown are asked about first.
+    type_formulas(&mut harness, &["x := 1"]);
+    click_button(&mut harness, "Help");
+    click_button(&mut harness, "Interactive Tour");
+    assert_eq!(harness.state().question(), Some(&Pending::Tour));
+    harness.get_by_label("Don't Save").click();
+    harness.run_steps(2);
+    assert_eq!(regions(&harness), tour().regions);
+    assert_eq!(harness.state().path(), None);
+    assert_eq!(harness.state().document_title(), "Untitled");
+    assert!(!harness.state().modified());
+    // Saving asks where to.
+    press_command(&mut harness, command(), Key::S);
+    assert_eq!(harness.state().path(), Some(dir.join("mine.mgw").as_path()));
+    assert_eq!(regions(&harness), tour().regions);
+    // Opened again, the tour is no longer that file.
+    click_button(&mut harness, "Help");
+    click_button(&mut harness, "Interactive Tour");
+    assert_eq!(harness.state().path(), None);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn only_the_first_start_shows_the_tour() {
+    let dir = scratch("first");
+    let file = dir.join("sheet.mgw");
+    std::fs::write(&file, Worksheet::default().write()).expect("written");
+    let mut storage = Memory::default();
+    // A start with a file shows the file, and leaves the tour for the next one.
+    let mut harness = window();
+    harness.state_mut().open_first(Some(&file), Some(&storage));
+    assert_eq!(regions(&harness), []);
+    assert_eq!(harness.state().path(), Some(file.as_path()));
+    eframe::App::save(harness.state_mut(), &mut storage);
+
+    let mut harness = window();
+    harness.state_mut().open_first(None, Some(&storage));
+    assert_eq!(regions(&harness), tour().regions);
+    assert!(!harness.state().modified());
+    eframe::App::save(harness.state_mut(), &mut storage);
+
+    let mut harness = window();
+    harness.state_mut().open_first(None, Some(&storage));
+    assert_eq!(regions(&harness), []);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_worksheet_put_in_place_is_shown_from_its_top() {
+    let mut harness = window();
+    let ctx = harness.ctx.clone();
+    harness.state_mut().perform(&ctx, Action::Tour);
+    harness.run_steps(2);
+    let top = harness.state().sheet().on_screen(Pos2::ZERO);
+    wheel(&mut harness, pos2(500.0, 400.0), -10.0, Modifiers::NONE);
+    assert!(harness.state().sheet().on_screen(Pos2::ZERO).y < top.y);
+    harness.state_mut().perform(&ctx, Action::Tour);
+    harness.run_steps(2);
+    assert_eq!(harness.state().sheet().on_screen(Pos2::ZERO), top);
+}
+
 #[test]
 fn a_file_that_is_not_a_worksheet_is_not_opened() {
     let dir = scratch("notice");

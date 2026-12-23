@@ -47,6 +47,14 @@ impl FileDialogs for SystemDialogs {
 /// contents (`Format::sniff`), not by its name.
 pub const PICTURE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "svg"];
 
+/// The tour of what MathGUI can do, part of the program.
+const TOUR: &str = include_str!("../../../examples/demo.mgw");
+
+/// The worksheet with the tour of MathGUI.
+pub fn tour() -> Result<Worksheet> {
+    Worksheet::read(TOUR).context("cannot open the tour")
+}
+
 /// Reads the worksheet in the file at `path`.
 pub fn read(path: &Path) -> Result<Worksheet> {
     let text =

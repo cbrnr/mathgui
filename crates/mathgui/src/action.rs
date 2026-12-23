@@ -17,6 +17,8 @@ pub enum Action {
     Quit,
     Settings,
     Shortcuts,
+    /// Puts the tour of MathGUI in place of the worksheet shown, as one without a file.
+    Tour,
     /// An About window; macOS uses the system's About panel instead.
     About,
     /// Shows the worksheet larger.
@@ -63,6 +65,7 @@ impl Action {
             Action::Quit => "Quit",
             Action::Settings => "Settings…",
             Action::Shortcuts => "Keyboard Shortcuts",
+            Action::Tour => "Interactive Tour",
             Action::About => "About MathGUI",
             Action::ZoomIn => "Zoom In",
             Action::ZoomOut => "Zoom Out",

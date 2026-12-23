@@ -155,6 +155,8 @@ pub struct Sheet {
     area: Rect,
     /// How far the worksheet was scrolled when last shown.
     scrolled: Vec2,
+    /// Whether the worksheet is to be shown from its top, as one just put in place.
+    to_top: bool,
     /// Whether the middle mouse button, pressed on the worksheet, is panning it.
     panning: bool,
     /// The pictures' textures.
@@ -200,6 +202,7 @@ impl Sheet {
             ended: Vec::new(),
             area: Rect::NOTHING,
             scrolled: Vec2::ZERO,
+            to_top: false,
             panning: false,
             pictures: Pictures::default(),
             selected: None,
@@ -220,7 +223,7 @@ impl Sheet {
     }
 
     /// Puts `worksheet` in place of the one shown (a file opened, a new one), with nothing to
-    /// undo.
+    /// undo, from its top.
     pub fn set_worksheet(&mut self, worksheet: Worksheet) {
         let ids = (0..worksheet.regions.len())
             .map(|_| self.new_id())
@@ -235,6 +238,7 @@ impl Sheet {
         self.dragging = None;
         self.scaling = None;
         self.selected = None;
+        self.to_top = true;
         self.changed();
     }
 
@@ -681,7 +685,10 @@ impl Sheet {
         // A page more once regions come near the last one's end.
         let pages = ((bottom + PAGE.y / 4.0) / PAGE.y).ceil().max(1.0);
         let zoomed = if keys { self.wheel_zoom(ui) } else { None };
-        let scroll_to = zoomed.or_else(|| self.pan(ui));
+        let mut scroll_to = zoomed.or_else(|| self.pan(ui));
+        if std::mem::take(&mut self.to_top) {
+            scroll_to = Some(Vec2::ZERO);
+        }
         let zoom = self.zoom;
         let mut scroll = egui::ScrollArea::both().auto_shrink([false, false]);
         if let Some(offset) = scroll_to {

@@ -67,6 +67,9 @@ impl Default for Options {
     }
 }
 
+/// Where the storage keeps that the tour was shown, so only the first start shows it.
+const TOUR_SHOWN_KEY: &str = "mathgui.tour_shown";
+
 /// What waits for the question whether to save the changes first.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Pending {
@@ -74,6 +77,8 @@ pub enum Pending {
     New,
     /// The worksheet in this file in place of this one.
     Open(PathBuf),
+    /// The tour of MathGUI in place of this one.
+    Tour,
     /// Closing the window, which quits.
     Close,
 }
@@ -89,6 +94,8 @@ pub struct App {
     question: Option<Pending>,
     /// A message shown until it is dismissed.
     notice: Option<String>,
+    /// Whether the tour was shown, in this run or an earlier one.
+    tour_shown: bool,
     /// Whether the window may close, unsaved changes or not.
     closing: bool,
     /// The window's title as last set.
@@ -138,6 +145,7 @@ impl App {
             dialogs: Box::new(SystemDialogs),
             question: None,
             notice: None,
+            tour_shown: false,
             closing: false,
             title: String::new(),
             keymap: Keymap::new(Platform::current()),
@@ -260,6 +268,32 @@ impl App {
         }
     }
 
+    /// Shows what the window starts with: the worksheet in the file at `path`, or without
+    /// one the tour, if `storage` tells it was never shown. Without a storage to keep that
+    /// it was, the page is empty.
+    pub fn open_first(&mut self, path: Option<&Path>, storage: Option<&dyn eframe::Storage>) {
+        self.tour_shown = storage.is_none_or(|s| s.get_string(TOUR_SHOWN_KEY).is_some());
+        match path {
+            Some(path) => self.open(path),
+            None if !self.tour_shown => self.open_tour(),
+            None => {}
+        }
+    }
+
+    /// Opens the tour as a worksheet without a file, so saving asks where to. Changes to the
+    /// one shown are lost: ask first ([`Pending::Tour`]).
+    fn open_tour(&mut self) {
+        match document::tour() {
+            Ok(worksheet) => {
+                self.saved = worksheet.clone();
+                self.sheet.set_worksheet(worksheet);
+                self.path = None;
+                self.tour_shown = true;
+            }
+            Err(error) => self.notice = Some(format!("{error:#}")),
+        }
+    }
+
     /// Saves the worksheet to its file, or where the save dialog says if it has none yet.
     /// Whether it was saved.
     fn save(&mut self) -> bool {
@@ -314,6 +348,7 @@ impl App {
                 self.path = None;
             }
             Pending::Open(path) => self.open(&path),
+            Pending::Tour => self.open_tour(),
             Pending::Close => {
                 self.closing = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -634,6 +669,7 @@ impl App {
             Action::Undo => self.sheet.undo(ctx),
             Action::Redo => self.sheet.redo(ctx),
             Action::Shortcuts => self.shortcuts_open = !self.shortcuts_open,
+            Action::Tour => self.after_saving(ctx, Pending::Tour),
             Action::About => {
                 self.about_open = true;
                 self.bring_to_front(ctx, Overlay::About);
@@ -743,9 +779,12 @@ impl eframe::App for App {
         self.frame(ui);
     }
 
-    /// Keeps the settings for the next run.
+    /// Keeps the settings, and whether the tour was shown, for the next run.
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         self.options.settings.save(storage);
+        if self.tour_shown {
+            storage.set_string(TOUR_SHOWN_KEY, true.to_string());
+        }
     }
 }
 
@@ -839,9 +878,7 @@ pub fn run(path: Option<PathBuf>) -> Result<()> {
             app.set_chrome(chrome);
         }
         app.start(&cc.egui_ctx);
-        if let Some(path) = &path {
-            app.open(path);
-        }
+        app.open_first(path.as_deref(), cc.storage);
         Ok(Box::new(app))
     });
     eframe::run_native(APP_NAME, options, creator)
