@@ -23,6 +23,7 @@
 //! it goes at the insertion point (a file dropped where it is dropped), at most as wide as
 //! the page. A click anywhere on it selects it, a drag moves it, and dragging its corner scales it, keeping its proportions.
 
+mod clipboard;
 mod selection;
 
 use std::collections::HashMap;
@@ -674,10 +675,14 @@ impl Sheet {
     pub fn show(&mut self, ui: &mut Ui, keys: bool) {
         self.calculator.poll();
         self.area = ui.max_rect();
+        if keys && self.editing.is_some() {
+            self.paste_into_region(ui.ctx());
+        }
         if keys && !ui.ctx().text_edit_focused() {
             if self.editor.is_some() {
                 self.editor_keys(ui.ctx());
             } else {
+                self.clipboard_keys(ui.ctx());
                 self.pasted_pictures(ui.ctx());
                 if !self.selection_keys(ui.ctx()) {
                     self.point_keys(ui.ctx());

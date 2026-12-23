@@ -1,6 +1,6 @@
 //! Selecting regions with the mouse and the keyboard, and what acts on those selected.
 
-use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2, pos2, vec2};
+use eframe::egui::{Event, Key, Modifiers, OutputCommand, PointerButton, Pos2, pos2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use mathgui::action::Action;
@@ -335,6 +335,86 @@ fn a_right_click_opens_the_menu_of_the_regions_selected() {
     press(&mut harness, Key::Escape);
     assert!(harness.query_by_label("Align Left").is_none());
     assert_eq!(selected(&harness), [2]);
+}
+
+/// The text copied in the last frame.
+fn copied(harness: &Harness<'_, App>) -> Option<String> {
+    let commands = &harness.output().platform_output.commands;
+    commands.iter().find_map(|command| match command {
+        OutputCommand::CopyText(text) => Some(text.clone()),
+        _ => None,
+    })
+}
+
+#[test]
+fn regions_copied_are_pasted_at_the_insertion_point() {
+    let mut harness = window_with(&THREE);
+    drag_page(&mut harness, pos2(200.0, 100.0), pos2(80.0, 210.0));
+    let third = edge(&harness, 2);
+    with_shift(&mut harness, |h| click(h, third));
+    assert_eq!(selected(&harness), [1, 2]);
+    harness.event(Event::Copy);
+    harness.step();
+    let text = copied(&harness).expect("copied");
+    // As a worksheet file has them, so another window takes them too.
+    assert_eq!(
+        Worksheet::read(&text).expect("a worksheet").regions,
+        regions(&harness)[1..]
+    );
+    let mut other = window();
+    click_page(&mut other, pos2(160.0, 80.0));
+    other.event(Event::Paste(text.clone()));
+    other.run_steps(2);
+    let pasted = [math(160.0, 80.0, "b := 2"), math(408.0, 160.0, "c := 3")];
+    assert_eq!(regions(&other), pasted);
+    assert_eq!(selected(&other), [0, 1]);
+    assert_eq!(other.state().sheet().point(), None);
+    press_command(&mut other, command(), Key::Z);
+    assert_eq!(regions(&other), []);
+    // Without an insertion point where they were, or beside what is there.
+    press(&mut other, Key::Escape);
+    for _ in 0..2 {
+        other.event(Event::Paste(text.clone()));
+        other.run_steps(2);
+    }
+    assert_eq!(
+        places(&other),
+        [(72.0, 120.0), (320.0, 200.0), (88.0, 136.0), (336.0, 216.0)]
+    );
+    assert_eq!(selected(&other), [2, 3]);
+}
+
+#[test]
+fn cutting_and_duplicating_regions() {
+    let mut harness = window_with(&THREE);
+    let ctx = harness.ctx.clone();
+    let at = edge(&harness, 0);
+    click(&mut harness, at);
+    harness.event(Event::Cut);
+    harness.step();
+    assert!(copied(&harness).is_some_and(|text| text.contains("a := 1")));
+    assert_eq!(places(&harness), [(72.0, 120.0), (320.0, 200.0)]);
+    press_command(&mut harness, command(), Key::A);
+    harness.state_mut().perform(&ctx, Action::Duplicate);
+    harness.run_steps(2);
+    assert_eq!(places(&harness)[2..], [(88.0, 136.0), (336.0, 216.0)]);
+    assert_eq!(selected(&harness), [2, 3]);
+}
+
+#[test]
+fn a_region_pasted_into_one_edited_gives_its_text() {
+    for mode in [FormulaMode::Graphical, FormulaMode::Text] {
+        let mut harness = window_in(mode);
+        click_page(&mut harness, pos2(72.0, 72.0));
+        type_text(&mut harness, "x := ");
+        let copied = Worksheet {
+            regions: vec![math(8.0, 80.0, "a + 1")],
+        };
+        harness.event(Event::Paste(copied.write()));
+        harness.run_steps(2);
+        press(&mut harness, Key::Escape);
+        assert_eq!(regions(&harness), [math(72.0, 72.0, "x := a + 1")]);
+    }
 }
 
 fn right_click(harness: &mut Harness<'_, App>, at: Pos2) {

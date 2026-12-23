@@ -146,7 +146,14 @@ fn arrange_items(platform: Platform) -> Vec<Item> {
 
 /// The menu a right click on a region opens.
 pub fn region_menu(platform: Platform) -> Vec<Item> {
-    arrange_items(platform)
+    let mut items = vec![
+        action(platform, Action::Cut),
+        action(platform, Action::Copy),
+        action(platform, Action::Duplicate),
+        Item::Separator,
+    ];
+    items.extend(arrange_items(platform));
+    items
 }
 
 /// The menu bar for `platform`, left to right.
@@ -201,6 +208,10 @@ pub fn menu_bar(platform: Platform) -> Vec<Menu> {
             a(Action::Undo),
             a(Action::Redo),
             Item::Separator,
+            a(Action::Cut),
+            a(Action::Copy),
+            a(Action::Paste),
+            a(Action::Duplicate),
             a(Action::SelectAll),
             Item::Separator,
             a(Action::EditGraphically),

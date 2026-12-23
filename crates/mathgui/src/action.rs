@@ -14,6 +14,12 @@ pub enum Action {
     SaveAs,
     Undo,
     Redo,
+    /// Cuts the regions selected, or what is selected in the one edited, to the clipboard.
+    Cut,
+    Copy,
+    Paste,
+    /// Puts copies of the regions selected beside them.
+    Duplicate,
     /// Selects all regions, or everything in the one edited.
     SelectAll,
     /// Closes the active window over the worksheet.
@@ -67,6 +73,10 @@ impl Action {
             Action::SaveAs => "Save As…",
             Action::Undo => "Undo",
             Action::Redo => "Redo",
+            Action::Cut => "Cut",
+            Action::Copy => "Copy",
+            Action::Paste => "Paste",
+            Action::Duplicate => "Duplicate",
             Action::SelectAll => "Select All",
             Action::Close => "Close Window",
             Action::Quit => "Quit",

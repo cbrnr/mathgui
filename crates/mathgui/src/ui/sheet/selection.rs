@@ -228,7 +228,17 @@ impl Sheet {
                 _ => false,
             })
         });
-        if leaves && let Some(marquee) = self.marquee.take_if(|m| m.keyboard) {
+        if leaves {
+            self.end_empty_marquee();
+        }
+    }
+
+    /// Puts the insertion point back where a rectangle of the keyboard's that touches no
+    /// region began.
+    pub(super) fn end_empty_marquee(&mut self) {
+        if self.selected.is_empty()
+            && let Some(marquee) = self.marquee.take_if(|m| m.keyboard)
+        {
             self.point = Some(marquee.from);
         }
     }
@@ -252,7 +262,7 @@ impl Sheet {
     }
 
     /// Removes the regions selected.
-    fn remove_selected(&mut self) {
+    pub(super) fn remove_selected(&mut self) {
         let gone = std::mem::take(&mut self.selected);
         self.marquee = None;
         self.change(None, |state| {
@@ -467,7 +477,7 @@ fn top(content: &Content) -> f32 {
 
 /// Where the regions at `from` are after moving by `by`, on the grid: all as far as the
 /// first of them to reach the page's edge.
-fn moved(state: &State, from: &[(u64, Pos2)], by: Vec2) -> Vec<(u64, Pos2)> {
+pub(super) fn moved(state: &State, from: &[(u64, Pos2)], by: Vec2) -> Vec<(u64, Pos2)> {
     let (mut least, mut most) = (Vec2::splat(f32::NEG_INFINITY), f32::INFINITY);
     for (id, at) in from {
         if let Some(index) = state.ids.iter().position(|i| i == id) {
@@ -481,7 +491,7 @@ fn moved(state: &State, from: &[(u64, Pos2)], by: Vec2) -> Vec<(u64, Pos2)> {
 }
 
 /// Puts regions at the places `to`.
-fn put(state: &mut State, to: &[(u64, Pos2)]) {
+pub(super) fn put(state: &mut State, to: &[(u64, Pos2)]) {
     for (id, at) in to {
         if let Some(index) = state.ids.iter().position(|i| i == id) {
             let region = &mut state.worksheet.regions[index];

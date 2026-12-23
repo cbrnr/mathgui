@@ -466,6 +466,7 @@ impl App {
             overlay: self.windows.active().is_some(),
             active: self.sheet.active(),
             selected: self.sheet.selected().len(),
+            editing: self.sheet.editing().is_some(),
             undo: self.sheet.can_undo(),
             redo: self.sheet.can_redo(),
             zoom: self.sheet.zoom(),
@@ -673,6 +674,16 @@ impl App {
             }
             Action::Undo => self.sheet.undo(ctx),
             Action::Redo => self.sheet.redo(ctx),
+            // They come back as events, as the keys give them, to what has the keyboard.
+            Action::Cut | Action::Copy | Action::Paste => {
+                ctx.send_viewport_cmd(match action {
+                    Action::Cut => egui::ViewportCommand::RequestCut,
+                    Action::Copy => egui::ViewportCommand::RequestCopy,
+                    _ => egui::ViewportCommand::RequestPaste,
+                });
+                ctx.request_repaint();
+            }
+            Action::Duplicate => self.sheet.duplicate(),
             Action::SelectAll => self.sheet.select_all(ctx),
             Action::Shortcuts => self.shortcuts_open = !self.shortcuts_open,
             Action::Tour => self.after_saving(ctx, Pending::Tour),
@@ -804,6 +815,8 @@ struct AppMenuState {
     active: bool,
     /// How many regions are selected.
     selected: usize,
+    /// Whether a region is edited.
+    editing: bool,
     undo: bool,
     redo: bool,
     zoom: f32,
@@ -824,7 +837,9 @@ impl MenuState for AppMenuState {
             Action::ShowMenu => self.menu_button,
             Action::Undo => self.undo,
             Action::Redo => self.redo,
-            Action::SelectAll => !self.overlay,
+            Action::Cut | Action::Copy => !self.overlay && (self.selected > 0 || self.editing),
+            Action::Duplicate => !self.overlay && self.selected > 0,
+            Action::Paste | Action::SelectAll => !self.overlay,
             Action::Arrange(how) => !self.overlay && self.selected >= how.least(),
             Action::ZoomIn => self.zoom < ZOOMS[ZOOMS.len() - 1] - 1e-3,
             Action::ZoomOut => self.zoom > ZOOMS[0] + 1e-3,
