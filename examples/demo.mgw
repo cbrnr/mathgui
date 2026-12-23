@@ -1,17 +1,267 @@
 # mathgui 1
-@math 72,72
-r := 2.5 cm
-@math 72,104
-A := π*r^2
-@math 72,136
-A = mm^2
-@math 72,168
-h_max := 150 m
-@math 72,200
-v_0 := sqrt(2*9.81 m/s^2*h_max)
-@math 72,256
-v_0 = km/h
-@text 360,72
-## Area of a circle
-The **area** is $A = π*r^2$ for *radius* $r$.
-- see [the notes](https://example.org)
+@text 72,80
+# A tour of MathGUI
+@text 72,112
+A worksheet is a page you can calculate on. Explanations are on the left, formulas on the right.
+Every formula here is live: change one, and the results that depend on it follow. ⌘Z undoes.
+On Windows and Linux, press Ctrl where this tour says ⌘.
+@text 72,208
+## 1  First steps
+@text 72,240
+1. Click an empty spot. A cross appears there.
+2. Type `2+3/4=` and the result shows.
+3. Press Return to go on below.
+4. Type `"` first to write text instead.
+5. Click a region to edit it.
+6. Drag its edge to move it.
+7. Empty it to delete it.
+@math 456,240
+2 + 3/4 =
+@math 456,288
+2^10 - 1 =
+@math 456,328
+sqrt(2)*sin(π/4) =
+@text 72,408
+## 2  Variables and functions
+@text 72,440
+Define with `:=`, show a value with `=`, or do
+both in one formula, as for $c$.
+
+A formula sees what is defined above it, or to
+its left at the same height.
+
+A function keeps the values it was defined with:
+$f(5)$ stays the same after $a$ changes.
+@math 456,440
+a := 3
+@math 616,440
+b := 4
+@math 456,480
+c := sqrt(a^2 + b^2) =
+@math 456,520
+f(x) := x^2 - a*x + 1
+@math 456,552
+f(5) =
+@math 456,584
+a := 10
+@math 616,584
+f(5) =
+@text 72,656
+## 3  Two ways to edit a formula
+@text 72,688
+Click a formula, then press ⌘E to switch between
+**graphical** and **text** editing. Both take the same keys:
+- `/` a fraction, `^` a power, `_` a subscript
+- `sqrt(` a root, `(` parentheses
+- `\alpha` α, `\Omega` Ω, and so on
+- Space selects more of the formula at each press
+- arrow keys move through the formula
+
+View → Show Palette has buttons for structures,
+Greek letters, and unit symbols.
+@text 456,688
+The solutions of $x^2 + p*x + q$ = 0:
+@math 456,720
+p := 2
+@math 616,720
+q := -15
+@math 456,768
+x_1 := (-p + sqrt(p^2 - 4*q))/2 =
+@math 456,824
+x_2 := (-p - sqrt(p^2 - 4*q))/2 =
+@text 72,920
+## 4  Built-in functions
+@text 72,952
+- `sin` `cos` `tan` `asin` `acos` `atan` `atan2`
+- `sinh` `cosh` `tanh` `exp` `ln` `log` `sqrt`
+- `abs` `min` `max` `mod` `floor` `ceil` `round`
+- `Re` `Im` `arg`, and the constants $π$ and $e$
+@math 456,952
+log(1000) =
+@math 616,952
+log(8, 2) =
+@math 456,984
+round(π, 3) =
+@math 616,984
+mod(17, 5) =
+@math 456,1016
+max(3, 7, 5) =
+@math 616,1016
+ln(e^2) =
+@text 72,1200
+## 5  Units
+@text 72,1232
+A unit follows its number: `120 km`, `9.81 m/s^2`.
+Results come in SI units. Name another one after
+the `=` to convert: `v = km/h`.
+
+A name right after a number is always a unit, so
+$m$ is free for a mass. To multiply, write `2*m`.
+
+Prefixes work (`kWh`, `mA`, `µF`), and so do `bar`,
+`psi`, `mph`, `hp`, `eV`, `°C`, `°F`, and many more.
+@math 456,1232
+s := 120 km
+@math 616,1232
+t := 1.5 h
+@math 456,1272
+v := s/t =
+@math 456,1312
+v = km/h
+@math 616,1312
+v = mph
+@math 456,1352
+m := 1200 kg
+@math 456,1392
+E := m*v^2/2 = kWh
+@math 456,1440
+T := 25 °C = °F
+@math 616,1440
+sin(30°) =
+@text 72,1496
+## 6  Complex numbers
+@text 72,1528
+Write `i` or `j` right after a number: `4i`, `1j`.
+On their own, $i$ and $j$ are ordinary names.
+
+Settings (⌘,) choose which letter is shown.
+@math 456,1528
+z := 3 + 4i
+@math 616,1528
+z^2 =
+@math 456,1560
+abs(z) =
+@math 616,1560
+arg(z) = deg
+@math 456,1592
+sqrt(-9) =
+@math 616,1592
+e^(1i*π) =
+@text 72,1664
+## 7  Text and pictures
+@text 72,1696
+Text regions are written in Markdown:
+- `# Title`, `## Section`, `### Part`
+- `**bold**`, `*italic*`, and code in backticks
+- lists that begin with `-` or `1.`
+- `[text](address)` for a link
+- `$A = π*r^2$` for math that is only shown
+
+Shift+Return starts a new line. Click the text on
+the right to see how it is written.
+
+Add a picture (PNG, JPEG, or SVG) with Insert →
+Picture…, by dropping a file, or by pasting. Drag
+its corner to scale it.
+@text 456,1696
+### Kinetic energy
+A body of **mass** $m$ at *speed* $v$ has
+the energy $E = m*v^2/2$.
+1. Double the mass: `2` times the energy
+2. Double the speed: `4` times the energy
+
+See [Wikipedia](https://en.wikipedia.org/wiki/Kinetic_energy) for more.
+@text 72,1984
+## 8  When something is wrong
+@text 72,2016
+A formula that can't be calculated turns red.
+Point at it to see why. The rest still works.
+
+These three are wrong on purpose. Try to fix them.
+@math 456,2016
+5 m + 2 s =
+@math 456,2056
+v = kg
+@math 456,2096
+2x =
+@text 72,2320
+## 9  Example: throwing a ball
+@text 72,2352
+How far does a ball fly, and how high? It leaves
+the hand at speed $v_0$, angle $α$, and height $h_0$.
+@math 456,2352
+v_0 := 20 m/s
+@math 616,2352
+α := 40°
+@math 456,2392
+h_0 := 1.5 m
+@math 616,2392
+g := 9.81 m/s^2
+@text 72,2520
+Time in the air:
+@math 312,2520
+t_1 := (v_0*sin(α) + sqrt((v_0*sin(α))^2 + 2*g*h_0))/g =
+@text 72,2568
+Distance:
+@math 312,2568
+w := v_0*cos(α)*t_1 =
+@text 72,2608
+Greatest height:
+@math 312,2608
+h_max := h_0 + (v_0*sin(α))^2/(2*g) =
+@text 72,2664
+Height at distance $x$:
+@math 312,2664
+y(x) := h_0 + x*tan(α) - g*x^2/(2*(v_0*cos(α))^2)
+@math 312,2704
+y(10 m) =
+@math 472,2704
+y(40 m) = cm
+@picture 72,2392 336x86.4 svg
+PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI1NjAiIGhlaWdo
+dD0iMTQ0IiB2aWV3Qm94PSIwIDkgNTYwIDE0NCI+CjxnIGZpbGw9Im5vbmUiIHN0cm9rZS1saW5l
+Y2FwPSJyb3VuZCIgc3Ryb2tlLXdpZHRoPSIxLjUiPgo8cGF0aCBkPSJNMTAgMTQwLjBINTUwIiBz
+dHJva2U9IiM4ODg4ODgiLz4KPHBhdGggZD0iTTI2MC45IDE0MC4wVjI1LjkiIHN0cm9rZT0iIzg4
+ODg4OCIgc3Ryb2tlLWRhc2hhcnJheT0iNCA1Ii8+CjxwYXRoIGQ9Ik0zMC4wIDE0MC4wVjEyMi44
+IiBzdHJva2U9IiM4ODg4ODgiIHN0cm9rZS13aWR0aD0iMyIvPgo8cGF0aCBkPSJNMzAuMCAxMjIu
+OFEyNzAuOCAtNzkuMyA1MTEuNSAxNDAuMCIgc3Ryb2tlPSIjM2I3ZGQ4IiBzdHJva2Utd2lkdGg9
+IjIuNSIvPgo8cGF0aCBkPSJNMzAuMCAxMjIuOGw2MS4zIC01MS40IiBzdHJva2U9IiNkOTgyMmIi
+IHN0cm9rZS13aWR0aD0iMi41Ii8+CjxwYXRoIGQ9Ik05MS4zIDcxLjNtLTkuOCAxLjdsOS44IC0x
+LjdsLTMuNCA5LjQiIHN0cm9rZT0iI2Q5ODIyYiIgc3Ryb2tlLXdpZHRoPSIyLjUiLz4KPC9nPgo8
+ZyBmaWxsPSIjZDk4MjJiIj48Y2lyY2xlIGN4PSIzMC4wIiBjeT0iMTIyLjgiIHI9IjUiLz48Y2ly
+Y2xlIGN4PSIyNjAuOSIgY3k9IjI1LjkiIHI9IjUiLz48Y2lyY2xlIGN4PSI1MTEuNSIgY3k9IjE0
+MC4wIiByPSI1Ii8+PC9nPgo8L3N2Zz4=
+@text 72,2760
+## 10  Example: a resonant circuit
+@text 72,2792
+A resistor, a coil, and a capacitor in series:
+resonant frequency $f_0$, impedance $Z$, and
+current $I$ at frequency $f$.
+@math 456,2792
+R := 100 Ω
+@math 616,2792
+L := 10 mH
+@math 456,2824
+C := 1 µF
+@math 616,2824
+U := 5 V
+@picture 72,2856 320x120 svg
+PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIzMjAiIGhlaWdo
+dD0iMTIwIiB2aWV3Qm94PSIwIDAgMzIwIDEyMCI+CjxnIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzg4
+ODg4OCIgc3Ryb2tlLXdpZHRoPSIyIiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5l
+am9pbj0icm91bmQiPgo8cGF0aCBkPSJNMzAgNDJWMzBINjBNMTIwIDMwSDE1ME0yMzAgMzBIMjY4
+TTI3NiAzMEgzMDBWMTAwSDMwVjc4Ii8+CjxjaXJjbGUgY3g9IjMwIiBjeT0iNjAiIHI9IjE4Ii8+
+PHBhdGggZD0iTTIwIDYwcTUgLTEwIDEwIDB0MTAgMCIvPgo8ZyBzdHJva2U9IiMzYjdkZDgiIHN0
+cm9rZS13aWR0aD0iMi41Ij48cGF0aCBkPSJNNjAgMjBoNjB2MjBoLTYweiIvPjxwYXRoIGQ9Ik0x
+NTAgMzBhMTAgMTAgMCAwIDEgMjAgMGExMCAxMCAwIDAgMSAyMCAwYTEwIDEwIDAgMCAxIDIwIDBh
+MTAgMTAgMCAwIDEgMjAgMCIvPjxwYXRoIGQ9Ik0yNjggMTZ2MjhNMjc2IDE2djI4Ii8+PC9nPgo8
+ZyBzdHJva2U9IiNkOTgyMmIiPjxwYXRoIGQ9Ik04NSA2OHYtMTRoNmE0IDQgMCAwIDEgMCA4aC02
+bTUgMGw2IDYiLz48cGF0aCBkPSJNMTg2IDU0djE0aDkiLz48cGF0aCBkPSJNMjc5IDU3YTcgNyAw
+IDEgMCAwIDgiLz48cGF0aCBkPSJNNjAgNTN2OWE1IDUgMCAwIDAgMTAgMHYtOSIgdHJhbnNmb3Jt
+PSJ0cmFuc2xhdGUoLTQgMjYpIi8+PC9nPgo8L2c+PC9zdmc+
+@math 456,2872
+f_0 := 1/(2*π*sqrt(L*C)) = Hz
+@math 456,2920
+Z(f) := R + 2i*π*f*L + 1/(2i*π*f*C)
+@math 456,2968
+I(f) := abs(U/Z(f))
+@math 72,3000
+Z(1 kHz) =
+@math 72,3024
+arg(Z(1 kHz)) = deg
+@math 456,3024
+I(1 kHz) = mA
+@math 616,3024
+I(f_0) = mA
+@text 72,3064
+**Your turn:** press ⌘N for an empty worksheet. ⌘/ lists all keys, clicks, and gestures.

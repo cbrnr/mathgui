@@ -1,11 +1,11 @@
 # MathGUI
 
-A cross-platform worksheet calculator for everyday engineering and science calculations. Math, text and pictures sit freely on a page; formulas are evaluated top to bottom and shown typeset. Enter a formula as text (`v_0 := sqrt(2*9.81 m/s^2*h)`) or graphically, with fractions, scripts and roots built as you type, and switch between the two at any time.
+A cross-platform worksheet calculator for everyday engineering and science calculations. Math, text, and pictures sit freely on a page; formulas are evaluated top to bottom and shown typeset. Enter a formula as text (`v_0 := sqrt(2*9.81 m/s^2*h)`) or graphically, with fractions, scripts, and roots built as you type, and switch between the two at any time.
 
 - Real and complex numbers, built-in functions
 - Units with dimension checks, and a unit of your choice for each result (`v_0 = km/h`)
 - Text regions in a subset of Markdown, with inline math
-- PNG, JPEG and SVG pictures, kept in the worksheet file
+- PNG, JPEG, and SVG pictures, kept in the worksheet file
 
 MathGUI is in early development.
 
@@ -15,7 +15,7 @@ MathGUI needs a recent stable Rust (see `rust-version` in `Cargo.toml`).
 
 ```
 cargo run -p mathgui --release                     # open the app
-cargo run -p mathgui --release -- examples/demo.mgw   # open a worksheet
+cargo run -p mathgui --release -- examples/demo.mgw   # open the tour of what MathGUI can do
 cargo run -p mathgui -- eval examples/demo.mgw     # print a worksheet's results
 cargo test --workspace
 ```
