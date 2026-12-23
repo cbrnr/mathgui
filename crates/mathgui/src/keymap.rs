@@ -159,6 +159,7 @@ pub const BINDINGS: &[(Action, Chord)] = &[
     (Action::Undo, Chord::cmd(Key::Z)),
     (Action::Redo, Chord::shift_cmd(Key::Z)),
     (Action::Redo, Chord::cmd(Key::Y)),
+    (Action::SelectAll, Chord::cmd(Key::A)),
     (Action::ToggleTextMode, Chord::cmd(Key::E)),
     (Action::Close, Chord::cmd(Key::W)),
     (Action::Quit, Chord::cmd(Key::Q)),

@@ -12,6 +12,8 @@ pub enum Action {
     SaveAs,
     Undo,
     Redo,
+    /// Selects all regions, or everything in the one edited.
+    SelectAll,
     /// Closes the active window over the worksheet.
     Close,
     Quit,
@@ -34,8 +36,8 @@ pub enum Action {
     /// Opens the toolbar's menu button's menu, while the menu bar is hidden (Windows and
     /// Linux).
     ShowMenu,
-    /// Takes away the insertion point or the keyboard from a region, or closes the active
-    /// window.
+    /// Ends the editing of a region and selects it, takes away the selection or the insertion
+    /// point, or closes the active window.
     Deselect,
     /// Switches the formula being edited between graphical mode and text mode (⌘E).
     ToggleTextMode,
@@ -61,6 +63,7 @@ impl Action {
             Action::SaveAs => "Save As…",
             Action::Undo => "Undo",
             Action::Redo => "Redo",
+            Action::SelectAll => "Select All",
             Action::Close => "Close Window",
             Action::Quit => "Quit",
             Action::Settings => "Settings…",

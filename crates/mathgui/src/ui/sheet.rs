@@ -14,15 +14,16 @@
 //! a math region at it, and `"` a text region. A click in a region puts the caret there.
 //! Return ends a region and puts the insertion point below it, past any region in the
 //! way; Shift+Return breaks a text region's line, and in a formula is Return too. Esc ends
-//! any region.
+//! any region and selects it (see [`selection`]).
 //! A region left empty is removed. Dragging a region by its edge moves it, from one place
-//! on the grid to the next. A formula's or text's place is where its baseline begins,
+//! on the grid to the next, and the others selected with it. A formula's or text's place is where its baseline begins,
 //! typeset or edited; a picture's is its left top corner. Every change can be undone.
 //!
 //! A picture comes from Insert → Picture…, a file dropped on the page or a picture pasted;
 //! it goes at the insertion point (a file dropped where it is dropped), at most as wide as
-//! the page. A click selects it: Delete removes it, the arrow keys move it. Dragging it
-//! moves it, and dragging its corner scales it, keeping its proportions.
+//! the page. A click anywhere on it selects it, a drag moves it, and dragging its corner scales it, keeping its proportions.
+
+mod selection;
 
 use std::collections::HashMap;
 
@@ -51,6 +52,8 @@ use crate::ui::fonts::face_family;
 use crate::ui::palette::{Insert, Target};
 use crate::ui::picture::{self, Pictures};
 use crate::ui::theme;
+
+use selection::{Dragging, Marquee, arrow_steps, step_point};
 
 /// The size of formulas and text at 100 %, in points.
 pub const FONT_SIZE: f32 = 15.0;
@@ -125,7 +128,7 @@ pub struct Sheet {
     group: u64,
     /// The region Return ended this frame, for the insertion point to go below it.
     returned: Option<u64>,
-    /// The region being dragged.
+    /// The regions being dragged.
     dragging: Option<Dragging>,
     /// The page's left top corner where it was last drawn.
     page_at: Pos2,
@@ -161,8 +164,12 @@ pub struct Sheet {
     panning: bool,
     /// The pictures' textures.
     pictures: Pictures,
-    /// The picture selected (its id), for Delete and the arrow keys.
-    selected: Option<u64>,
+    /// The regions selected (their ids), the last one selected last.
+    selected: Vec<u64>,
+    /// The rectangle being spanned to select regions.
+    marquee: Option<Marquee>,
+    /// The region to scroll to, one selected with the keyboard.
+    reveal: Option<u64>,
     /// The picture being scaled by its corner (its id), the state before, and its size
     /// then.
     scaling: Option<(u64, State, Vec2)>,
@@ -205,7 +212,9 @@ impl Sheet {
             to_top: false,
             panning: false,
             pictures: Pictures::default(),
-            selected: None,
+            selected: Vec::new(),
+            marquee: None,
+            reveal: None,
             scaling: None,
             notice: None,
         };
@@ -237,14 +246,9 @@ impl Sheet {
         self.trees.clear();
         self.dragging = None;
         self.scaling = None;
-        self.selected = None;
+        self.clear_selection();
         self.to_top = true;
         self.changed();
-    }
-
-    /// The picture selected, by its index.
-    pub fn selected(&self) -> Option<usize> {
-        self.selected.and_then(|id| self.index(id))
     }
 
     /// Why a picture dropped or pasted wasn't put on the page, once.
@@ -285,7 +289,7 @@ impl Sheet {
             });
             state.ids.push(id);
         });
-        self.selected = Some(id);
+        self.selected = vec![id];
     }
 
     /// A place below every region, at the page's left; near its top on an empty page.
@@ -513,17 +517,20 @@ impl Sheet {
         self.editing.and_then(|(id, _)| self.index(id))
     }
 
-    /// Whether the insertion point is shown, a region is edited or a picture selected, for
-    /// Esc to end it.
+    /// Whether the insertion point is shown, a region is edited or regions are selected,
+    /// for Esc to end it.
     pub fn active(&self) -> bool {
-        self.point.is_some() || self.editing.is_some() || self.selected.is_some()
+        self.point.is_some()
+            || self.editing.is_some()
+            || !self.selected.is_empty()
+            || self.marquee.is_some()
     }
 
-    /// Takes away the insertion point, the keyboard from a region and the selection from a
-    /// picture.
+    /// Takes away the insertion point, the keyboard from a region and the
+    /// selection.
     pub fn deselect(&mut self, ctx: &egui::Context) {
         self.point = None;
-        self.selected = None;
+        self.clear_selection();
         if let Some((id, group)) = self.end_graphical() {
             self.remove_if_empty(id, group);
         }
@@ -593,7 +600,8 @@ impl Sheet {
         self.state = state;
         self.dragging = None;
         self.scaling = None;
-        self.selected = self.selected.filter(|&id| self.index(id).is_some());
+        self.marquee = None;
+        self.selected.retain(|id| self.state.ids.contains(id));
         if let Some((id, _)) = self.editing {
             match self.index(id) {
                 Some(index) if self.editor.is_some() => {
@@ -668,9 +676,7 @@ impl Sheet {
                 self.editor_keys(ui.ctx());
             } else {
                 self.pasted_pictures(ui.ctx());
-                if self.selected.is_some() {
-                    self.picture_keys(ui.ctx());
-                } else {
+                if !self.selection_keys(ui.ctx()) {
                     self.point_keys(ui.ctx());
                 }
             }
@@ -697,8 +703,10 @@ impl Sheet {
         let shown = scroll.show(ui, |ui| {
             let page_size = vec2(PAGE.x, PAGE.y * pages) * zoom;
             let width = ui.available_width().max(page_size.x + 2.0 * MARGIN);
-            let (rect, response) =
-                ui.allocate_exact_size(vec2(width, page_size.y + 2.0 * MARGIN), Sense::click());
+            let (rect, response) = ui.allocate_exact_size(
+                vec2(width, page_size.y + 2.0 * MARGIN),
+                Sense::click_and_drag(),
+            );
             let page = Rect::from_min_size(
                 pos2(rect.center().x - page_size.x / 2.0, rect.top() + MARGIN),
                 page_size,
@@ -723,11 +731,15 @@ impl Sheet {
                 page.contains(at)
                     .then(|| snap(on_page.clamp(Pos2::ZERO, (page_size / zoom).to_pos2())))
             };
+            let shift = ui.ctx().input(|i| i.modifiers.shift);
+            self.drag_marquee(&response, shift);
+            // With Shift, a click that misses a region leaves the selection as it is.
             if response.clicked()
+                && !(shift && !self.selected.is_empty())
                 && let Some(at) = response.interact_pointer_pos()
             {
                 self.point = on_page(at);
-                self.selected = None;
+                self.clear_selection();
                 let ended = self.end_graphical();
                 self.ended.extend(ended);
             }
@@ -737,6 +749,13 @@ impl Sheet {
             for index in 0..self.state.worksheet.regions.len() {
                 if let Some(group) = self.region(ui, index, &colors) {
                     left.push((self.state.ids[index], group));
+                }
+                let id = self.state.ids[index];
+                if self.reveal == Some(id)
+                    && let Some((_, rect)) = self.drawn.iter().find(|(i, _)| *i == id)
+                {
+                    ui.scroll_to_rect(rect.expand(MARGIN), None);
+                    self.reveal = None;
                 }
             }
             // Once every region has its place this frame, to find room below.
@@ -753,6 +772,7 @@ impl Sheet {
             if let Some(point) = self.point {
                 draw_point(ui.painter(), self.on_screen(point), zoom, colors.point);
             }
+            self.draw_marquee(ui.painter(), &colors);
             self.pictures.forget_unused();
             let dropped = ui.ctx().input(|i| {
                 let at = i.pointer.latest_pos().and_then(on_page);
@@ -767,7 +787,7 @@ impl Sheet {
 
     /// Pans the worksheet with a drag of the middle mouse button that began on it, as CAD
     /// programs do: where it must scroll to for that, if the pointer moved. A drag of the
-    /// left button on the page's empty space is left for selecting regions.
+    /// left button on the page's empty space selects regions.
     fn pan(&mut self, ui: &Ui) -> Option<Vec2> {
         let middle = egui::PointerButton::Middle;
         let (pressed, down, delta, at) = ui.ctx().input(|i| {
@@ -836,7 +856,7 @@ impl Sheet {
                 .and_then(|data| self.insert_picture(ctx, data, at))
             {
                 Ok(()) => {
-                    at = self.selected().and_then(|index| {
+                    at = self.selected().first().and_then(|&index| {
                         let region = &self.state.worksheet.regions[index];
                         let Content::Picture(picture) = &region.content else {
                             return None;
@@ -872,49 +892,10 @@ impl Sheet {
         }
     }
 
-    /// The keys of the picture selected: Delete and Backspace remove it, the arrow keys
-    /// move it a step of the grid.
-    fn picture_keys(&mut self, ctx: &egui::Context) {
-        let Some(index) = self.selected() else {
-            self.selected = None;
-            return;
-        };
-        let mut removed = false;
-        let mut step = Vec2::ZERO;
-        ctx.input_mut(|i| {
-            for key in [Key::Delete, Key::Backspace] {
-                removed |= i.consume_key(egui::Modifiers::NONE, key);
-            }
-            for (key, by) in [
-                (Key::ArrowLeft, vec2(-GRID, 0.0)),
-                (Key::ArrowRight, vec2(GRID, 0.0)),
-                (Key::ArrowUp, vec2(0.0, -GRID)),
-                (Key::ArrowDown, vec2(0.0, GRID)),
-            ] {
-                if i.consume_key(egui::Modifiers::NONE, key) {
-                    step += by;
-                }
-            }
-        });
-        if removed {
-            self.change(None, |state| {
-                state.worksheet.regions.remove(index);
-                state.ids.remove(index);
-            });
-            self.selected = None;
-        } else if step != Vec2::ZERO {
-            self.change(None, |state| {
-                let region = &mut state.worksheet.regions[index];
-                region.x = (region.x + step.x).clamp(0.0, PAGE.x - GRID);
-                region.y = (region.y + step.y).max(0.0);
-            });
-        }
-    }
-
     /// Starts editing region `id`, clicked: in graphical mode at `caret`, otherwise its text,
     /// the caret at its end. A formula edited graphically before ends.
     fn edit(&mut self, ctx: &egui::Context, id: u64, caret: Option<Caret>) {
-        self.selected = None;
+        self.clear_selection();
         if self.editing.is_some_and(|(i, _)| i != id) {
             let ended = self.end_graphical();
             self.ended.extend(ended);
@@ -992,7 +973,8 @@ impl Sheet {
     }
 
     /// Region `index` typeset (see [`Typeset`]), and the edge around it to drag it by. A
-    /// click on it edits its text, the caret at the end; a click on a link opens it.
+    /// click on it edits its text, the caret at the end; a click on a link opens it. A click
+    /// on the edge, or with Shift anywhere, selects it.
     fn typeset_region(&mut self, ui: &mut Ui, index: usize, colors: &Colors) {
         let zoom = self.zoom;
         let ctx = ui.ctx().clone();
@@ -1048,7 +1030,9 @@ impl Sheet {
         } else if handle.hovered() || handle.dragged() {
             ctx.set_cursor_icon(CursorIcon::Move);
         }
-        if handle.hovered() || body.hovered() {
+        if self.is_selected(id) {
+            Sheet::draw_selected(ui.painter(), outer, 2.0 * zoom, colors);
+        } else if handle.hovered() || body.hovered() {
             ui.painter().rect_stroke(
                 outer,
                 2.0 * zoom,
@@ -1069,9 +1053,12 @@ impl Sheet {
             )
             .show(|ui| ui.label(message.as_str()));
         }
+        let shift = ctx.input(|i| i.modifiers.shift);
         match link {
+            _ if shift && (body.clicked() || handle.clicked()) => self.toggle(id),
+            _ if handle.clicked() => self.select(id),
             Some(url) if body.clicked() => ctx.open_url(egui::OpenUrl::new_tab(url)),
-            _ if body.clicked() || handle.clicked() || body.drag_started() => {
+            _ if body.clicked() || body.drag_started() => {
                 // In a formula edited graphically, the caret goes where the click is, or
                 // where the drag began.
                 let pressed = if body.drag_started() {
@@ -1093,7 +1080,10 @@ impl Sheet {
             }
             _ => {}
         }
-        self.drag(&handle, id, index);
+        if handle.drag_started() && !self.is_selected(id) {
+            self.select_clicked(id, shift);
+        }
+        self.drag(&handle, id);
     }
 
     /// Region `index` as its text, editable, an error below it, and the edge around it to
@@ -1271,7 +1261,6 @@ impl Sheet {
         if math && response.changed() {
             tidy_text(&ctx, editor_id(id), &mut edited);
         }
-        let chars = edited.chars().count();
         if response.changed() {
             let group = self.editing.filter(|(i, _)| *i == id).map(|(_, g)| g);
             let content = if math {
@@ -1288,15 +1277,15 @@ impl Sheet {
             self.editing = Some((id, self.group));
             self.point = None;
         }
-        // A click on the edge edits the region, the caret at the end of its text.
+        // A click on the edge ends the editing and selects the region.
         if handle.clicked() {
-            ctx.memory_mut(|m| m.request_focus(editor_id(id)));
-            caret_to(&ctx, editor_id(id), chars);
+            ctx.memory_mut(|m| m.surrender_focus(editor_id(id)));
+            self.select(id);
         }
-        self.drag(&handle, id, index);
+        self.drag(&handle, id);
         // Its editing ends when the text field loses the keyboard, and when the keyboard
         // went elsewhere between frames, which the field doesn't report.
-        let gone = !focused && !handle.clicked() && self.editing.is_some_and(|(i, _)| i == id);
+        let gone = !focused && self.editing.is_some_and(|(i, _)| i == id);
         // egui still reports the focus lost a frame after it came back.
         let lost = response.lost_focus() && !kept && !response.has_focus();
         if !lost && !gone {
@@ -1361,7 +1350,7 @@ impl Sheet {
                 colors.error,
             );
         }
-        let selected = self.selected == Some(id);
+        let selected = self.is_selected(id);
         let hovered = handle.hovered() || corner.hovered();
         if corner.hovered() || corner.dragged() {
             ctx.set_cursor_icon(CursorIcon::ResizeNwSe);
@@ -1385,19 +1374,14 @@ impl Sheet {
                 colors.active,
             );
         }
-        if handle.clicked() || handle.drag_started() || corner.drag_started() {
+        let shift = ctx.input(|i| i.modifiers.shift);
+        if handle.clicked() || handle.drag_started() && !selected {
+            self.select_clicked(id, shift);
+        } else if corner.drag_started() {
             self.select(id);
         }
-        self.drag(&handle, id, index);
+        self.drag(&handle, id);
         self.scale(&corner, id, index);
-    }
-
-    /// Selects the picture `id`, ending the editing of any formula and the insertion point.
-    fn select(&mut self, id: u64) {
-        let ended = self.end_graphical();
-        self.ended.extend(ended);
-        self.point = None;
-        self.selected = Some(id);
     }
 
     /// Scales picture `index` (`id`) with a drag of its `corner`, keeping its proportions:
@@ -1435,7 +1419,7 @@ impl Sheet {
     }
 
     /// Formula `index` edited in graphical mode: typeset with its caret and selection, an
-    /// error below it, and the edge around it to drag it by. A click in it moves the caret
+    /// error below it, and the edge around it to drag or select it by. A click in it moves the caret
     /// there; with Shift, it selects up to there. A drag in it selects from where it began
     /// to the pointer. A double-click selects the operand under the pointer, a triple-click
     /// the whole formula.
@@ -1578,7 +1562,10 @@ impl Sheet {
                 editor.select_to(caret);
             }
         }
-        self.drag(&handle, id, index);
+        if handle.clicked() {
+            self.select(id);
+        }
+        self.drag(&handle, id);
     }
 
     /// The keys of the formula edited in graphical mode: typing, the arrows, Home and End,
@@ -1672,13 +1659,7 @@ impl Sheet {
     fn room_below(&self, index: usize) -> Pos2 {
         // A line of text's height above its baseline.
         let ascent = Typeset::text(&self.fonts, "", self.imaginary).baseline();
-        let on_page = |rect: Rect| {
-            Rect::from_min_max(
-                ((rect.min - self.page_at) / self.zoom).to_pos2(),
-                ((rect.max - self.page_at) / self.zoom).to_pos2(),
-            )
-            .expand(EDGE)
-        };
+        let on_page = |rect: Rect| self.on_page(rect).expand(EDGE);
         let below = |rect: Rect| ((rect.bottom() + GRID + ascent) / GRID).ceil() * GRID;
         let region = &self.state.worksheet.regions[index];
         let id = self.state.ids[index];
@@ -1697,49 +1678,6 @@ impl Sheet {
         at
     }
 
-    /// Moves region `index` (`id`) with a drag of its edge, `handle`, from one place on the
-    /// grid to the next as the pointer goes; undo takes the whole drag back.
-    fn drag(&mut self, handle: &egui::Response, id: u64, index: usize) {
-        if handle.drag_started() {
-            let region = &self.state.worksheet.regions[index];
-            let pressed = handle.ctx.input(|i| i.pointer.press_origin());
-            self.dragging = Some(Dragging {
-                id,
-                before: self.state.clone(),
-                at: pos2(region.x, region.y),
-                pressed: pressed
-                    .or(handle.interact_pointer_pos())
-                    .unwrap_or_default(),
-            });
-        }
-        let Some(dragging) = self.dragging.as_mut().filter(|d| d.id == id) else {
-            return;
-        };
-        if handle.dragged()
-            && let Some(pointer) = handle.interact_pointer_pos()
-        {
-            let moved = dragging.at + (pointer - dragging.pressed) / self.zoom;
-            let region = &mut self.state.worksheet.regions[index];
-            // A formula's or text's baseline low enough for its line to be on the page.
-            let top = match region.content {
-                Content::Picture(_) => 0.0,
-                Content::Math(_) | Content::Text(_) => 2.0 * GRID,
-            };
-            let at = snap(moved);
-            let at = pos2(at.x.clamp(0.0, PAGE.x - GRID), at.y.max(top));
-            if at != pos2(region.x, region.y) {
-                (region.x, region.y) = (at.x, at.y);
-                self.changed();
-            }
-        }
-        if handle.drag_stopped()
-            && let Some(Dragging { before, .. }) = self.dragging.take()
-            && self.state != before
-        {
-            self.history.record(before, None);
-        }
-    }
-
     /// Removes the region `id` if its text is empty, as part of the typing of `group`.
     fn remove_if_empty(&mut self, id: u64, group: u64) {
         let Some(index) = self.index(id) else {
@@ -1753,6 +1691,7 @@ impl Sheet {
             state.worksheet.regions.remove(index);
             state.ids.remove(index);
         });
+        self.selected.retain(|&i| i != id);
         self.history.end_group();
     }
 
@@ -1763,7 +1702,6 @@ impl Sheet {
             return;
         };
         let mut typed = String::new();
-        let mut step = Vec2::ZERO;
         ctx.input_mut(|i| {
             i.events.retain(|event| match event {
                 Event::Text(text) | Event::Paste(text) => {
@@ -1772,19 +1710,10 @@ impl Sheet {
                 }
                 _ => true,
             });
-            for (key, by) in [
-                (Key::ArrowLeft, vec2(-GRID, 0.0)),
-                (Key::ArrowRight, vec2(GRID, 0.0)),
-                (Key::ArrowUp, vec2(0.0, -GRID)),
-                (Key::ArrowDown, vec2(0.0, GRID)),
-            ] {
-                if i.consume_key(egui::Modifiers::NONE, key) {
-                    step += by;
-                }
-            }
         });
+        let step = arrow_steps(ctx, egui::Modifiers::NONE);
         if step != Vec2::ZERO {
-            self.point = Some((point + step).clamp(Pos2::ZERO, pos2(PAGE.x - GRID, f32::INFINITY)));
+            self.point = Some(step_point(point, step));
         }
         if typed.is_empty() || typed.trim().is_empty() {
             return;
@@ -1812,7 +1741,7 @@ impl Sheet {
         let id = self.new_id();
         self.group += 1;
         let group = self.group;
-        self.selected = None;
+        self.clear_selection();
         self.change(Some(group), |state| {
             state.worksheet.regions.push(Region {
                 x: point.x,
@@ -2175,15 +2104,6 @@ fn baseline(ui: &Ui, font: &FontId) -> f32 {
         .first()
         .and_then(|row| Some(row.pos.y + row.row.glyphs.first()?.pos.y))
         .unwrap_or(0.0)
-}
-
-/// A region being dragged: its id, the state before the drag, its place then (on the page
-/// in points at 100 %), and where the pointer was pressed, on the screen.
-struct Dragging {
-    id: u64,
-    before: State,
-    at: Pos2,
-    pressed: Pos2,
 }
 
 /// `at` on the grid.

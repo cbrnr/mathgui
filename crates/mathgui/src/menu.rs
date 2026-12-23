@@ -175,6 +175,8 @@ pub fn menu_bar(platform: Platform) -> Vec<Menu> {
             a(Action::Undo),
             a(Action::Redo),
             Item::Separator,
+            a(Action::SelectAll),
+            Item::Separator,
             a(Action::EditGraphically),
             a(Action::EditAsText),
         ],

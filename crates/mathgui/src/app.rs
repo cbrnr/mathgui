@@ -668,6 +668,7 @@ impl App {
             }
             Action::Undo => self.sheet.undo(ctx),
             Action::Redo => self.sheet.redo(ctx),
+            Action::SelectAll => self.sheet.select_all(ctx),
             Action::Shortcuts => self.shortcuts_open = !self.shortcuts_open,
             Action::Tour => self.after_saving(ctx, Pending::Tour),
             Action::About => {
@@ -687,7 +688,7 @@ impl App {
                 ..self.options.settings.clone()
             }),
             Action::ShowMenu => self.show_menu(ctx),
-            Action::Deselect => self.sheet.deselect(ctx),
+            Action::Deselect => self.sheet.escape(ctx),
             Action::ToggleTextMode => self.sheet.toggle_mode(ctx),
             Action::EditGraphically | Action::EditAsText => {
                 let text = action == Action::EditAsText;
@@ -792,7 +793,8 @@ impl eframe::App for App {
 struct AppMenuState {
     /// Whether a window over the worksheet is active, for Close to close it.
     overlay: bool,
-    /// Whether the insertion point is shown or a region edited, for Esc to end it.
+    /// Whether the insertion point is shown or a region edited or selected, for Esc to end
+    /// it.
     active: bool,
     undo: bool,
     redo: bool,
@@ -814,6 +816,7 @@ impl MenuState for AppMenuState {
             Action::ShowMenu => self.menu_button,
             Action::Undo => self.undo,
             Action::Redo => self.redo,
+            Action::SelectAll => !self.overlay,
             Action::ZoomIn => self.zoom < ZOOMS[ZOOMS.len() - 1] - 1e-3,
             Action::ZoomOut => self.zoom > ZOOMS[0] + 1e-3,
             Action::ActualSize => (self.zoom - 1.0).abs() > 1e-3,

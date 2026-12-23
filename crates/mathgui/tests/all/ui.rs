@@ -34,11 +34,11 @@ fn options(mode: FormulaMode) -> Options {
 }
 
 /// The window, formulas edited in text mode.
-fn window() -> Harness<'static, App> {
+pub fn window() -> Harness<'static, App> {
     window_in(FormulaMode::Text)
 }
 
-fn window_in(mode: FormulaMode) -> Harness<'static, App> {
+pub fn window_in(mode: FormulaMode) -> Harness<'static, App> {
     window_stepping(mode, 0.25)
 }
 
@@ -54,7 +54,7 @@ fn window_stepping(mode: FormulaMode, dt: f32) -> Harness<'static, App> {
 }
 
 /// ⌘ on macOS, Ctrl elsewhere, as winit reports them.
-fn command() -> Modifiers {
+pub fn command() -> Modifiers {
     let base = if cfg!(target_os = "macos") {
         Modifiers::MAC_CMD
     } else {
@@ -63,11 +63,11 @@ fn command() -> Modifiers {
     base | Modifiers::COMMAND
 }
 
-fn shift_command() -> Modifiers {
+pub fn shift_command() -> Modifiers {
     command() | Modifiers::SHIFT
 }
 
-fn click(harness: &mut Harness<'_, App>, at: Pos2) {
+pub fn click(harness: &mut Harness<'_, App>, at: Pos2) {
     harness.drag_at(at);
     harness.step();
     harness.drop_at(at);
@@ -75,28 +75,28 @@ fn click(harness: &mut Harness<'_, App>, at: Pos2) {
 }
 
 /// Clicks the page at `at`, in points at 100 % from its left top corner.
-fn click_page(harness: &mut Harness<'_, App>, at: Pos2) {
+pub fn click_page(harness: &mut Harness<'_, App>, at: Pos2) {
     let at = harness.state().sheet().on_screen(at);
     click(harness, at);
 }
 
-fn type_text(harness: &mut Harness<'_, App>, text: &str) {
+pub fn type_text(harness: &mut Harness<'_, App>, text: &str) {
     harness.event(Event::Text(text.into()));
     harness.run_steps(2);
 }
 
-fn press(harness: &mut Harness<'_, App>, key: Key) {
+pub fn press(harness: &mut Harness<'_, App>, key: Key) {
     harness.key_press(key);
     harness.run_steps(2);
 }
 
-fn press_command(harness: &mut Harness<'_, App>, modifiers: Modifiers, key: Key) {
+pub fn press_command(harness: &mut Harness<'_, App>, modifiers: Modifiers, key: Key) {
     harness.key_press_modifiers(modifiers, key);
     harness.run_steps(2);
 }
 
 /// Runs frames until the results are those of the worksheet as it is.
-fn calculate(harness: &mut Harness<'_, App>) {
+pub fn calculate(harness: &mut Harness<'_, App>) {
     for _ in 0..500 {
         harness.step();
         if harness.state().sheet().calculated() {
@@ -108,11 +108,11 @@ fn calculate(harness: &mut Harness<'_, App>) {
     panic!("no results");
 }
 
-fn regions(harness: &Harness<'_, App>) -> Vec<Region> {
+pub fn regions(harness: &Harness<'_, App>) -> Vec<Region> {
     harness.state().sheet().worksheet().regions.clone()
 }
 
-fn math(x: f32, y: f32, text: &str) -> Region {
+pub fn math(x: f32, y: f32, text: &str) -> Region {
     Region {
         x,
         y,
@@ -121,7 +121,7 @@ fn math(x: f32, y: f32, text: &str) -> Region {
 }
 
 /// Types formulas from the page's (72, 72) down, each ended with Return.
-fn type_formulas(harness: &mut Harness<'_, App>, formulas: &[&str]) {
+pub fn type_formulas(harness: &mut Harness<'_, App>, formulas: &[&str]) {
     click_page(harness, pos2(72.0, 72.0));
     for formula in formulas {
         type_text(harness, formula);
@@ -536,7 +536,7 @@ impl FileDialogs for Dialogs {
 }
 
 /// An empty directory of its own for a test's files.
-fn scratch(name: &str) -> PathBuf {
+pub fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("mathgui-test-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("a scratch directory");
@@ -862,7 +862,7 @@ fn space_selects_a_level_more_of_a_formula_edited_as_text() {
 }
 
 /// Drags the pointer from `from` to `to` in steps, then lets go.
-fn drag(harness: &mut Harness<'_, App>, from: Pos2, to: Pos2) {
+pub fn drag(harness: &mut Harness<'_, App>, from: Pos2, to: Pos2) {
     harness.drag_at(from);
     harness.step();
     for step in 1..=10 {
@@ -1067,7 +1067,7 @@ fn window_with_palette(mode: FormulaMode) -> Harness<'static, App> {
 }
 
 /// Clicks the palette's button `label` with the mouse, as a press and a release.
-fn click_button(harness: &mut Harness<'_, App>, label: &str) {
+pub fn click_button(harness: &mut Harness<'_, App>, label: &str) {
     let at = harness.get_by_label(label).rect().center();
     click(harness, pos2(at.x, at.y));
 }
@@ -1146,7 +1146,7 @@ fn a_text_region_takes_the_symbols_but_not_the_structures() {
 }
 
 /// A PNG file of `width` × `height` pixels, a gradient.
-fn png(width: u32, height: u32) -> Vec<u8> {
+pub fn png(width: u32, height: u32) -> Vec<u8> {
     let image = image::RgbaImage::from_fn(width, height, |x, y| {
         image::Rgba([(x % 256) as u8, (y % 256) as u8, 128, 255])
     });
@@ -1179,7 +1179,11 @@ const SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="160" height=
 
 /// The window, with a file dialog that chooses `file`, holding `data`, as the picture to
 /// insert.
-fn window_with_picture(name: &str, file: &str, data: &[u8]) -> (Harness<'static, App>, PathBuf) {
+pub fn window_with_picture(
+    name: &str,
+    file: &str,
+    data: &[u8],
+) -> (Harness<'static, App>, PathBuf) {
     let dir = scratch(name);
     let path = dir.join(file);
     std::fs::write(&path, data).expect("a picture file");
@@ -1191,7 +1195,7 @@ fn window_with_picture(name: &str, file: &str, data: &[u8]) -> (Harness<'static,
     (harness, dir)
 }
 
-fn insert_picture(harness: &mut Harness<'_, App>) {
+pub fn insert_picture(harness: &mut Harness<'_, App>) {
     let ctx = harness.ctx.clone();
     harness.state_mut().perform(&ctx, Action::InsertPicture);
     harness.run_steps(2);
@@ -1221,7 +1225,7 @@ fn a_picture_inserted_goes_at_the_insertion_point_at_its_natural_size() {
     assert_eq!(inserted.format, Format::Png);
     // The file's bytes, unchanged.
     assert_eq!(&inserted.data[..], &data[..]);
-    assert_eq!(harness.state().sheet().selected(), Some(0));
+    assert_eq!(harness.state().sheet().selected(), [0]);
     assert_eq!(harness.state().sheet().point(), None);
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -1279,11 +1283,11 @@ fn a_picture_is_selected_moved_and_removed() {
     click_page(&mut harness, pos2(72.0, 72.0));
     insert_picture(&mut harness);
     press(&mut harness, Key::Escape);
-    assert_eq!(harness.state().sheet().selected(), None);
+    assert_eq!(harness.state().sheet().selected(), []);
     // A click selects it, the arrow keys move it.
     let rect = harness.state().sheet().region_rect(0).expect("drawn");
     click(&mut harness, rect.center());
-    assert_eq!(harness.state().sheet().selected(), Some(0));
+    assert_eq!(harness.state().sheet().selected(), [0]);
     press(&mut harness, Key::ArrowRight);
     press(&mut harness, Key::ArrowDown);
     assert_eq!(
@@ -1308,7 +1312,7 @@ fn a_picture_is_selected_moved_and_removed() {
     // Delete removes it; undo brings it back.
     press(&mut harness, Key::Delete);
     assert_eq!(regions(&harness), []);
-    assert_eq!(harness.state().sheet().selected(), None);
+    assert_eq!(harness.state().sheet().selected(), []);
     press_command(&mut harness, command(), Key::Z);
     assert_eq!(picture(&harness, 0).width, 80.0);
     let _ = std::fs::remove_dir_all(dir);
