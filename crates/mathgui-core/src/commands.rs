@@ -1,6 +1,6 @@
 //! Backslash commands, as in LaTeX, for characters that keyboards lack: `\alpha` is α,
 //! `\Delta` is Δ. A command is only ever a character, never a structure or a function:
-//! a root is `sqrt`. Text mode's syntax reads them; graphical mode turns them into their
+//! a root is `sqrt`. `\angle` is ∠, the angle sign of `5∠30°`. Text mode's syntax reads them; graphical mode turns them into their
 //! characters as they are typed.
 
 /// The Greek letters by their names: the lowercase ones, and the capitals that differ from
@@ -46,8 +46,14 @@ const GREEK: &[(&str, char)] = &[
     ("Omega", 'Ω'),
 ];
 
+/// The angle sign, between a magnitude and an angle: `5∠30°`. `@` types it.
+pub const ANGLE: char = '\u{2220}';
+
 /// The character the command `name` (written after a backslash) stands for, if any.
 pub fn command(name: &str) -> Option<char> {
+    if name == "angle" {
+        return Some(ANGLE);
+    }
     GREEK.iter().find(|(n, _)| *n == name).map(|&(_, c)| c)
 }
 

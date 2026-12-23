@@ -1,7 +1,7 @@
 //! Formulas laid out: where their parts go, and where the caret can be.
 
 use mathgui_core::rows::{Caret, Node, Row, Step};
-use mathgui_layout::{Item, MathFont, layout, layout_with_inset};
+use mathgui_layout::{Item, MathFont, layout, layout_with_insets};
 use proptest::prelude::*;
 
 const SIZE: f32 = 20.0;
@@ -236,13 +236,12 @@ fn an_inset_goes_between_a_node_and_what_follows() {
     ]);
     let plain = layout(&font, &row, SIZE);
     let number = layout(&font, &Row::chars("50"), SIZE);
-    let inset = layout_with_inset(&font, &row, SIZE, 1, &number);
+    let inset = layout_with_insets(&font, &row, SIZE, &[(1, number.clone())]);
     let shift = number.width + 3.0 / 18.0 * SIZE;
     assert!((inset.width - plain.width - shift).abs() < 0.01);
     // The inset's glyphs after the `=`, before the unit.
     let shown: Vec<char> = glyphs(&inset.items).iter().map(|g| g.0).collect();
-    let inset_glyphs: Vec<char> = inset
-        .inset
+    let inset_glyphs: Vec<char> = inset.insets[0]
         .clone()
         .map(|i| match inset.items[i] {
             Item::Glyph { c, .. } => c,
@@ -388,4 +387,33 @@ fn each_row_has_a_box_around_what_it_holds() {
         assert!(whole.left <= part.left && part.right <= whole.right);
         assert!(whole.top <= part.top && part.bottom <= whole.bottom);
     }
+}
+
+#[test]
+fn a_number_in_polar_form_is_set_tight_and_its_unit_apart() {
+    let font = MathFont::stix();
+    assert!(font.glyph('∠').is_some(), "the font has the angle sign");
+    // Nothing around the angle's sign, unlike a difference's.
+    let width = |text: &str| layout(&font, &Row::chars(text), SIZE).width;
+    let advance = |c: char| {
+        font.glyph(c)
+            .map_or(0.0, |g| g.advance * SIZE / font.units_per_em())
+    };
+    let sum: f32 = "5∠\u{2212}3".chars().map(advance).sum();
+    assert!((width("5∠-3") - sum).abs() < 0.01);
+    // The unit of the whole is a thin space after the degree sign.
+    let apart = width("5∠3°V") - width("5∠3°") - advance('V');
+    assert!((apart - 3.0 / 18.0 * SIZE).abs() < 0.01, "{apart}");
+}
+
+#[test]
+fn a_result_in_polar_form_goes_around_the_angle_sign() {
+    let font = MathFont::stix();
+    let insets =
+        [(1, "5"), (2, "30°")].map(|(at, text)| (at, layout(&font, &Row::chars(text), SIZE)));
+    let formula = layout_with_insets(&font, &Row::chars("Z=∠Ω"), SIZE, &insets);
+    let mut shown = glyphs(&formula.items);
+    shown.sort_by(|a, b| a.1.total_cmp(&b.1));
+    let shown: String = shown.iter().skip(1).map(|g| g.0).collect();
+    assert_eq!(shown, "=5∠30°Ω");
 }

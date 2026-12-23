@@ -5,3 +5,8 @@ sqrt(-9) = 3i
 e^(1i*π) = -1
 arg(1 + 1i)*4 = 3.14159
 ln(-e) = 1 + 3.14159i
+U := 230∠30° V
+Z := 100 Ω - 96.3 Ω*1i = 138.83∠-43.9202° Ω
+U/Z = 1656.71∠73.9202° mA
+U*Z/U = (100 - 96.3i) Ω
+5∠30 V + 2∠(1 m) =  error: an angle is in ° or rad, but this one is in m

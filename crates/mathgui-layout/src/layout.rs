@@ -3,13 +3,14 @@
 //! caret can be, and each row's box, to draw a selection in. Fractions keep their numerator and denominator at full size; scripts
 //! are smaller, and a superscript after a subscript goes above it. A name of one letter is
 //! set in math italic, a longer one (`sin`, `max`) upright; a unit after a number is
-//! upright, a thin space after its number (`5 m`, see [`unit_nodes`]); a sign with nothing
+//! upright, a thin space after its number (`5 m`, see [`unit_roles`]); a sign with nothing
 //! before it to operate on (`-x`, `x ≔ -1`) has no space around it.
 //!
 //! Coordinates are in points: x from the formula's left edge, y downward from its baseline.
 
+use mathgui_core::commands::ANGLE;
 use mathgui_core::rows::{Caret, Node, Row, Step};
-use mathgui_core::units::unit_nodes;
+use mathgui_core::units::unit_roles;
 
 use crate::font::{Constants, Face, GlyphBox, MathFont};
 
@@ -112,15 +113,20 @@ pub struct Formula {
     pub items: Vec<Item>,
     pub carets: Vec<CaretStop>,
     pub rows: Vec<RowBox>,
-    /// The items of what [`layout_with_inset`] set into the formula, which is no part of
+    /// The items of what [`layout_with_insets`] set into the formula, which is no part of
     /// its tree; empty without one.
-    pub inset: std::ops::Range<usize>,
-    /// The items of its units (see [`unit_nodes`]), a fraction's bar among them (`m/s²`),
+    pub insets: Vec<std::ops::Range<usize>>,
+    /// The items of its units (see [`unit_roles`]), a fraction's bar among them (`m/s²`),
     /// to be drawn apart from names.
     pub units: Vec<std::ops::Range<usize>>,
 }
 
 impl Formula {
+    /// Whether item `index` is part of an inset.
+    pub fn in_inset(&self, index: usize) -> bool {
+        self.insets.iter().any(|r| r.contains(&index))
+    }
+
     /// Whether item `index` is part of a unit.
     pub fn in_unit(&self, index: usize) -> bool {
         self.units.iter().any(|r| r.contains(&index))
@@ -222,25 +228,28 @@ impl Formula {
 
 /// Lays out `row` with `font`, `size` points large.
 pub fn layout(font: &MathFont, row: &Row, size: f32) -> Formula {
-    Layout { font, inset: None }.row(row, &mut Vec::new(), size, false)
+    Layout { font, insets: &[] }.row(row, &mut Vec::new(), size, false)
 }
 
-/// Lays out `row` as [`layout`] does, with `inset`, laid out at the same size, set after
-/// node `after` of `row` and a thin space before what follows: a result's number between
-/// `=` and the unit it is shown in (`v = 50 km/h`). The caret's places after the node go
-/// after the inset; the inset's items are [`Formula::inset`].
-pub fn layout_with_inset(
+/// Lays out `row`, all of it a unit, as [`layout`] does one after its number.
+pub fn layout_unit(font: &MathFont, row: &Row, size: f32) -> Formula {
+    let mut laid = Layout { font, insets: &[] }.row(row, &mut Vec::new(), size, true);
+    laid.units = std::iter::once(0..laid.items.len()).collect();
+    laid
+}
+
+/// Lays out `row` as [`layout`] does, with `insets`, laid out at the same size, each set
+/// after a node of `row` and a thin space before what follows, but for `∠`: a result's number
+/// between `=` and the unit it is shown in (`v = 50 km/h`), or its magnitude and its angle
+/// around the `∠` (`Z = 5∠30°`). The caret's places after the node go after the inset; the
+/// insets' items are [`Formula::insets`].
+pub fn layout_with_insets(
     font: &MathFont,
     row: &Row,
     size: f32,
-    after: usize,
-    inset: &Formula,
+    insets: &[(usize, Formula)],
 ) -> Formula {
-    Layout {
-        font,
-        inset: Some((after, inset)),
-    }
-    .row(row, &mut Vec::new(), size, false)
+    Layout { font, insets }.row(row, &mut Vec::new(), size, false)
 }
 
 /// How a character is spaced: operators get room on both sides, relations more.
@@ -308,7 +317,9 @@ fn styles(row: &Row, units: &[bool]) -> Vec<Option<(char, Class)>> {
                 Some((_, Some((_, before)))) => before == Class::Ordinary,
                 Some((_, None)) => true,
             };
-            if !operand_before {
+            // `5∠-30°`: the angle's sign.
+            let angle = i > 0 && row.nodes[i - 1] == Node::Char(ANGLE);
+            if !operand_before || angle {
                 class = Class::Ordinary;
             }
         }
@@ -321,7 +332,7 @@ fn styles(row: &Row, units: &[bool]) -> Vec<Option<(char, Class)>> {
 struct Layout<'f, 'a> {
     font: &'f MathFont<'a>,
     /// What to set into the formula's row after which of its nodes.
-    inset: Option<(usize, &'f Formula)>,
+    insets: &'f [(usize, Formula)],
 }
 
 impl Layout<'_, '_> {
@@ -382,7 +393,7 @@ impl Layout<'_, '_> {
             };
             let width = rect.right + pad;
             return Formula {
-                inset: 0..0,
+                insets: Vec::new(),
                 units: Vec::new(),
                 width,
                 ascent: strut_ascent,
@@ -411,20 +422,20 @@ impl Layout<'_, '_> {
         let mut before = strut_ascent;
         // Where the subscript before the node began.
         let mut sub_at: Option<f32> = None;
-        let units = if unit {
-            vec![true; row.len()]
-        } else {
-            unit_nodes(row)
-        };
+        let roles = if unit { Vec::new() } else { unit_roles(row) };
+        let role = |index: usize| roles.get(index).copied().flatten();
+        let units: Vec<bool> = (0..row.len())
+            .map(|index| unit || role(index).is_some())
+            .collect();
         let styles = styles(row, &units);
         for (index, node) in row.nodes.iter().enumerate() {
             laid.carets.push(stop(index, x, path));
             // A thin space between a number and its unit, but for a degree sign alone.
-            let starts_unit = units[index] && (index == 0 || !units[index - 1]);
-            let degree = matches!(node, Node::Char('\u{B0}'))
-                && !units.get(index + 1).copied().unwrap_or(false);
-            let after_equals = index > 0 && row.nodes[index - 1] == Node::Char('=');
-            if starts_unit && !unit && !degree && !after_equals {
+            let starts_unit = units[index] && (index == 0 || role(index - 1) != role(index));
+            let degree = matches!(node, Node::Char('\u{B0}')) && role(index + 1) != role(index);
+            // The unit a value is shown in, after `=` or `= ∠`.
+            let shown_in = index > 0 && matches!(row.nodes[index - 1], Node::Char('=' | ANGLE));
+            if starts_unit && !unit && !degree && !shown_in {
                 x += 3.0 / 18.0 * size;
             }
             let child = |child: usize, size: f32, path: &mut Vec<Step>| {
@@ -476,17 +487,20 @@ impl Layout<'_, '_> {
                 _ => None,
             };
             x = x.max(at + width);
-            if let Some((after, inset)) = self.inset
-                && after == index
-                && path.is_empty()
-            {
+            let insets = self.insets.iter().filter(|(after, _)| *after == index);
+            for (_, inset) in insets.filter(|_| path.is_empty()) {
                 let start = laid.items.len();
                 laid.ascent = laid.ascent.max(inset.ascent);
                 laid.descent = laid.descent.max(inset.descent);
                 laid.items
                     .extend(inset.items.iter().cloned().map(|item| item.shifted(x, 0.0)));
-                laid.inset = start..laid.items.len();
-                x += inset.width + 3.0 / 18.0 * size;
+                laid.insets.push(start..laid.items.len());
+                laid.units
+                    .extend(inset.units.iter().map(|r| r.start + start..r.end + start));
+                x += inset.width;
+                if row.nodes.get(index + 1) != Some(&Node::Char(ANGLE)) {
+                    x += 3.0 / 18.0 * size;
+                }
             }
         }
         laid.carets.push(stop(row.len(), x, path));
@@ -514,7 +528,7 @@ impl Layout<'_, '_> {
             Class::Punctuation => (0.0, 3.0 / 18.0 * size),
         };
         Formula {
-            inset: 0..0,
+            insets: Vec::new(),
             units: Vec::new(),
             width: before + glyph.advance + after,
             ascent: glyph.ascent,
@@ -578,7 +592,7 @@ impl Layout<'_, '_> {
         let pad = 0.12 * size;
         let width = num.width.max(den.width) + 2.0 * pad;
         let mut laid = Formula {
-            inset: 0..0,
+            insets: Vec::new(),
             units: Vec::new(),
             width,
             ascent: up + num.ascent,
@@ -609,7 +623,7 @@ impl Layout<'_, '_> {
         let height = bottom - top;
         let end = surd + 0.05 * size + body.width + 0.08 * size;
         let mut laid = Formula {
-            inset: 0..0,
+            insets: Vec::new(),
             units: Vec::new(),
             width: end + 0.07 * size,
             ascent: -top + rule / 2.0 + extra,
@@ -639,7 +653,7 @@ impl Layout<'_, '_> {
         let fits = body.ascent <= open.ascent && body.descent <= open.descent;
         if fits {
             let mut laid = Formula {
-                inset: 0..0,
+                insets: Vec::new(),
                 units: Vec::new(),
                 width: open.advance + body.width + close.advance,
                 ascent: open.ascent,
@@ -685,7 +699,7 @@ impl Layout<'_, '_> {
                 .collect()
         };
         let mut laid = Formula {
-            inset: 0..0,
+            insets: Vec::new(),
             units: Vec::new(),
             width: 2.0 * width + body.width,
             ascent: -top,

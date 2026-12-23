@@ -26,7 +26,7 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use crate::ast::Statement;
 use crate::eval::{EvalError, Scope};
 use crate::parse::parse;
-use crate::value::{Value, format};
+use crate::value::{Value, format, format_as};
 
 const HEADER: &str = "# mathgui 1";
 
@@ -282,13 +282,14 @@ impl Worksheet {
                 },
             };
             let _ = match (&outcome.statement, &outcome.result) {
-                // The value in place of its display unit: `v = 3.6 km/h`.
-                (Some(statement), Ok(Some(value))) if statement.display_unit().is_some() => {
-                    let unit = statement.display_unit();
-                    let written = unit
-                        .and_then(|unit| written.strip_suffix(&format!(" = {unit}")))
+                // The value in place of how it is shown: `v = 3.6 km/h`, `z = 5∠30°`.
+                (Some(statement), Ok(Some(value)))
+                    if let Some(form) = statement.form().filter(|f| !f.is_plain()) =>
+                {
+                    let written = written
+                        .strip_suffix(&format!(" = {form}"))
                         .unwrap_or(&written);
-                    writeln!(report, "{written} = {}", format(*value, unit))
+                    writeln!(report, "{written} = {}", format_as(*value, form))
                 }
                 (_, Ok(Some(value))) => writeln!(report, "{written} {}", format(*value, None)),
                 (_, Ok(None)) => writeln!(report, "{written}"),
@@ -300,14 +301,14 @@ impl Worksheet {
 }
 
 impl Outcome {
-    /// The value as the region shows it after its formula, in the statement's display
-    /// unit if it has one (`3.6 km/h`); none for a definition, an expression or an error.
+    /// The value as the region shows it after its formula, in the unit and form the
+    /// statement asks for (`3.6 km/h`, `5∠30°`); none for a definition, an expression or an error.
     pub fn shown(&self) -> Option<String> {
         let Ok(Some(value)) = &self.result else {
             return None;
         };
-        let unit = self.statement.as_ref().and_then(Statement::display_unit);
-        Some(format(*value, unit))
+        let form = self.statement.as_ref().and_then(Statement::form);
+        Some(form.map_or_else(|| format(*value, None), |form| format_as(*value, form)))
     }
 }
 

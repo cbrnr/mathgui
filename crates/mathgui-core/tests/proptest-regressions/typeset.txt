@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc a2419b0833bb5441fabe541a5d1d5301166dffe0e70c8b1ed6d5a2f2109fc325 # shrinks to e = Quantity(Binary(Polar, Number(0.0), Number(0.0)), Unit { factors: [("°C", 1)] }), j = false
+cc acaf28ab142545aaa89657a5eca3a9bf9e14a9389b202e3fbc6badf675c6e70c # shrinks to body = Quantity(Binary(Polar, Number(0.0), Number(0.0)), Unit { factors: [("°C", 1)] }), kind = 0, form = Form { polar: false, unit: None }

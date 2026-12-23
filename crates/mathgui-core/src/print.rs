@@ -5,7 +5,8 @@
 
 use std::fmt::{self, Display, Formatter, Write as _};
 
-use crate::ast::{Expr, Op, Statement, Unit};
+use crate::ast::{Expr, Form, Op, Statement, Unit};
+use crate::commands::ANGLE;
 use crate::units;
 
 impl Display for Expr {
@@ -17,7 +18,16 @@ impl Display for Expr {
             // `-a*b` would be `(-a)*b`, and `-(-a)` is clearer than `--a`.
             Expr::Neg(operand) => {
                 f.write_char('-')?;
-                operand_of(f, operand, QUANTITY, false)
+                operand_of(f, operand, POLAR, false)
+            }
+            Expr::Binary(Op::Polar, magnitude, angle) => {
+                operand_of(f, magnitude, QUANTITY, false)?;
+                f.write_char(ANGLE)?;
+                if bare_angle(angle) {
+                    write!(f, "{angle}")
+                } else {
+                    write!(f, "({angle})")
+                }
             }
             Expr::Binary(op, left, right) => {
                 let (left_min, right_min, text) = match op {
@@ -25,7 +35,7 @@ impl Display for Expr {
                     Op::Sub => (SUM, SUM + 1, " - "),
                     Op::Mul => (PRODUCT, PRODUCT + 1, "*"),
                     Op::Div => (PRODUCT, PRODUCT + 1, "/"),
-                    Op::Pow => (ATOM, POWER - 1, "^"),
+                    Op::Pow | Op::Polar => (ATOM, POWER - 1, "^"),
                 };
                 // `(5 m)*s`: `5 m*s` would be a quantity in m·s.
                 let joins_unit = matches!(op, Op::Mul | Op::Div)
@@ -39,12 +49,13 @@ impl Display for Expr {
                 }
                 f.write_str(text)?;
                 // `2^-1` reads well; `a - -b` and `a*-b` don't.
-                operand_of(f, right, right_min, *op == Op::Pow)
+                operand_of(f, right, right_min, *op == Op::Pow && !negated_polar(right))
             }
             // `30°`: the degree sign, alone, follows its number without a space.
             Expr::Quantity(number, unit) => {
                 match **number {
                     Expr::Number(_) | Expr::Imaginary(_) => write!(f, "{number}")?,
+                    _ if polar_quantity(number, unit) => write!(f, "{number}")?,
                     _ => write!(f, "({number})")?,
                 }
                 if unit.factors != [("\u{B0}".to_owned(), 1)] {
@@ -81,32 +92,96 @@ impl Display for Statement {
                     write!(f, "{name}({}) := {body}", params.join(", "))?;
                 }
                 match shown {
-                    Some(unit) => write_shown(f, unit.as_ref()),
+                    Some(form) => write_shown(f, form),
                     None => Ok(()),
                 }
             }
-            Statement::Evaluate(expr, unit) => {
+            Statement::Evaluate(expr, form) => {
                 write!(f, "{expr}")?;
-                write_shown(f, unit.as_ref())
+                write_shown(f, form)
             }
             Statement::Expr(expr) => write!(f, "{expr}"),
         }
     }
 }
 
-/// The `=` that shows a value, and the unit it is shown in: ` =`, ` = km/h`.
-fn write_shown(f: &mut Formatter<'_>, unit: Option<&Unit>) -> fmt::Result {
-    match unit {
-        Some(unit) => write!(f, " = {unit}"),
-        None => f.write_str(" ="),
+/// The `=` that shows a value, and how it is shown: ` =`, ` = km/h`, ` = ∠ kΩ`.
+fn write_shown(f: &mut Formatter<'_>, form: &Form) -> fmt::Result {
+    f.write_str(" =")?;
+    if form.is_plain() {
+        return Ok(());
     }
+    write!(f, " {form}")
+}
+
+impl Display for Form {
+    /// `km/h`, `∠`, `∠ kΩ`; nothing for a plain `=`.
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        if self.polar {
+            f.write_char(ANGLE)?;
+        }
+        if let Some(unit) = &self.unit {
+            if self.polar {
+                f.write_char(' ')?;
+            }
+            write!(f, "{unit}")?;
+        }
+        Ok(())
+    }
+}
+
+/// Whether `angle` needs no parentheses after `∠`: a name, call, power, or number with no
+/// unit but an angle's, perhaps negated.
+fn bare_angle(angle: &Expr) -> bool {
+    let inner = match angle {
+        Expr::Neg(inner) => inner,
+        angle => angle,
+    };
+    match inner {
+        Expr::Quantity(_, unit) => units::is_angle(unit),
+        Expr::Number(_)
+        | Expr::Imaginary(_)
+        | Expr::Name(_)
+        | Expr::Call(..)
+        | Expr::Binary(Op::Pow, ..) => true,
+        _ => false,
+    }
+}
+
+/// Whether `number` in `unit` needs no parentheses though it is no plain number: one in
+/// polar form whose angle is a number, in degrees or without a unit (`230∠30° V`).
+pub(crate) fn polar_quantity(number: &Expr, unit: &Unit) -> bool {
+    let Expr::Binary(Op::Polar, _, angle) = number else {
+        return false;
+    };
+    let angle = match &**angle {
+        Expr::Neg(inner) => inner,
+        angle => angle,
+    };
+    let plain = |e: &Expr| matches!(e, Expr::Number(_) | Expr::Imaginary(_));
+    let ends = match angle {
+        // Other units would run into the one after them as typeset: `radV`.
+        Expr::Quantity(value, unit) => plain(value) && unit.factors == [("\u{B0}".to_owned(), 1)],
+        angle => plain(angle),
+    };
+    // A unit that begins with an angle's would be read as the angle's.
+    ends && unit.factors.first().is_some_and(|(name, _)| {
+        !name.starts_with('\u{B0}') && !units::is_angle(&Unit::named(name))
+    })
+}
+
+/// Whether `expr` is a negated number in polar form, which an operator before the minus
+/// would split: `2^-5∠30°` is `(2^-5)∠30°`.
+fn negated_polar(expr: &Expr) -> bool {
+    matches!(expr, Expr::Neg(inner) if tightness(inner) == POLAR)
 }
 
 /// How tightly each kind of expression holds together, loosest first.
 const SUM: u8 = 1;
 const PRODUCT: u8 = 3;
 const NEG: u8 = 5;
-const QUANTITY: u8 = 6;
+const POLAR: u8 = 6;
+const QUANTITY: u8 = 7;
 const POWER: u8 = 8;
 const ATOM: u8 = 10;
 
@@ -115,6 +190,8 @@ fn tightness(expr: &Expr) -> u8 {
         Expr::Binary(Op::Add | Op::Sub, ..) => SUM,
         Expr::Binary(Op::Mul | Op::Div, ..) => PRODUCT,
         Expr::Neg(_) => NEG,
+        Expr::Binary(Op::Polar, ..) => POLAR,
+        Expr::Quantity(number, unit) if polar_quantity(number, unit) => POLAR,
         Expr::Quantity(..) => QUANTITY,
         Expr::Binary(Op::Pow, ..) => POWER,
         Expr::Number(_) | Expr::Imaginary(_) | Expr::Name(_) | Expr::Call(..) => ATOM,
@@ -145,12 +222,21 @@ fn ends_with_quantity(operand: &Expr, min: u8, neg: bool) -> bool {
     };
     bare && match operand {
         Expr::Quantity(..) => true,
-        Expr::Neg(inner) => ends_with_quantity(inner, QUANTITY, false),
+        Expr::Neg(inner) => ends_with_quantity(inner, POLAR, false),
+        // The angle's unit doesn't go on: `5∠30°*s` multiplies by a variable.
+        Expr::Binary(Op::Polar, _, angle) => match &**angle {
+            Expr::Binary(Op::Pow, ..) => ends_with_quantity(angle, POWER, false),
+            Expr::Neg(inner) => {
+                matches!(**inner, Expr::Binary(Op::Pow, ..))
+                    && ends_with_quantity(inner, POWER, false)
+            }
+            _ => false,
+        },
         Expr::Binary(op, _, right) => {
             let right_min = match op {
                 Op::Add | Op::Sub => SUM + 1,
                 Op::Mul | Op::Div => PRODUCT + 1,
-                Op::Pow => POWER - 1,
+                Op::Pow | Op::Polar => POWER - 1,
             };
             ends_with_quantity(right, right_min, *op == Op::Pow)
         }
@@ -168,6 +254,7 @@ fn starts_with_unit(operand: &Expr, min: u8) -> bool {
     match operand {
         Expr::Name(name) => units::is_unit(name),
         Expr::Binary(_, left, _) => starts_with_unit(left, 0),
+        Expr::Quantity(inner, unit) if polar_quantity(inner, unit) => starts_with_unit(inner, 0),
         // `(in) °C`: its parentheses come first.
         Expr::Quantity(inner, _) => {
             !matches!(**inner, Expr::Number(_) | Expr::Imaginary(_)) && only_units(inner)
@@ -257,9 +344,14 @@ pub fn number(value: f64) -> String {
 /// `text` spaced as its statement is printed, where only spaces tell the two apart: the
 /// text a formula typed in text mode shows. `None` where the text doesn't parse, or where
 /// printing it would change more than its spaces (`x·2`, `(a)`, `1.50`), so nothing
-/// typed is ever taken away.
+/// typed is ever taken away. `@`, which types `∠`, becomes it.
 pub fn tidy(text: &str) -> Option<String> {
     let printed = crate::parse::parse(text).ok()?.to_string();
-    let bare = |s: &str| s.chars().filter(|c| !c.is_whitespace()).collect::<String>();
+    let bare = |s: &str| {
+        s.chars()
+            .filter(|c| !c.is_whitespace())
+            .map(|c| if c == '@' { ANGLE } else { c })
+            .collect::<String>()
+    };
     (bare(&printed) == bare(text)).then_some(printed)
 }

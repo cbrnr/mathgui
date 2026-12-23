@@ -9,7 +9,7 @@ use std::collections::HashMap;
 
 use num_complex::Complex64;
 
-use crate::ast::{Expr, Op, Statement, Unit};
+use crate::ast::{Expr, Form, Op, Statement};
 use crate::builtins::{self, Arity, unit_text};
 use crate::units;
 use crate::value::{Value, format};
@@ -30,9 +30,9 @@ fn other(message: impl Into<String>) -> EvalError {
     EvalError::Other(message.into())
 }
 
-/// `value`, if it can be shown in `unit`: a unit of its dimension.
-fn shows(value: Value, unit: Option<&Unit>) -> Result<Value, EvalError> {
-    if let Some(unit) = unit {
+/// `value`, if it can be shown in `form`: its unit one of the value's dimension.
+fn shows(value: Value, form: &Form) -> Result<Value, EvalError> {
+    if let Some(unit) = &form.unit {
         let scale = units::scale(unit).ok_or_else(|| other(format!("{unit} is no unit")))?;
         if scale.dim != value.dim {
             return Err(other(format!(
@@ -101,7 +101,7 @@ impl Scope {
                 self.define(name, definition);
                 let value = value?;
                 match shown {
-                    Some(unit) => shows(value, unit.as_ref()).map(Some),
+                    Some(form) => shows(value, form).map(Some),
                     None => Ok(None),
                 }
             }
@@ -115,9 +115,9 @@ impl Scope {
                 self.define(name, definition);
                 Ok(None)
             }
-            Statement::Evaluate(expr, unit) => {
+            Statement::Evaluate(expr, form) => {
                 let value = self.eval(expr, top)?;
-                shows(value, unit.as_ref()).map(Some)
+                shows(value, form).map(Some)
             }
             Statement::Expr(expr) => self.eval(expr, top).map(|_| None),
         }
@@ -293,6 +293,27 @@ fn arithmetic(op: Op, left: Value, right: Value) -> Result<Value, EvalError> {
                 a / b
             };
             (number, left.dim.over(right.dim).ok_or_else(too_large)?)
+        }
+        Op::Polar => {
+            if a.im != 0.0 {
+                return Err(other(format!(
+                    "the magnitude before ∠ is a real number, not {}",
+                    format(left, None)
+                )));
+            }
+            if !right.dim.is_none() {
+                return Err(other(format!(
+                    "an angle is in ° or rad, but this one is in {}",
+                    unit_text(right.dim)
+                )));
+            }
+            if b.im != 0.0 {
+                return Err(other(format!(
+                    "the angle after ∠ is a real number, not {}",
+                    format(right, None)
+                )));
+            }
+            (Complex64::from_polar(a.re, b.re), left.dim)
         }
         Op::Pow => {
             if !right.dim.is_none() {

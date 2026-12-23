@@ -7,5 +7,5 @@ pub mod layout;
 pub mod text;
 
 pub use font::{Face, Fonts, MathFont, STIX_TWO_MATH};
-pub use layout::{CaretStop, Formula, Item, Rect, RowBox, layout, layout_with_inset};
+pub use layout::{CaretStop, Formula, Item, Rect, RowBox, layout, layout_unit, layout_with_insets};
 pub use text::{Link, Text, layout_text};

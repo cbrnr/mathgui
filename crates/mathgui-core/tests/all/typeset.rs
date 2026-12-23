@@ -10,7 +10,7 @@ use mathgui_core::typeset::{
 };
 use proptest::prelude::*;
 
-use crate::syntax::{exprs, units};
+use crate::syntax::{exprs, forms};
 
 /// `row` written out to compare: `{num/den}`, `^{…}`, `_{…}`, `√{…}`, `(…)`.
 fn show(row: &Row) -> String {
@@ -94,6 +94,21 @@ fn a_unit_follows_its_number_over_a_fraction_bar() {
 }
 
 #[test]
+fn a_number_in_polar_form_is_typeset_on_one_line() {
+    assert_eq!(typeset("5∠-30°"), "5∠-30°");
+    assert_eq!(typeset("230∠30° V/m"), "230∠30°{V/m}");
+    assert_eq!(typeset("5∠(π/4)"), "5∠{π/4}");
+    assert_eq!(typeset("5∠(ω*t)"), "5∠(ω*t)");
+    assert_eq!(typeset("Z = ∠ kΩ"), "Z=∠kΩ");
+    let parts = typeset::polar_result("1.5e9∠-43.9° Ω", I)
+        .map(|(magnitude, angle, unit)| (show(&magnitude), show(&angle), unit.map(|u| show(&u))));
+    assert_eq!(
+        parts,
+        Some(("1.5×10^{9}".into(), "-43.9°".into(), Some("Ω".into())))
+    );
+}
+
+#[test]
 fn the_imaginary_unit_is_shown_as_j_when_asked() {
     let rows = typeset::formula("Z := X + 4i*Y", J);
     assert_eq!(
@@ -139,7 +154,7 @@ proptest! {
     fn typeset_statements_read_back_the_same(
         body in exprs(),
         kind in 0..4,
-        unit in prop::option::of(units()),
+        form in forms(),
     ) {
         let statement = match kind {
             0 => Statement::Define {
@@ -152,9 +167,9 @@ proptest! {
                 name: "v_0".into(),
                 params: Vec::new(),
                 body,
-                shown: Some(unit),
+                shown: Some(form),
             },
-            2 => Statement::Evaluate(body, unit),
+            2 => Statement::Evaluate(body, form),
             _ => Statement::Expr(body),
         };
         let text = typeset::statement(&statement, I).linear();

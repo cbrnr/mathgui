@@ -951,6 +951,36 @@ fn undo_in_graphical_mode_brings_the_tree_back() {
     assert_eq!(tree, "a+b");
 }
 
+#[test]
+fn an_at_sign_types_polar_form_in_both_modes() {
+    for mode in [FormulaMode::Graphical, FormulaMode::Text] {
+        let mut harness = window_in(mode);
+        click_page(&mut harness, pos2(72.0, 72.0));
+        // A key at a time, as typed.
+        for key in ["z", ":=", "5", "@", "3", "0", "°", "V"] {
+            type_text(&mut harness, key);
+        }
+        press(&mut harness, Key::Enter);
+        for key in ["z", "=", "@"] {
+            type_text(&mut harness, key);
+        }
+        press(&mut harness, Key::Enter);
+        calculate(&mut harness);
+        let formulas: Vec<Content> = regions(&harness).into_iter().map(|r| r.content).collect();
+        assert_eq!(
+            formulas,
+            [
+                Content::Math("z := 5∠30° V".into()),
+                Content::Math("z = ∠".into())
+            ]
+        );
+        assert_eq!(
+            harness.state().sheet().shown(1),
+            Shown::Value("5∠30° V".into())
+        );
+    }
+}
+
 /// The window with the palette shown, formulas edited in `mode`.
 fn window_with_palette(mode: FormulaMode) -> Harness<'static, App> {
     let mut harness = window_in(mode);

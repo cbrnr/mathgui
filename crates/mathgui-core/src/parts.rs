@@ -15,10 +15,11 @@
 use std::collections::HashMap;
 use std::ops::Range;
 
+use crate::commands::ANGLE;
 use crate::editor::Selection;
 use crate::rows::{Caret, Node, Row, Step};
 use crate::typeset::DEFINE;
-use crate::units::unit_nodes;
+use crate::units::{Role, unit_nodes, unit_roles};
 
 /// What a part of a row is, from what binds least to what binds most.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -35,7 +36,10 @@ pub enum Kind {
     Product,
     /// `-a`.
     Negation,
-    /// Operands side by side without an operator: a number and its unit (`5 m`).
+    /// `5∠30°`.
+    Polar,
+    /// Operands side by side without an operator: a number and its unit (`5 m`,
+    /// `230∠30° V`).
     Juxtaposed,
     /// An operand: a name or number with its scripts, a call with its name, a structure
     /// with its scripts, a unit.
@@ -54,15 +58,21 @@ pub struct Part {
 #[derive(Clone, Copy, Debug)]
 enum Token {
     Operand(usize, usize),
+    /// The unit of a number in polar form, after its angle.
+    PolarUnit(usize, usize),
     Op(usize, char),
 }
 
 impl Token {
     fn range(self) -> (usize, usize) {
         match self {
-            Token::Operand(start, end) => (start, end),
+            Token::Operand(start, end) | Token::PolarUnit(start, end) => (start, end),
             Token::Op(at, _) => (at, at + 1),
         }
+    }
+
+    fn is_operand(self) -> bool {
+        !matches!(self, Token::Op(..))
     }
 }
 
@@ -80,6 +90,7 @@ fn level(c: char) -> Option<Kind> {
         ',' => Some(Kind::List),
         '+' | '-' | '\u{2212}' => Some(Kind::Sum),
         '*' | '/' | '\u{B7}' | '\u{D7}' | '\u{F7}' | '\u{22C5}' => Some(Kind::Product),
+        ANGLE => Some(Kind::Polar),
         _ => None,
     }
 }
@@ -88,7 +99,8 @@ fn level(c: char) -> Option<Kind> {
 /// Spaces are skipped; any other character is an operand of its own.
 fn tokens(row: &Row) -> Vec<Token> {
     let nodes = &row.nodes;
-    let units = unit_nodes(row);
+    let roles = unit_roles(row);
+    let units: Vec<bool> = roles.iter().map(Option::is_some).collect();
     let scripts = |mut i: usize| {
         while i < nodes.len() && !units[i] && matches!(nodes[i], Node::Sup(_) | Node::Sub(_)) {
             i += 1;
@@ -100,10 +112,13 @@ fn tokens(row: &Row) -> Vec<Token> {
     while i < nodes.len() {
         let start = i;
         if units[i] {
-            while i < nodes.len() && units[i] {
+            while i < nodes.len() && roles[i] == roles[start] {
                 i += 1;
             }
-            tokens.push(Token::Operand(start, i));
+            tokens.push(match roles[start] {
+                Some(Role::Polar) => Token::PolarUnit(start, i),
+                _ => Token::Operand(start, i),
+            });
             continue;
         }
         match nodes[i] {
@@ -152,7 +167,8 @@ fn next(kind: Kind) -> Kind {
         Kind::List => Kind::Sum,
         Kind::Sum => Kind::Product,
         Kind::Product => Kind::Negation,
-        Kind::Negation => Kind::Juxtaposed,
+        Kind::Negation => Kind::Polar,
+        Kind::Polar => Kind::Juxtaposed,
         Kind::Juxtaposed | Kind::Operand => Kind::Operand,
     }
 }
@@ -175,12 +191,30 @@ fn split(tokens: &[Token], kind: Kind, parts: &mut Vec<Part>) {
             }
             split(tokens, next(kind), parts);
         }
+        Kind::Polar => {
+            let angle = |t: &Token| matches!(t, Token::Op(_, ANGLE));
+            if !tokens.iter().any(angle) {
+                return split(tokens, next(kind), parts);
+            }
+            // The unit after the angle is the whole number's.
+            if let Token::PolarUnit(..) = last {
+                parts.push(whole(Kind::Juxtaposed));
+                let (number, unit) = tokens.split_at(tokens.len() - 1);
+                split(unit, next(kind), parts);
+                return split(number, kind, parts);
+            }
+            parts.push(whole(kind));
+            for piece in tokens.split(angle) {
+                split(piece, Kind::Negation, parts);
+            }
+        }
         Kind::Juxtaposed | Kind::Operand => {
             if tokens.len() > 1 {
                 parts.push(whole(Kind::Juxtaposed));
             }
             for token in tokens {
-                if let Token::Operand(start, end) = *token {
+                if token.is_operand() {
+                    let (start, end) = token.range();
                     parts.push(Part {
                         start,
                         end,
@@ -195,10 +229,9 @@ fn split(tokens: &[Token], kind: Kind, parts: &mut Vec<Part>) {
             let binary = |i: usize| match tokens[i] {
                 Token::Op(_, c) => {
                     level(c) == Some(kind)
-                        && (kind != Kind::Sum
-                            || i > 0 && matches!(tokens[i - 1], Token::Operand(..)))
+                        && (kind != Kind::Sum || i > 0 && tokens[i - 1].is_operand())
                 }
-                Token::Operand(..) => false,
+                _ => false,
             };
             let mut pieces = 0;
             let mut from = 0;
@@ -334,7 +367,7 @@ struct Read {
 
 impl Read {
     /// `text` as a tree: parentheses as [`Node::Paren`], a power as [`Node::Sup`] (`^2`,
-    /// `^-1`, `^(a+b)`), `:=` as `≔`, spaces left out.
+    /// `^-1`, `^(a+b)`), `:=` as `≔`, `@` as `∠`, spaces left out.
     fn new(text: &str) -> Read {
         let text: Vec<char> = text.chars().collect();
         let mut chars = HashMap::new();
@@ -450,6 +483,10 @@ fn read_row(
             ':' if text.get(*at + 1) == Some(&'=') => {
                 *at += 2;
                 Node::Char(DEFINE)
+            }
+            '@' => {
+                *at += 1;
+                Node::Char(ANGLE)
             }
             c if (c.is_ascii_digit() || c == '.') && !after_word => {
                 // A number, its exponent's sign standing as a digit: `1.5e-9` is one operand.

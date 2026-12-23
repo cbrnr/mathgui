@@ -2,7 +2,7 @@
 
 use mathgui_core::eval::Scope;
 use mathgui_core::parse::parse;
-use mathgui_core::value::format;
+use mathgui_core::value::{format, format_as};
 
 /// What each line gives, run in order: its value, "ok" for a definition, or the error.
 fn run(lines: &[&str]) -> Vec<String> {
@@ -12,7 +12,10 @@ fn run(lines: &[&str]) -> Vec<String> {
         .map(|line| {
             let statement = parse(line).unwrap_or_else(|e| panic!("{line}: {e}"));
             match scope.run(&statement) {
-                Ok(Some(value)) => format(value, statement.display_unit()),
+                Ok(Some(value)) => match statement.form() {
+                    Some(form) => format_as(value, form),
+                    None => format(value, None),
+                },
                 Ok(None) => "ok".into(),
                 Err(error) => format!("error: {error}"),
             }
@@ -299,4 +302,52 @@ fn units_leave_their_names_free_for_variables() {
         "F(2 m/s^2) =",
     ]);
     assert_eq!(shown, ["ok", "ok", "6 kg*m", "ok", "4 N"]);
+}
+
+#[test]
+fn computes_with_numbers_in_polar_form() {
+    let cases = [
+        ("5∠30°", "4.33013 + 2.5i"),
+        ("5∠180°", "-5"),
+        ("2∠(π/2)", "2i"),
+        ("230∠30° V", "(199.186 + 115i) V"),
+        ("230 V∠30°", "(199.186 + 115i) V"),
+        ("-5∠30°", "-4.33013 - 2.5i"),
+        ("floor(5∠0)", "5"),
+        (
+            "(3 + 4i)∠30°",
+            "error: the magnitude before ∠ is a real number, not 3 + 4i",
+        ),
+        ("5∠2i", "error: the angle after ∠ is a real number, not 2i"),
+        (
+            "5∠(2 m)",
+            "error: an angle is in ° or rad, but this one is in m",
+        ),
+    ];
+    for (expr, shown) in cases {
+        assert_eq!(value(expr), shown, "{expr}");
+    }
+}
+
+#[test]
+fn shows_values_in_polar_form() {
+    let cases = [
+        ("5∠30° = ∠", "5∠30°"),
+        ("10∠30°/2∠10° = ∠", "5∠20°"),
+        ("(2∠30°)^2 = ∠", "4∠60°"),
+        ("3 - 4i = ∠", "5∠-53.1301°"),
+        ("-5 = ∠", "5∠180°"),
+        // Rounding noise leaves the angle at 180°, not -180°.
+        ("5∠-180° = ∠", "5∠180°"),
+        ("0 = ∠", "0∠0°"),
+        ("(3 + 4i) kΩ = ∠", "5000∠53.1301° Ω"),
+        ("(3 + 4i) kΩ = ∠ kΩ", "5∠53.1301° kΩ"),
+        (
+            "5 m = ∠ s",
+            "error: the value is in m, which can't be shown in s",
+        ),
+    ];
+    for (statement, shown) in cases {
+        assert_eq!(run(&[statement]), [shown], "{statement}");
+    }
 }

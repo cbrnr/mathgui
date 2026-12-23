@@ -124,7 +124,10 @@ sin(30°) =
 Write `i` or `j` right after a number: `4i`, `1j`.
 On their own, $i$ and $j$ are ordinary names.
 
-Settings (⌘,) choose which letter is shown.
+For a magnitude and an angle, type `@`: `5@30°`.
+End with `= @` to show a value that way.
+
+Settings (⌘,) choose whether results show $i$ or $j$.
 @math 456,1528
 z := 3 + 4i
 @math 616,1528
@@ -137,6 +140,10 @@ arg(z) = deg
 sqrt(-9) =
 @math 616,1592
 e^(1i*π) =
+@math 456,1624
+5∠90° =
+@math 616,1624
+z = ∠
 @text 72,1664
 ## 7  Text and pictures
 @text 72,1696

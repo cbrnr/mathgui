@@ -40,7 +40,8 @@ pub fn math_family() -> FontFamily {
 }
 
 /// Adds the math font as [`math_family`], with the interface's fonts as fallbacks for
-/// characters it lacks.
+/// characters it lacks, and as the last fallback of the interface's own: text mode and
+/// messages show `∠`, which they may lack.
 fn add_math_font(fonts: &mut FontDefinitions) {
     let name = "STIX Two Math".to_owned();
     fonts.font_data.insert(
@@ -54,8 +55,11 @@ fn add_math_font(fonts: &mut FontDefinitions) {
         .unwrap_or_default();
     fonts.families.insert(
         math_family(),
-        std::iter::once(name).chain(fallbacks).collect(),
+        std::iter::once(name.clone()).chain(fallbacks).collect(),
     );
+    for family in [FontFamily::Proportional, FontFamily::Monospace] {
+        fonts.families.entry(family).or_default().push(name.clone());
+    }
 }
 
 /// The family the glyphs of `face` are drawn in (see [`mathgui_layout::Face`]).

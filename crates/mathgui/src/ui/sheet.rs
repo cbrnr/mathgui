@@ -41,7 +41,9 @@ use mathgui_core::rows::{Caret, Node, Row};
 use mathgui_core::typeset::ImaginaryUnit;
 use mathgui_core::worksheet::{Content, Outcome, Picture, Region, Worksheet};
 use mathgui_core::{markdown, typeset};
-use mathgui_layout::{Fonts, Formula, Item, Text, layout, layout_text, layout_with_inset};
+use mathgui_layout::{
+    Fonts, Formula, Item, Text, layout, layout_text, layout_unit, layout_with_insets,
+};
 
 use crate::calc::Calculator;
 use crate::settings::FormulaMode;
@@ -1075,7 +1077,7 @@ impl Sheet {
                     Typeset::Math { formula, result }
                         if graphical && (body.clicked() || body.drag_started()) =>
                     {
-                        let ascent = Typeset::ascent(formula, result.as_ref());
+                        let ascent = Typeset::ascent(formula, result.as_deref());
                         pressed.and_then(|p| formula.caret_at(p.x, p.y - ascent))
                     }
                     _ => None,
@@ -1476,7 +1478,7 @@ impl Sheet {
         let Typeset::Math { formula, result } = &laid else {
             return;
         };
-        let baseline = at + vec2(0.0, Typeset::ascent(formula, result.as_ref()) * zoom);
+        let baseline = at + vec2(0.0, Typeset::ascent(formula, result.as_deref()) * zoom);
         let point = |x: f32, y: f32| baseline + vec2(x, y) * zoom;
         if let Some(selection) = editor.selection() {
             let stop = |offset: usize| {
@@ -1843,7 +1845,7 @@ fn formula_text(root: &Row) -> String {
 enum Typeset {
     Math {
         formula: Formula,
-        result: Option<Formula>,
+        result: Option<Box<Formula>>,
     },
     Text(Text),
 }
@@ -1851,7 +1853,9 @@ enum Typeset {
 impl Typeset {
     /// A formula's tree laid out with `fonts`, with its result if `shown` has one: after
     /// it, or, where the formula asks for a unit after its `=`, its number set between the
-    /// two (`v = 50 km/h`, the unit the formula's own); the imaginary unit as `imaginary`.
+    /// two (`v = 50 km/h`, the unit the formula's own); where it asks for the polar form, the
+    /// result's magnitude and angle around the formula's `∠`. The imaginary unit is shown as
+    /// `imaginary`.
     fn math(fonts: &Fonts, rows: &Row, shown: &Shown, imaginary: ImaginaryUnit) -> Typeset {
         let Shown::Value(value) = shown else {
             return Typeset::Math {
@@ -1860,26 +1864,41 @@ impl Typeset {
             };
         };
         let equals = rows.nodes.iter().rposition(|n| *n == Node::Char('='));
-        let unit = parse(&rows.linear()).is_ok_and(|s| s.display_unit().is_some());
-        match equals {
-            Some(equals) if unit => {
+        let form = parse(&rows.linear())
+            .ok()
+            .and_then(|s| s.form().cloned())
+            .unwrap_or_default();
+        let polar = typeset::polar_result(value, imaginary).filter(|_| form.polar);
+        match (equals, polar) {
+            (Some(equals), Some((magnitude, angle, unit))) => {
+                let insets = [(equals, magnitude), (equals + 1, angle)]
+                    .map(|(after, row)| (after, layout(&fonts.math, &row, FONT_SIZE)));
+                Typeset::Math {
+                    formula: layout_with_insets(&fonts.math, rows, FONT_SIZE, &insets),
+                    // The value's own unit, where the formula names none.
+                    result: unit
+                        .filter(|_| form.unit.is_none())
+                        .map(|unit| Box::new(layout_unit(&fonts.math, &unit, FONT_SIZE))),
+                }
+            }
+            (Some(equals), None) if form.unit.is_some() => {
                 let number = layout(
                     &fonts.math,
                     &typeset::result_value(value, imaginary),
                     FONT_SIZE,
                 );
                 Typeset::Math {
-                    formula: layout_with_inset(&fonts.math, rows, FONT_SIZE, equals, &number),
+                    formula: layout_with_insets(&fonts.math, rows, FONT_SIZE, &[(equals, number)]),
                     result: None,
                 }
             }
             _ => Typeset::Math {
                 formula: layout(&fonts.math, rows, FONT_SIZE),
-                result: Some(layout(
+                result: Some(Box::new(layout(
                     &fonts.math,
                     &typeset::result(value, imaginary),
                     FONT_SIZE,
-                )),
+                ))),
             },
         }
     }
@@ -1899,7 +1918,7 @@ impl Typeset {
     /// How far its (first) baseline lies below its top, where the region's place is.
     fn baseline(&self) -> f32 {
         match self {
-            Typeset::Math { formula, result } => Self::ascent(formula, result.as_ref()),
+            Typeset::Math { formula, result } => Self::ascent(formula, result.as_deref()),
             Typeset::Text(text) => text.baseline,
         }
     }
@@ -1907,7 +1926,7 @@ impl Typeset {
     fn size(&self) -> Vec2 {
         match self {
             Typeset::Math { formula, result } => {
-                let result = result.as_ref();
+                let result = result.as_deref();
                 let descent = result.map_or(formula.descent, |r| formula.descent.max(r.descent));
                 vec2(
                     formula.width + result.map_or(0.0, |r| r.width),
@@ -1922,10 +1941,14 @@ impl Typeset {
     fn paint(&self, painter: &egui::Painter, at: Pos2, zoom: f32, inks: &Inks) {
         match self {
             Typeset::Math { formula, result } => {
-                let baseline = at + vec2(0.0, Self::ascent(formula, result.as_ref()) * zoom);
+                let baseline = at + vec2(0.0, Self::ascent(formula, result.as_deref()) * zoom);
                 paint_items(painter, &formula.items, baseline, zoom, |index| {
-                    if formula.inset.contains(&index) {
-                        inks.result
+                    if formula.in_inset(index) {
+                        if formula.in_unit(index) {
+                            inks.result_unit
+                        } else {
+                            inks.result
+                        }
                     } else if formula.in_unit(index) {
                         inks.unit
                     } else {

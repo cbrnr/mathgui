@@ -10,6 +10,8 @@ pub enum Op {
     Mul,
     Div,
     Pow,
+    /// `5∠30°`: a complex number by its magnitude and its angle.
+    Polar,
 }
 
 /// An expression.
@@ -78,32 +80,55 @@ impl std::ops::Neg for Expr {
     }
 }
 
+/// How a value is shown: what follows the `=`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Form {
+    /// By magnitude and angle (`= ∠`), not by real and imaginary part.
+    pub polar: bool,
+    /// The unit asked for (`= km/h`, `= ∠ kΩ`).
+    pub unit: Option<Unit>,
+}
+
+impl Form {
+    /// Whether nothing is asked for: a plain `=`.
+    pub fn is_plain(&self) -> bool {
+        !self.polar && self.unit.is_none()
+    }
+}
+
+impl From<Option<Unit>> for Form {
+    fn from(unit: Option<Unit>) -> Form {
+        Form { polar: false, unit }
+    }
+}
+
 /// What a math region says.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Statement {
     /// `x := 5` defines a variable, `f(x, y) := x*y` a function. A variable's definition
     /// may show its value too: `shown` is `Some` for `x := 5 m + 3 m =`, with the unit for
-    /// `v := 1 m/s = km/h`.
+    /// `v := 1 m/s = km/h`, in polar form for `Z := 3 + 4i = ∠`.
     Define {
         name: String,
         params: Vec<String>,
         body: Expr,
-        shown: Option<Option<Unit>>,
+        shown: Option<Form>,
     },
-    /// `expr =` shows the value of `expr`; `expr = km/h` shows it in a unit.
-    Evaluate(Expr, Option<Unit>),
+    /// `expr =` shows the value of `expr`; `expr = km/h` shows it in a unit, `expr = ∠` in
+    /// polar form.
+    Evaluate(Expr, Form),
     /// An expression on its own, shown but not evaluated for a result.
     Expr(Expr),
 }
 
 impl Statement {
-    /// The unit the statement shows its value in: `km/h` in `v = km/h`.
-    pub fn display_unit(&self) -> Option<&Unit> {
+    /// How the statement shows its value, if it does: in `km/h` for `v = km/h`.
+    pub fn form(&self) -> Option<&Form> {
         match self {
             Statement::Define {
-                shown: Some(unit), ..
+                shown: Some(form), ..
             }
-            | Statement::Evaluate(_, unit) => unit.as_ref(),
+            | Statement::Evaluate(_, form) => Some(form),
             _ => None,
         }
     }

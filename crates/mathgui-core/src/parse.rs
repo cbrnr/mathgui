@@ -12,6 +12,11 @@
 //!   `(5 m)/s` divides by a variable `s`. A number is never multiplied without `*`: `2x`
 //!   is an error. In a function's body, a parameter named like a unit after a number is
 //!   an error too, as it reads either way.
+//! - `r∠φ` is the complex number of magnitude `r` and angle `φ`, in radians unless it has a
+//!   unit (`5∠30°`); `@` and `\angle` are read as `∠`. It binds tighter than `*`, `/` and
+//!   unary minus, less than `^`. The angle takes only the unit of an angle; one after that
+//!   is the whole number's: `230∠30° V` is `(230∠30°) V`.
+//! - `expr = ∠` shows the value in polar form, `expr = ∠ kΩ` in a unit too.
 //! - `expr = unit` shows the value in a unit: `v = km/h`.
 //! - A variable's definition can show its value: `x := 5 m + 3 m =`, `v := 1 m/s = km/h`.
 //! - Names start with a letter and go on with letters, digits and `_`: `x_1`, `α`, `v_max`.
@@ -24,9 +29,9 @@
 use std::fmt;
 use std::ops::Range;
 
-use crate::ast::{Expr, Op, Statement, Unit};
+use crate::ast::{Expr, Form, Op, Statement, Unit};
 use crate::builtins;
-use crate::commands::command;
+use crate::commands::{ANGLE, command};
 use crate::units;
 
 /// Why text doesn't parse, and where: `span` is a range of bytes in the text.
@@ -149,6 +154,7 @@ enum Token {
     Star,
     Slash,
     Caret,
+    Angle,
     Open,
     Close,
     Comma,
@@ -167,6 +173,7 @@ impl fmt::Display for Token {
             Token::Star => "*",
             Token::Slash => "/",
             Token::Caret => "^",
+            Token::Angle => "∠",
             Token::Open => "(",
             Token::Close => ")",
             Token::Comma => ",",
@@ -189,6 +196,7 @@ fn tokens(text: &str) -> Result<Vec<(Token, Range<usize>)>, ParseError> {
             '*' | '\u{00B7}' | '\u{22C5}' | '\u{00D7}' => Some(Token::Star),
             '/' | '\u{00F7}' => Some(Token::Slash),
             '^' => Some(Token::Caret),
+            ANGLE | '@' => Some(Token::Angle),
             '(' => Some(Token::Open),
             ')' => Some(Token::Close),
             ',' => Some(Token::Comma),
@@ -259,6 +267,10 @@ fn tokens(text: &str) -> Result<Vec<(Token, Range<usize>)>, ParseError> {
                 name.push(scale);
             }
             Token::Name(name)
+        } else if c == '\\' && command_at(text, start).0 == "angle" {
+            let end = command_at(text, start).1;
+            while chars.next_if(|&(i, _)| i < end).is_some() {}
+            Token::Angle
         } else if c.is_alphabetic() || c == '\\' {
             // A name, its Greek letters perhaps written as commands.
             let mut name = String::new();
@@ -284,10 +296,9 @@ fn tokens(text: &str) -> Result<Vec<(Token, Range<usize>)>, ParseError> {
                         chars.next();
                     }
                 }
-                at = chars
-                    .peek()
-                    .copied()
-                    .filter(|&(_, c)| c.is_alphanumeric() || c == '_' || c == '\\');
+                at = chars.peek().copied().filter(|&(i, c)| {
+                    c.is_alphanumeric() || c == '_' || c == '\\' && command_at(text, i).0 != "angle"
+                });
             }
             Token::Name(name)
         } else {
@@ -347,12 +358,16 @@ fn binding(token: &Token) -> Option<(Op, u8, u8)> {
         Token::Minus => Some((Op::Sub, 1, 2)),
         Token::Star => Some((Op::Mul, 3, 4)),
         Token::Slash => Some((Op::Div, 3, 4)),
+        Token::Angle => Some((Op::Polar, 6, 7)),
         Token::Caret => Some((Op::Pow, 8, 7)),
         _ => None,
     }
 }
 
 const NEG: u8 = 5;
+
+/// How tightly operators bind that go on with an angle: a power.
+const ANGLE_MIN: u8 = 7;
 
 /// How deeply expressions may nest, so a pathological formula can't exhaust the stack.
 const MAX_DEPTH: usize = 200;
@@ -404,14 +419,30 @@ impl Parser {
         }
     }
 
-    /// Reads the `=` that shows a value, and the unit to show it in after it, if any.
-    fn shown(&mut self) -> Result<Option<Unit>, ParseError> {
+    /// Reads the `=` that shows a value, and how to show it after it: `∠`, a unit, or both.
+    fn shown(&mut self) -> Result<Form, ParseError> {
         let span = self.span();
         self.next();
         match self.peek() {
-            Token::End => Ok(None),
-            Token::Name(name) if units::is_unit(name) => Ok(Some(self.unit()?)),
-            Token::Open => Ok(Some(self.unit()?)),
+            Token::End => Ok(Form::default()),
+            Token::Angle => {
+                self.next();
+                let start = self.span().start;
+                let unit = match self.peek() {
+                    Token::End => None,
+                    _ => Some(self.unit()?),
+                };
+                if unit.as_ref().is_some_and(units::is_angle) {
+                    return Err(ParseError {
+                        message: "after = ∠ comes the magnitude's unit; the angle is shown in °"
+                            .into(),
+                        span: start..self.last_end,
+                    });
+                }
+                Ok(Form { polar: true, unit })
+            }
+            Token::Name(name) if units::is_unit(name) => Ok(Some(self.unit()?).into()),
+            Token::Open => Ok(Some(self.unit()?).into()),
             _ => Err(ParseError {
                 message: "= comes only at the end, or before the unit to show the value in; \
                           define with :="
@@ -451,13 +482,14 @@ impl Parser {
 
     /// An expression whose operators bind at least `min` tightly on their left.
     fn expr(&mut self, min: u8) -> Result<Expr, ParseError> {
-        let start = self.prefix()?;
-        self.with(start, min)
+        let at = self.span().start;
+        let start = self.prefix(min)?;
+        self.with(start, at, min)
     }
 
-    /// Continues the expression that starts with `start` (read by [`Parser::prefix`]) with
-    /// operators binding at least `min` tightly on their left.
-    fn with(&mut self, start: Expr, min: u8) -> Result<Expr, ParseError> {
+    /// Continues the expression that starts with `start` (read by [`Parser::prefix`], from
+    /// `at` in the text) with operators binding at least `min` tightly on their left.
+    fn with(&mut self, start: Expr, at: usize, min: u8) -> Result<Expr, ParseError> {
         self.enter()?;
         let mut left = start;
         while let Some((op, left_power, right_power)) = binding(self.peek()) {
@@ -465,16 +497,138 @@ impl Parser {
                 break;
             }
             let after = self.next();
-            let right = self.prefix_after(&after)?;
-            let right = self.with(right, right_power)?;
+            if op == Op::Polar {
+                left = self.polar(left, at)?;
+                continue;
+            }
+            let right_at = self.span().start;
+            let right = self.prefix_after(&after, right_power)?;
+            let right = self.with(right, right_at, right_power)?;
             left = Expr::binary(op, left, right);
         }
         self.leave();
         Ok(left)
     }
 
-    /// The value after the token `after`, or why there is none.
-    fn prefix_after(&mut self, after: &Token) -> Result<Expr, ParseError> {
+    /// The number of `magnitude`, which starts at `at`, and the angle after its `∠`, with the
+    /// unit of the whole if one follows: `230∠30° V`.
+    fn polar(&mut self, magnitude: Expr, at: usize) -> Result<Expr, ParseError> {
+        let (angle, takes_unit) = self.angle(&Token::Angle)?;
+        let number = Expr::binary(Op::Polar, magnitude, angle);
+        if !takes_unit {
+            return Ok(number);
+        }
+        let start = self.span().start;
+        match self.quantity_unit(at)? {
+            Some(unit) if units::is_angle(&unit) => Err(ParseError {
+                message: format!("{unit} can't be the unit of the magnitude"),
+                span: start..self.last_end,
+            }),
+            Some(unit) => Ok(Expr::quantity(number, unit)),
+            None => Ok(number),
+        }
+    }
+
+    /// The angle after `after` (`∠`, or a sign after it), with its unit if it is one of an
+    /// angle, and whether a unit after it is the whole number's: after a number or
+    /// parentheses, or their unit.
+    fn angle(&mut self, after: &Token) -> Result<(Expr, bool), ParseError> {
+        self.enter()?;
+        let start = self.span().start;
+        let token = self.peek().clone();
+        let mut takes_unit = true;
+        let value = match token {
+            Token::Minus | Token::Plus => {
+                self.next();
+                let (operand, takes_unit) = self.angle(&token)?;
+                self.leave();
+                let signed = if token == Token::Minus {
+                    -operand
+                } else {
+                    operand
+                };
+                return Ok((signed, takes_unit));
+            }
+            Token::Number(value) => {
+                self.next();
+                Expr::Number(value)
+            }
+            Token::Imaginary(value) => {
+                self.next();
+                Expr::Imaginary(value)
+            }
+            Token::Open => self.group()?,
+            _ => {
+                takes_unit = false;
+                self.prefix_after(after, ANGLE_MIN)?
+            }
+        };
+        let unit = if takes_unit {
+            self.angle_unit(start)?
+        } else {
+            None
+        };
+        let value = match unit {
+            Some(_) if self.peek() == &Token::Caret => {
+                return Err(
+                    self.error("to raise a number in polar form, put it in parentheses: (2∠30°)^2")
+                );
+            }
+            Some(unit) => Expr::quantity(value, unit),
+            None => {
+                takes_unit &= self.peek() != &Token::Caret;
+                self.with(value, start, ANGLE_MIN)?
+            }
+        };
+        self.leave();
+        Ok((value, takes_unit))
+    }
+
+    /// The unit of the angle that starts at `start`, if one follows: a single name.
+    fn angle_unit(&mut self, start: usize) -> Result<Option<Unit>, ParseError> {
+        let Token::Name(name) = self.peek().clone() else {
+            return Ok(None);
+        };
+        // No angle is a temperature: `5∠30°C` is 5∠30° C, in coulombs.
+        if let Some(rest) = name.strip_prefix('\u{B0}')
+            && !rest.is_empty()
+        {
+            let span = self.span();
+            let middle = span.start + '\u{B0}'.len_utf8();
+            self.tokens[self.at] = (Token::Name("\u{B0}".into()), span.start..middle);
+            self.tokens
+                .insert(self.at + 1, (Token::Name(rest.into()), middle..span.end));
+            self.next();
+            return Ok(Some(Unit::named("\u{B0}")));
+        }
+        let unit = Unit::named(&name);
+        if !units::is_angle(&unit) {
+            return Ok(None);
+        }
+        if self.params.contains(&name) {
+            let number = self.text[start..self.last_end].trim();
+            return Err(self.error(format!(
+                "{name} is a parameter here, but after a number it is a unit; to multiply by \
+                 the parameter, write ({number}*{name})"
+            )));
+        }
+        self.next();
+        Ok(Some(unit))
+    }
+
+    /// The expression in the parentheses that open here.
+    fn group(&mut self) -> Result<Expr, ParseError> {
+        self.next();
+        if self.peek() == &Token::Close {
+            return Err(self.error("the parentheses are empty"));
+        }
+        let inner = self.expr(0)?;
+        self.close()?;
+        Ok(inner)
+    }
+
+    /// The value after the token `after`, or why there is none; see [`Parser::prefix`].
+    fn prefix_after(&mut self, after: &Token, min: u8) -> Result<Expr, ParseError> {
         match self.peek() {
             Token::End => Err(self.error(format!("a value is missing after {after}"))),
             Token::Number(_)
@@ -482,14 +636,16 @@ impl Parser {
             | Token::Name(_)
             | Token::Open
             | Token::Minus
-            | Token::Plus => self.prefix(),
+            | Token::Plus => self.prefix(min),
             token => Err(self.error(format!("a value is missing between {after} and {token}"))),
         }
     }
 
     /// A value with its unary minus: a number (with its implicit factor), a name or call,
     /// or an expression in parentheses.
-    fn prefix(&mut self) -> Result<Expr, ParseError> {
+    /// The operand of a minus goes on only with operators binding at least `min` tightly:
+    /// `2^-5∠30°` is `(2^-5)∠30°`.
+    fn prefix(&mut self, min: u8) -> Result<Expr, ParseError> {
         self.enter()?;
         let token = self.peek().clone();
         let value = match token {
@@ -517,19 +673,16 @@ impl Parser {
             }
             Token::Open => {
                 let start = self.span().start;
-                self.next();
-                if self.peek() == &Token::Close {
-                    return Err(self.error("the parentheses are empty"));
-                }
-                let inner = self.expr(0)?;
-                self.close()?;
+                let inner = self.group()?;
                 // `(3 + 4i) Ω`: a unit after parentheses, as after a number.
                 self.quantity(inner, start)?
             }
             Token::Minus | Token::Plus => {
                 self.next();
-                let operand = self.prefix_after(&token)?;
-                let operand = self.with(operand, NEG + 1)?;
+                let at = self.span().start;
+                let min = min.max(NEG + 1);
+                let operand = self.prefix_after(&token, min)?;
+                let operand = self.with(operand, at, min)?;
                 if token == Token::Minus {
                     -operand
                 } else {

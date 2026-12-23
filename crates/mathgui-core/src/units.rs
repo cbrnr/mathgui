@@ -10,6 +10,7 @@
 use std::f64::consts::PI;
 
 use crate::ast::Unit;
+use crate::commands::ANGLE;
 use crate::rows::{Node, Row};
 
 /// The powers of the seven SI base units a quantity has: m, kg, s, A, K, mol and cd.
@@ -278,6 +279,14 @@ pub fn is_unit(name: &str) -> bool {
     lookup(name).is_some()
 }
 
+/// Whether `unit` is a unit of an angle, alone: `°`, `deg`, `rad`, `mrad`.
+pub fn is_angle(unit: &Unit) -> bool {
+    match unit.factors.as_slice() {
+        [(name, 1)] => name != "sr" && lookup(name).is_some_and(|s| s.dim.is_none()),
+        _ => false,
+    }
+}
+
 /// Whether `name` is a unit with an offset, °C or °F, which stands alone.
 pub fn has_offset(name: &str) -> bool {
     temperature(name).is_some()
@@ -332,9 +341,23 @@ pub fn default_unit(dim: Dim) -> Option<Unit> {
 /// name right after a number or a `)` (`5m`, `4iΩ`, `(3 - 4i)Ω`), or a fraction or
 /// parentheses that hold only units (`5` m over s); then its powers, and units after `*`
 /// or `/`. A degree sign (`°`, `°C`) is a unit anywhere, and so is all after `=` that is
-/// a unit (`v = km/h`). The layout sets units upright, a
+/// a unit (`v = km/h`, `Z = ∠ kΩ`). The layout sets units upright, a
 /// little apart from their number.
 pub fn unit_nodes(row: &Row) -> Vec<bool> {
+    unit_roles(row).iter().map(Option::is_some).collect()
+}
+
+/// Whose unit a node is part of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Role {
+    /// The number's before it, or the one a value is shown in.
+    Number,
+    /// That of a number in polar form, after its angle: the `V` of `230∠30° V`.
+    Polar,
+}
+
+/// Which nodes of `row` belong to a unit, as [`unit_nodes`] says, and whose unit it is.
+pub fn unit_roles(row: &Row) -> Vec<Option<Role>> {
     let nodes = &row.nodes;
     let char_at = |i: usize| match nodes.get(i) {
         Some(Node::Char(c)) => Some(*c),
@@ -344,6 +367,12 @@ pub fn unit_nodes(row: &Row) -> Vec<bool> {
     // The end of the unit name that starts at `i`: letters, `°` only first.
     let name_end = |i: usize| {
         let mut end = i + 1;
+        // `°C` and `°F`; any other letter after `°` is a unit of its own (`30°V`).
+        if char_at(i) == Some('\u{B0}') {
+            let temperature = matches!(char_at(end), Some('C' | 'F'))
+                && !char_at(end + 1).is_some_and(char::is_alphanumeric);
+            return end + usize::from(temperature);
+        }
         while char_at(end).is_some_and(char::is_alphabetic) {
             end += 1;
         }
@@ -361,16 +390,27 @@ pub fn unit_nodes(row: &Row) -> Vec<bool> {
         matches!(nodes.get(i), Some(Node::Frac { .. } | Node::Paren(_)))
             && crate::parse::parse_unit(&Row::new(vec![nodes[i].clone()]).linear()).is_ok()
     };
-    let mut units = vec![false; nodes.len()];
+    // Whether the `e` at `i` begins a number's exponent.
+    let exponent = |i: usize| {
+        let digit = |i: usize| char_at(i).is_some_and(|c| c.is_ascii_digit());
+        matches!(char_at(i), Some('e' | 'E'))
+            && (digit(i + 1) || matches!(char_at(i + 1), Some('+' | '-')) && digit(i + 2))
+    };
+    // A structure that may be a unit.
+    let child = |i: usize| matches!(nodes.get(i), Some(Node::Frac { .. } | Node::Paren(_)));
+    let mut units = vec![None; nodes.len()];
     let mut i = 0;
     // Whether the node before `i` ends a number, and whether it ends a unit.
     let mut after_number = false;
     let mut after_unit = false;
+    // Whether the node before `i` is in an angle, after `∠`, and whose unit comes next.
+    let mut angle = false;
+    let mut role = Some(Role::Number);
     while i < nodes.len() {
         let node = &nodes[i];
         if after_unit {
             if matches!(node, Node::Sup(_)) {
-                units[i] = true;
+                units[i] = role;
                 i += 1;
                 continue;
             }
@@ -380,13 +420,13 @@ pub fn unit_nodes(row: &Row) -> Vec<bool> {
                     let end = name_end(next);
                     let called = matches!(nodes.get(end), Some(Node::Paren(_)));
                     if !called && !goes_on(end) && crate::units::is_unit(&name(next..end)) {
-                        units[i..end].iter_mut().for_each(|u| *u = true);
+                        units[i..end].iter_mut().for_each(|u| *u = role);
                         i = end;
                         continue;
                     }
                 } else if group(next) {
-                    units[i] = true;
-                    units[next] = true;
+                    units[i] = role;
+                    units[next] = role;
                     i = next + 1;
                     continue;
                 }
@@ -394,20 +434,41 @@ pub fn unit_nodes(row: &Row) -> Vec<bool> {
             after_unit = false;
         }
         // The unit a value is shown in: `v = km/h`.
+        let shown = i + 1 + usize::from(char_at(i + 1) == Some(ANGLE));
         if char_at(i) == Some('=')
-            && i + 1 < nodes.len()
-            && crate::parse::parse_unit(&Row::new(nodes[i + 1..].to_vec()).linear()).is_ok()
+            && shown < nodes.len()
+            && crate::parse::parse_unit(&Row::new(nodes[shown..].to_vec()).linear()).is_ok()
         {
-            units[i + 1..].iter_mut().for_each(|u| *u = true);
+            role = Some(Role::Number);
+            units[shown..].iter_mut().for_each(|u| *u = role);
             break;
         }
         // A degree sign begins a unit wherever it is: `°C` in the palette.
         if !after_number && char_at(i) == Some('\u{B0}') {
             let end = name_end(i);
-            units[i..end].iter_mut().for_each(|u| *u = true);
+            units[i..end].iter_mut().for_each(|u| *u = role);
             after_unit = true;
             i = end;
             continue;
+        }
+        if after_number && angle && (letter(i) && !exponent(i) || child(i)) {
+            // The angle's own unit, or else the whole number's.
+            if letter(i) {
+                let end = match char_at(i) {
+                    Some('\u{B0}') => i + 1,
+                    _ => name_end(i),
+                };
+                let own = is_angle(&Unit::named(&name(i..end)));
+                if own && (char_at(i) == Some('\u{B0}') || !goes_on(end)) {
+                    units[i..end].iter_mut().for_each(|u| *u = role);
+                    i = end;
+                }
+            }
+            angle = false;
+            role = Some(Role::Polar);
+            if i >= nodes.len() {
+                break;
+            }
         }
         if after_number {
             if letter(i) {
@@ -419,14 +480,14 @@ pub fn unit_nodes(row: &Row) -> Vec<bool> {
                     _ => i,
                 };
                 if !goes_on(end) && is_unit(&name(start..end)) {
-                    units[start..end].iter_mut().for_each(|u| *u = true);
+                    units[start..end].iter_mut().for_each(|u| *u = role);
                     after_unit = true;
                     after_number = false;
                     i = end;
                     continue;
                 }
             } else if group(i) {
-                units[i] = true;
+                units[i] = role;
                 after_unit = true;
                 after_number = false;
                 i += 1;
@@ -437,12 +498,7 @@ pub fn unit_nodes(row: &Row) -> Vec<bool> {
             // Spaces change nothing.
             Node::Char(' ') => {}
             // `2e5`: the exponent of a number.
-            Node::Char('e' | 'E')
-                if after_number
-                    && (char_at(i + 1).is_some_and(|c| c.is_ascii_digit())
-                        || matches!(char_at(i + 1), Some('+' | '-'))
-                            && char_at(i + 2).is_some_and(|c| c.is_ascii_digit())) =>
-            {
+            Node::Char('e' | 'E') if after_number && exponent(i) => {
                 i += 1;
                 while char_at(i + 1).is_some_and(|c| c.is_ascii_digit() || c == '+' || c == '-') {
                     i += 1;
@@ -455,7 +511,16 @@ pub fn unit_nodes(row: &Row) -> Vec<bool> {
                 }
                 after_number = false;
             }
-            Node::Char(c) => after_number = c.is_ascii_digit() || matches!(c, '.' | ')'),
+            Node::Char(c) => {
+                after_number = c.is_ascii_digit() || matches!(c, '.' | ')');
+                // An angle goes on through its sign and its number, no further.
+                let sign =
+                    matches!(c, '-' | '\u{2212}' | '+') && i > 0 && char_at(i - 1) == Some(ANGLE);
+                angle = *c == ANGLE || angle && (after_number || sign || *c == '\u{D7}');
+                if !after_number {
+                    role = Some(Role::Number);
+                }
+            }
             // A power of ten, 1.5×10⁹.
             Node::Sup(_) => {
                 after_number = i >= 3

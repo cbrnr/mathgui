@@ -6,7 +6,8 @@
 //!   caret in its denominator; `^` a superscript and
 //!   `_` a subscript, the caret in them; `√` a square root and `(` parentheses, around the
 //!   selection if there is one (`sqrt(` is a root too); `)` leaves the parentheses or root
-//!   the caret is in; `:` is the define sign, `≔`.
+//!   the caret is in; `:` is the define sign, `≔`, and `@` the angle
+//!   sign, `∠`, of a number in polar form, which `/` takes whole (`5∠30°`).
 //! - A backslash command (`\alpha`, see [`crate::commands`]) is typed as it is written;
 //!   the first character after it that is no letter turns it into its character. A Space
 //!   ending it does nothing else.
@@ -18,7 +19,7 @@
 //!   product, sum, equation or definition it is part of, by the operators' precedence, then
 //!   its whole row, then the structure around the row, and so on up to the whole formula
 //!   (see [`crate::parts`]). After an operator it does nothing. What is typed next acts on a selection Space made: an
-//!   operator goes after it (`*` puts parentheses around more than one operand), a letter
+//!   operator goes after it (`*` and `∠` put parentheses around more than one operand), a letter
 //!   or digit too, so `x := 3` typed with its spaces is x ≔ 3. Typing replaces a selection
 //!   made otherwise (Shift with the arrows, ⌘A).
 //! - `=` goes at the end of the formula, which it evaluates; after `≔` it is part of it.
@@ -30,7 +31,7 @@
 //! drag selects from where it began to the pointer, in the row both are in or around; a
 //! double-click the operand under the pointer ([`Editor::select_operand`]).
 
-use crate::commands::command;
+use crate::commands::{ANGLE, command};
 use crate::parts::{self, Kind, word};
 use crate::rows::{Caret, Node, Row, Step};
 use crate::typeset::DEFINE;
@@ -59,7 +60,7 @@ pub struct Selection {
 /// Characters that leave a superscript when typed at its end: the operators that bind
 /// less tightly than a power.
 const LEAVES_SUP: &[char] = &[
-    '+', '-', '\u{2212}', '*', '\u{B7}', '\u{D7}', '/', '\u{F7}', '=', ',', ':', DEFINE,
+    '+', '-', '\u{2212}', '*', '\u{B7}', '\u{D7}', '/', '\u{F7}', '=', ',', ':', DEFINE, ANGLE, '@',
 ];
 
 impl Editor {
@@ -221,6 +222,7 @@ impl Editor {
             ')' => self.close(),
             ' ' => self.widen(),
             ':' => self.insert(DEFINE),
+            '@' => self.insert(ANGLE),
             '\n' | '\r' | '\t' => {}
             c => self.insert(c),
         }
@@ -273,13 +275,21 @@ impl Editor {
             Some(selection) if self.widened => {
                 self.anchor = None;
                 self.caret.offset = selection.end;
-                let product = matches!(c, '*' | '\u{B7}' | '\u{D7}' | '\u{22C5}');
-                // A sum, or more, multiplied goes in parentheses; a product needs none.
-                let loose = match parts::kind_of(self.row(), selection.start, selection.end) {
-                    Some(kind) => kind <= Kind::Sum,
-                    None => operand_start(self.row(), selection.end) != selection.start,
+                // A sum, or more, multiplied goes in parentheses; a product needs none. A
+                // magnitude does unless it is an operand, or one with its unit.
+                let loosest = match c {
+                    '*' | '\u{B7}' | '\u{D7}' | '\u{22C5}' => Some(Kind::Sum),
+                    ANGLE => Some(Kind::Polar),
+                    _ => None,
                 };
-                if product && loose {
+                let loose = match parts::kind_of(self.row(), selection.start, selection.end) {
+                    Some(kind) => loosest.is_some_and(|loosest| kind <= loosest),
+                    None => {
+                        loosest.is_some()
+                            && operand_start(self.row(), selection.end) != selection.start
+                    }
+                };
+                if loose {
                     self.anchor = Some(selection.start);
                     self.parens();
                     self.caret.path.pop();
@@ -344,7 +354,8 @@ impl Editor {
             None => {
                 self.leave_scripts('/');
                 let end = self.caret.offset;
-                let start = operand_start(self.row(), end);
+                let start =
+                    polar_start(self.row(), end).unwrap_or_else(|| operand_start(self.row(), end));
                 self.caret.offset = start;
                 match self.row_mut() {
                     Some(row) => row.nodes.drain(start..end).collect(),
@@ -646,6 +657,16 @@ impl Editor {
 fn all_empty(node: &Node) -> bool {
     node.child_count() > 0
         && (0..node.child_count()).all(|i| node.child(i).is_none_or(Row::is_empty))
+}
+
+/// Where the number in polar form that ends at `end` in `row` starts, if one does.
+fn polar_start(row: &Row, end: usize) -> Option<usize> {
+    let before = Row::new(row.nodes[..end].to_vec());
+    parts::parts(&before)
+        .iter()
+        .filter(|p| p.kind == Kind::Polar && p.end == end)
+        .map(|p| p.start)
+        .min()
 }
 
 /// Where the operand that ends at `end` in `row` starts: a name or number with its scripts,

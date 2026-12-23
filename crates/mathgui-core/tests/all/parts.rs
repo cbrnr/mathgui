@@ -72,10 +72,30 @@ fn space_selects_the_same_parts_in_text_mode() {
 }
 
 #[test]
+fn space_selects_a_number_in_polar_form() {
+    assert_eq!(
+        widened("2*230∠-30°| V + x"),
+        [
+            "°",
+            "30°",
+            "-30°",
+            "230∠-30°",
+            "230∠-30° V",
+            "2*230∠-30° V",
+            "2*230∠-30° V + x"
+        ]
+    );
+    assert_eq!(widened("230| V∠30°"), ["230", "230 V", "230 V∠30°"]);
+    assert_eq!(widened("Z| = ∠ kΩ"), ["Z", "Z = ∠ kΩ"]);
+}
+
+#[test]
 fn text_is_spaced_as_printed_where_only_spaces_differ() {
     assert_eq!(tidy("z:=3*x+5*y").as_deref(), Some("z := 3*x + 5*y"));
     assert_eq!(tidy("f(a,b)  =").as_deref(), Some("f(a, b) ="));
     assert_eq!(tidy("v:=9.81m/s^2").as_deref(), Some("v := 9.81 m/s^2"));
+    // `@` becomes the sign it types.
+    assert_eq!(tidy("z:=5@30°V").as_deref(), Some("z := 5∠30° V"));
     // What printing would change otherwise stays as typed.
     assert_eq!(tidy("x:=1.50"), None);
     assert_eq!(tidy("x:=(a)"), None);
@@ -120,6 +140,11 @@ fn the_units_in_text_are_known() {
     assert_eq!(units("v = km/h"), ["km/h"]);
     assert_eq!(units("F := (3 + 4i) kN + m*5 kg*m/s^2"), ["kN", "kg*m/s^2"]);
     assert_eq!(units("x := 1.5e-3 m"), ["m"]);
+    assert_eq!(units("230 V∠30°*s"), ["V", "°"]);
+    assert_eq!(units("1.5e2∠-30.5° V/m*x"), ["° V/m"]);
+    assert_eq!(units("5∠0.5 V"), ["V"]);
+    assert_eq!(units("5∠0.5 rad*V"), ["rad"]);
+    assert_eq!(units("Z = ∠ kΩ"), ["kΩ"]);
     // A name is no unit.
     assert_eq!(units("m := h*s"), Vec::<String>::new());
 }

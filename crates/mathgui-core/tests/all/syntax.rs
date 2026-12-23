@@ -1,8 +1,9 @@
 //! Text mode's syntax: what formulas mean, how they print, and the errors in those that
 //! don't parse.
 
-use mathgui_core::ast::{Expr, Op, Statement, Unit};
+use mathgui_core::ast::{Expr, Form, Op, Statement, Unit};
 use mathgui_core::parse::{parse, parse_expr, parse_unit};
+use mathgui_core::units::is_angle;
 use proptest::prelude::*;
 
 fn expr(text: &str) -> Expr {
@@ -144,7 +145,10 @@ fn a_unit_follows_parentheses_too() {
 fn shows_values_in_a_unit_after_equals() {
     assert_eq!(
         parse("v = km/h"),
-        Ok(Statement::Evaluate(Expr::name("v"), Some(unit("km/h"))))
+        Ok(Statement::Evaluate(
+            Expr::name("v"),
+            Some(unit("km/h")).into()
+        ))
     );
     assert_eq!(
         parse("v=((km)/(h))").map(|s| s.to_string()),
@@ -248,7 +252,7 @@ fn reads_statements() {
             name: "x".into(),
             params: Vec::new(),
             body: expr("5 m + 3 m"),
-            shown: Some(None),
+            shown: Some(Form::default()),
         })
     );
     assert_eq!(
@@ -257,14 +261,17 @@ fn reads_statements() {
             name: "v".into(),
             params: Vec::new(),
             body: expr("1 m/s"),
-            shown: Some(Some(unit("km/h"))),
+            shown: Some(Some(unit("km/h")).into()),
         })
     );
     assert_eq!(
         parse("v_0 := 3").map(|s| s.to_string()),
         Ok("v_0 := 3".into())
     );
-    assert_eq!(parse("f(2) ="), Ok(Statement::Evaluate(expr("f(2)"), None)));
+    assert_eq!(
+        parse("f(2) ="),
+        Ok(Statement::Evaluate(expr("f(2)"), Form::default()))
+    );
     assert_eq!(parse("a + b"), Ok(Statement::Expr(expr("a + b"))));
 }
 
@@ -369,6 +376,79 @@ fn refuses_formulas_nested_too_deeply() {
     }
 }
 
+fn polar(magnitude: Expr, angle: Expr) -> Expr {
+    Expr::binary(Op::Polar, magnitude, angle)
+}
+
+#[test]
+fn an_angle_sign_joins_a_magnitude_and_an_angle() {
+    let thirty = polar(n(5.0), quantity(30.0, "°"));
+    for text in ["5∠30°", "5@30°", "5\\angle30°", "5 \\angle 30 °"] {
+        assert_eq!(expr(text), thirty, "{text}");
+    }
+    assert_eq!(canonical("5@30°"), "5∠30°");
+    assert_eq!(canonical("x\\angle\\phi"), "x∠φ");
+    assert_eq!(canonical("5@-30°"), "5∠-30°");
+    assert_eq!(canonical("5∠(ω*t)"), "5∠(ω*t)");
+    // Tighter than products and signs, less than powers.
+    assert_eq!(expr("10∠30°/2∠10°"), expr("(10∠30°)/(2∠10°)"));
+    assert_eq!(expr("-5∠30°"), -thirty.clone());
+    assert_eq!(expr("2^3∠x^2"), polar(expr("2^3"), expr("x^2")));
+    assert_eq!(canonical("(2∠30°)^2"), "(2∠30°)^2");
+    // The angle's unit is one name: what follows it is a variable again.
+    assert_eq!(
+        expr("5∠30°*s"),
+        Expr::binary(Op::Mul, thirty, Expr::name("s"))
+    );
+}
+
+#[test]
+fn a_number_in_polar_form_has_its_unit_after_the_angle_or_the_magnitude() {
+    let volts = Expr::quantity(polar(n(230.0), quantity(30.0, "°")), unit("V"));
+    assert_eq!(expr("230∠30° V"), volts);
+    assert_eq!(expr("230∠30°V"), volts);
+    assert_eq!(expr("(230∠30°) V"), volts);
+    assert_eq!(canonical("(230∠30°) V"), "230∠30° V");
+    assert_eq!(canonical("230∠-0.5 V/m"), "230∠-0.5 V/m");
+    assert_eq!(
+        expr("230 V∠30°"),
+        polar(quantity(230.0, "V"), quantity(30.0, "°"))
+    );
+    // No angle is a temperature: these are coulombs.
+    assert_eq!(expr("5∠30°C"), expr("(5∠30°) C"));
+}
+
+#[test]
+fn says_why_a_polar_form_does_not_parse() {
+    let cases = [
+        ("5∠", "a value is missing after ∠", ""),
+        ("∠30°", "a value is missing before ∠", "∠"),
+        (
+            "2∠30°^2",
+            "to raise a number in polar form, put it in parentheses: (2∠30°)^2",
+            "^",
+        ),
+        ("5∠30° rad", "rad can't be the unit of the magnitude", "rad"),
+        (
+            "z = ∠ deg",
+            "after = ∠ comes the magnitude's unit; the angle is shown in °",
+            "deg",
+        ),
+        ("5∠30x", "x is no unit; to multiply, write 5∠30*x", "x"),
+    ];
+    for (text, message, at) in cases {
+        assert_eq!(error(text), (message.to_owned(), at.to_owned()), "{text}");
+    }
+}
+
+#[test]
+fn shows_values_in_polar_form_after_equals() {
+    let printed = |text: &str| parse(text).map(|s| s.to_string());
+    assert_eq!(printed("Z=@"), Ok("Z = ∠".into()));
+    assert_eq!(printed("Z=∠kΩ"), Ok("Z = ∠ kΩ".into()));
+    assert_eq!(printed("Z:=3+4i=∠"), Ok("Z := 3 + 4i = ∠".into()));
+}
+
 /// Names, among them `e5`, `i` and `j`, which look like parts of numbers, and units'
 /// names, which a variable may have.
 fn names() -> impl Strategy<Value = &'static str> + Clone {
@@ -389,10 +469,12 @@ fn numbers() -> impl Strategy<Value = f64> + Clone {
 /// Units as the parser makes them: a temperature or degree alone, or units with whole
 /// powers, those not below 0 first.
 pub fn units() -> impl Strategy<Value = Unit> + Clone {
-    let name = prop::sample::select(vec!["m", "km", "s", "kg", "Ω", "in", "h", "µA", "eV"]);
+    let name = prop::sample::select(vec![
+        "m", "km", "s", "kg", "Ω", "in", "h", "µA", "eV", "C", "F", "°",
+    ]);
     let power = prop_oneof![1 => Just(1), 1 => -3..=3i32];
     prop_oneof![
-        prop::sample::select(vec!["°C", "°F", "°"]).prop_map(Unit::named),
+        prop::sample::select(vec!["°C", "°F", "°", "deg", "rad"]).prop_map(Unit::named),
         prop::collection::vec((name, power), 1..4).prop_map(|factors| {
             Unit::new(
                 factors
@@ -402,6 +484,14 @@ pub fn units() -> impl Strategy<Value = Unit> + Clone {
             )
         }),
     ]
+}
+
+/// How values are shown: plainly, in a unit, in polar form (whose unit is no angle's).
+pub fn forms() -> impl Strategy<Value = Form> + Clone {
+    (any::<bool>(), prop::option::of(units())).prop_map(|(polar, unit)| Form {
+        polar,
+        unit: unit.filter(|u| !(polar && is_angle(u))),
+    })
 }
 
 /// Expressions as the parser makes them: numbers not negative, units only after numbers.
@@ -416,7 +506,7 @@ pub fn exprs() -> impl Strategy<Value = Expr> {
         (number, units()).prop_map(|(number, unit)| Expr::quantity(number, unit)),
     ];
     leaf.prop_recursive(5, 48, 3, |inner| {
-        let op = prop::sample::select(vec![Op::Add, Op::Sub, Op::Mul, Op::Div, Op::Pow]);
+        let op = prop::sample::select(vec![Op::Add, Op::Sub, Op::Mul, Op::Div, Op::Pow, Op::Polar]);
         prop_oneof![
             inner.clone().prop_map(|e| -e),
             (op, inner.clone(), inner.clone()).prop_map(|(op, a, b)| Expr::binary(op, a, b)),
@@ -441,7 +531,7 @@ proptest! {
         params in prop::sample::subsequence(vec!["x", "y", "z"], 0..3),
         body in exprs(),
         kind in 0..4,
-        unit in prop::option::of(units()),
+        form in forms(),
     ) {
         let statement = match kind {
             0 => Statement::Define {
@@ -454,9 +544,9 @@ proptest! {
                 name: name.into(),
                 params: Vec::new(),
                 body,
-                shown: Some(unit),
+                shown: Some(form),
             },
-            2 => Statement::Evaluate(body, unit),
+            2 => Statement::Evaluate(body, form),
             _ => Statement::Expr(body),
         };
         let text = statement.to_string();

@@ -98,6 +98,19 @@ fn scripts_are_left_by_an_operator_typed_at_their_end() {
 }
 
 #[test]
+fn an_at_sign_is_the_angle_sign() {
+    assert_eq!(shown(&typed("5@30°")), "5∠30°|");
+    assert_eq!(shown(&typed("5\\angle30°")), "5∠30°|");
+    assert_eq!(shown(&typed("x^2@30°")), "x^{2}∠30°|");
+    // A fraction takes the whole number, but only the unit after one.
+    assert_eq!(shown(&typed("a+10@-30°/2@10°")), "a+{10∠-30°/2∠10°|}");
+    assert_eq!(shown(&typed("5@30°V/m")), "5∠30°{V/m|}");
+    assert_eq!(shown(&typed("Z=@kΩ")), "Z=∠kΩ|");
+    // Selected with Space, a sum becomes the magnitude in parentheses.
+    assert_eq!(shown(&typed("a+b  @2")), "(a+b)∠2|");
+}
+
+#[test]
 fn a_colon_is_the_define_sign() {
     let editor = typed("f(x):x^2");
     assert_eq!(shown(&editor), "f(x)≔x^{2|}");

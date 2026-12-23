@@ -1,0 +1,10 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc b45b709fa65a0aec8975c673fda1ecc5e61d41b4e13ab6dd6d777e4e833021a5 # shrinks to e = Neg(Quantity(Binary(Polar, Number(0.0), Number(0.0)), Unit { factors: [("°C", 1)] }))
+cc 972b30659169ee8a9c18d520d90ae85e004264e66212d013df85beaad31e25b2 # shrinks to name = "f", params = [], body = Quantity(Quantity(Binary(Polar, Number(0.0), Number(0.0)), Unit { factors: [("°C", 1)] }), Unit { factors: [("°C", 1)] }), kind = 0, form = Form { polar: false, unit: None }
+cc 04ffcd96c9c815c21f6fb71b39dadd0da6b2b84569442818803b2e3b9c30d011 # shrinks to e = Binary(Polar, Binary(Pow, Number(0.0), Neg(Number(0.0))), Number(0.0))
+cc 0fd3c5218fab1809911d92ff3a4daa46bddf1ed591fd29e3ea6eb37cf91c3700 # shrinks to name = "f", params = [], body = Binary(Polar, Binary(Pow, Number(0.0), Neg(Number(0.0))), Number(0.0)), kind = 0, form = Form { polar: false, unit: None }

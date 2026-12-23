@@ -8,8 +8,10 @@
 //! group their parts. The imaginary unit after a number is `i` or `j`, as
 //! [`ImaginaryUnit`] says: text mode reads both, so the tree's text reads back either way.
 
-use crate::ast::{Expr, Op, Statement, Unit};
+use crate::ast::{Expr, Form, Op, Statement, Unit};
+use crate::commands::ANGLE;
 use crate::parse::{parse, parse_expr, parse_unit};
+use crate::print::polar_quantity;
 use crate::rows::{Node, Row};
 use crate::units;
 
@@ -81,23 +83,26 @@ pub fn statement(statement: &Statement, imaginary: ImaginaryUnit) -> Row {
             }
             out.push(Node::Char(DEFINE));
             push_expr(&mut out, body, imaginary);
-            if let Some(unit) = shown {
-                push_shown(&mut out, unit.as_ref());
+            if let Some(form) = shown {
+                push_shown(&mut out, form);
             }
         }
-        Statement::Evaluate(expr, unit) => {
+        Statement::Evaluate(expr, form) => {
             push_expr(&mut out, expr, imaginary);
-            push_shown(&mut out, unit.as_ref());
+            push_shown(&mut out, form);
         }
         Statement::Expr(expr) => push_expr(&mut out, expr, imaginary),
     }
     Row::new(out)
 }
 
-/// The `=` that shows a value, and the unit it is shown in.
-fn push_shown(out: &mut Vec<Node>, unit: Option<&Unit>) {
+/// The `=` that shows a value, and how it is shown: `∠`, a unit.
+fn push_shown(out: &mut Vec<Node>, form: &Form) {
     out.push(Node::Char('='));
-    if let Some(unit) = unit {
+    if form.polar {
+        out.push(Node::Char(ANGLE));
+    }
+    if let Some(unit) = &form.unit {
         push_unit(out, unit);
     }
 }
@@ -131,6 +136,21 @@ pub fn result_value(text: &str, imaginary: ImaginaryUnit) -> Row {
         Some(inner) => Row::new(vec![Node::Paren(result_number(inner, imaginary))]),
         None => result_number(number, imaginary),
     }
+}
+
+/// A result in polar form typeset in its parts, for a formula that has the `∠` between them:
+/// `138.8∠-43.9° Ω` as its magnitude, its angle in degrees, and its unit if it has one.
+pub fn polar_result(text: &str, imaginary: ImaginaryUnit) -> Option<(Row, Row, Option<Row>)> {
+    let (magnitude, rest) = text.split_once(ANGLE)?;
+    let (angle, unit) = rest.split_once('\u{B0}')?;
+    let mut angle = result_number(angle, imaginary);
+    angle.nodes.push(Node::Char('\u{B0}'));
+    let unit = parse_unit(unit).ok().map(|unit| {
+        let mut out = Vec::new();
+        push_unit(&mut out, &unit);
+        Row::new(out)
+    });
+    Some((result_number(magnitude, imaginary), angle, unit))
 }
 
 /// A result's text split into its number and its unit, if it has one.
@@ -200,7 +220,8 @@ fn push_unit(out: &mut Vec<Node>, unit: &Unit) {
 const SUM: u8 = 1;
 const PRODUCT: u8 = 3;
 const NEG: u8 = 5;
-const QUANTITY: u8 = 6;
+const POLAR: u8 = 6;
+const QUANTITY: u8 = 7;
 const POWER: u8 = 8;
 const ATOM: u8 = 10;
 
@@ -209,6 +230,8 @@ fn tightness(expr: &Expr) -> u8 {
         Expr::Binary(Op::Add | Op::Sub, ..) => SUM,
         Expr::Binary(Op::Mul, ..) => PRODUCT,
         Expr::Neg(_) => NEG,
+        Expr::Binary(Op::Polar, ..) => POLAR,
+        Expr::Quantity(number, unit) if polar_quantity(number, unit) => POLAR,
         Expr::Quantity(..) => QUANTITY,
         Expr::Number(value) | Expr::Imaginary(value) if shown_number(*value).contains('e') => {
             QUANTITY
@@ -232,7 +255,7 @@ fn push_expr(out: &mut Vec<Node>, expr: &Expr, imaginary: ImaginaryUnit) {
         Expr::Name(name) => push_name(out, name),
         Expr::Neg(operand) => {
             out.push(Node::Char('-'));
-            push_operand(out, operand, QUANTITY, false, imaginary);
+            push_operand(out, operand, POLAR, false, imaginary);
         }
         Expr::Binary(Op::Div, num, den) => out.push(Node::Frac {
             num: self::expr(num, imaginary),
@@ -250,6 +273,25 @@ fn push_expr(out: &mut Vec<Node>, expr: &Expr, imaginary: ImaginaryUnit) {
                 out.push(Node::Paren(self::expr(base, imaginary)));
             }
             out.push(Node::Sup(self::expr(exponent, imaginary)));
+        }
+        Expr::Binary(Op::Polar, magnitude, angle) => {
+            push_operand(out, magnitude, QUANTITY, false, imaginary);
+            out.push(Node::Char(ANGLE));
+            let inner = match &**angle {
+                Expr::Neg(inner) => inner,
+                angle => angle,
+            };
+            // A unit but an angle's would be read as the whole number's.
+            let bare = match inner {
+                Expr::Quantity(_, unit) => units::is_angle(unit),
+                Expr::Neg(_) => false,
+                inner => tightness(inner) >= QUANTITY,
+            };
+            if bare {
+                push_expr(out, angle, imaginary);
+            } else {
+                out.push(Node::Paren(self::expr(angle, imaginary)));
+            }
         }
         Expr::Binary(op, left, right) => {
             let (left_min, right_min, sign) = match op {
@@ -269,6 +311,7 @@ fn push_expr(out: &mut Vec<Node>, expr: &Expr, imaginary: ImaginaryUnit) {
         Expr::Quantity(number, unit) => {
             match &**number {
                 Expr::Number(_) | Expr::Imaginary(_) => push_expr(out, number, imaginary),
+                inner if polar_quantity(inner, unit) => push_expr(out, inner, imaginary),
                 inner => out.push(Node::Paren(self::expr(inner, imaginary))),
             }
             push_unit(out, unit);
