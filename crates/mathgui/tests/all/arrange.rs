@@ -1,15 +1,17 @@
 //! Selecting regions with the mouse and the keyboard, and what acts on those selected.
 
-use eframe::egui::{Event, Key, Modifiers, Pos2, pos2, vec2};
+use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2, pos2, vec2};
 use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable;
 use mathgui::action::Action;
 use mathgui::app::App;
 use mathgui::settings::FormulaMode;
+use mathgui_core::arrange::Arrangement;
 use mathgui_core::worksheet::{Region, Worksheet};
 
 use crate::ui::{
-    click, click_page, command, drag, insert_picture, math, png, press, press_command, regions,
-    type_text, window, window_in, window_with_picture,
+    click, click_button, click_page, command, drag, insert_picture, math, png, press,
+    press_command, regions, type_text, window, window_in, window_with_picture,
 };
 
 /// A window with a formula at each of the places, none selected.
@@ -257,4 +259,94 @@ fn regions_stay_on_the_grid_at_the_pages_right_edge() {
         press(&mut harness, Key::ArrowRight);
     }
     assert_eq!(places(&harness), [(784.0, 72.0)]);
+}
+
+/// Where region `index` is drawn, on the screen.
+fn rect(harness: &Harness<'_, App>, index: usize) -> eframe::egui::Rect {
+    harness.state().sheet().region_rect(index).expect("drawn")
+}
+
+fn arrange(harness: &mut Harness<'_, App>, how: Arrangement) {
+    let ctx = harness.ctx.clone();
+    harness.state_mut().perform(&ctx, Action::Arrange(how));
+    harness.run_steps(2);
+}
+
+#[test]
+fn the_arrange_menu_aligns_the_regions_selected() {
+    let mut harness = window_with(&[
+        (72.0, 72.0, "a := 1"),
+        (200.0, 120.0, "1234567*8 ="),
+        (400.0, 200.0, "c := 3"),
+    ]);
+    // Nothing to arrange with one region.
+    let at = edge(&harness, 0);
+    click(&mut harness, at);
+    arrange(&mut harness, Arrangement::Left);
+    assert_eq!(places(&harness)[1], (200.0, 120.0));
+    let second = edge(&harness, 1);
+    with_shift(&mut harness, |h| click(h, second));
+    click_button(&mut harness, "Arrange");
+    click_button(&mut harness, "Align Left");
+    assert_eq!(
+        places(&harness),
+        [(72.0, 72.0), (72.0, 120.0), (400.0, 200.0)]
+    );
+    press_command(&mut harness, command(), Key::Z);
+    assert_eq!(places(&harness)[1], (200.0, 120.0));
+    assert_eq!(selected(&harness), [0, 1]);
+    // By where they are drawn, the result included.
+    arrange(&mut harness, Arrangement::Right);
+    assert_eq!(places(&harness)[1], (200.0, 120.0));
+    assert!((rect(&harness, 0).right() - rect(&harness, 1).right()).abs() <= 4.1);
+    assert_eq!(places(&harness)[0].0 % 8.0, 0.0);
+}
+
+#[test]
+fn baselines_align_whatever_the_formulas_heights() {
+    let mut harness = window_with(&[(72.0, 96.0, "x := 1/2"), (200.0, 120.0, "y := 2")]);
+    press_command(&mut harness, command(), Key::A);
+    arrange(&mut harness, Arrangement::Baselines);
+    assert_eq!(places(&harness), [(72.0, 96.0), (200.0, 96.0)]);
+}
+
+#[test]
+fn a_right_click_opens_the_menu_of_the_regions_selected() {
+    let mut harness = window_with(&[
+        (72.0, 72.0, "a := 1"),
+        (72.0, 96.0, "b := 2"),
+        (72.0, 200.0, "c := 3"),
+    ]);
+    press_command(&mut harness, command(), Key::A);
+    let at = center(&harness, 1);
+    right_click(&mut harness, at);
+    assert_eq!(selected(&harness), [0, 1, 2]);
+    click_button(&mut harness, "Distribute Vertically");
+    assert_eq!(
+        places(&harness),
+        [(72.0, 72.0), (72.0, 136.0), (72.0, 200.0)]
+    );
+    // On a region not selected, it selects that one.
+    click_page(&mut harness, pos2(400.0, 400.0));
+    let at = center(&harness, 2);
+    right_click(&mut harness, at);
+    assert_eq!(selected(&harness), [2]);
+    assert!(harness.query_by_label("Align Left").is_some());
+    press(&mut harness, Key::Escape);
+    assert!(harness.query_by_label("Align Left").is_none());
+    assert_eq!(selected(&harness), [2]);
+}
+
+fn right_click(harness: &mut Harness<'_, App>, at: Pos2) {
+    for pressed in [true, false] {
+        harness.event(Event::PointerMoved(at));
+        harness.event(Event::PointerButton {
+            pos: at,
+            button: PointerButton::Secondary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+        harness.step();
+    }
+    harness.run_steps(2);
 }

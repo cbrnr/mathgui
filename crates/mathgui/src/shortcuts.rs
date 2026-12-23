@@ -97,6 +97,7 @@ fn editing(platform: Platform) -> Vec<Row> {
         row("Edit the Region Selected", "Return"),
         row("Move the Regions Selected", "Drag an edge, or arrow keys"),
         row("Delete the Regions Selected", "Delete"),
+        row("Arrange the Regions Selected", "Right-click"),
         row("Scale a Picture", "Drag its corner"),
         row("Zoom", &format!("{command}scroll, or pinch")),
         row("Pan", "Scroll, or drag with the middle button"),

@@ -1,5 +1,5 @@
 //! Selecting regions, and what acts on the regions selected: moving them with the mouse or
-//! the arrow keys, and removing them.
+//! the arrow keys, arranging them, and removing them.
 //!
 //! A click on a region's edge (anywhere on a picture) selects it, Shift+click adds or
 //! removes it, and a drag on the page's empty space selects every region the rectangle
@@ -10,6 +10,7 @@
 use eframe::egui::text::{CCursor, CCursorRange};
 use eframe::egui::text_edit::TextEditState;
 use eframe::egui::{self, Color32, Event, Key, Modifiers, Pos2, Rect, Vec2, pos2, vec2};
+use mathgui_core::arrange::{Arrangement, Block, arrange};
 use mathgui_core::worksheet::Content;
 
 use super::{Colors, GRID, PAGE, Sheet, State, editor_id, snap, text};
@@ -262,6 +263,53 @@ impl Sheet {
                 .retain(|_| ids.next().is_none_or(|id| !gone.contains(id)));
             state.ids.retain(|id| !gone.contains(id));
         });
+    }
+
+    /// Opens the menu of the regions selected where one of region `id`'s `parts` is clicked
+    /// with the right button, the region selected alone unless it is among them.
+    pub(super) fn right_click(&mut self, id: u64, parts: &[&egui::Response]) {
+        if let Some(part) = parts.iter().find(|part| part.secondary_clicked()) {
+            if !self.is_selected(id) {
+                self.select(id);
+            }
+            self.menu = part.interact_pointer_pos();
+        }
+    }
+
+    /// Where a right click asks for the menu of the regions selected, once.
+    pub fn take_menu(&mut self) -> Option<Pos2> {
+        self.menu.take()
+    }
+
+    /// Aligns or distributes the regions selected, by where they are drawn, results
+    /// included.
+    pub fn arrange(&mut self, how: Arrangement) {
+        let from = self.places(&self.selected);
+        let blocks: Vec<Block> = from
+            .iter()
+            .filter_map(|&(id, at)| {
+                let rect = self.page_rect(id)?;
+                let content = &self.state.worksheet.regions[self.index(id)?].content;
+                Some(Block {
+                    left: rect.left(),
+                    top: rect.top(),
+                    right: rect.right(),
+                    bottom: rect.bottom(),
+                    baseline: (!matches!(content, Content::Picture(_))).then_some(at.y),
+                })
+            })
+            .collect();
+        // One not drawn yet can't be measured.
+        if blocks.len() != from.len() || from.len() < how.least() {
+            return;
+        }
+        let to: Vec<(u64, Pos2)> = from
+            .iter()
+            .zip(arrange(&blocks, how, GRID))
+            .flat_map(|(&place, (x, y))| moved(&self.state, &[place], vec2(x, y)))
+            .collect();
+        self.marquee = None;
+        self.change(None, |state| put(state, &to));
     }
 
     /// Where region `id` was last drawn, on the page in points at 100 %.

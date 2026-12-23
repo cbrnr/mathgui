@@ -17,7 +17,7 @@ use crate::ui::Overlay;
 use crate::ui::dialogs::{Answer, notice, unsaved_question};
 use crate::ui::focus::Windows;
 use crate::ui::fonts::apply_fonts;
-use crate::ui::menus::{MenuState, about_window, egui_menu_bar, shortcuts_window};
+use crate::ui::menus::{MenuState, about_window, egui_menu_bar, region_popup, shortcuts_window};
 use crate::ui::palette;
 use crate::ui::settings::settings_window;
 use crate::ui::sheet::{Sheet, ZOOMS};
@@ -465,6 +465,7 @@ impl App {
         AppMenuState {
             overlay: self.windows.active().is_some(),
             active: self.sheet.active(),
+            selected: self.sheet.selected().len(),
             undo: self.sheet.can_undo(),
             redo: self.sheet.can_redo(),
             zoom: self.sheet.zoom(),
@@ -625,6 +626,10 @@ impl App {
         egui::CentralPanel::default()
             .frame(egui::Frame::central_panel(ui.style()).fill(theme::content_fill(ui.visuals())))
             .show(ui, |ui| self.sheet.show(ui, keys));
+        let menu = self.sheet.take_menu();
+        if let Some(action) = region_popup(&ctx, menu, platform, &self.menu_state()) {
+            self.perform(&ctx, action);
+        }
         if let Some(message) = self.sheet.take_notice() {
             self.notice = Some(message);
         }
@@ -704,6 +709,7 @@ impl App {
                 palette: !self.options.settings.palette,
                 ..self.options.settings.clone()
             }),
+            Action::Arrange(how) => self.sheet.arrange(how),
             Action::InsertPicture => {
                 if let Some(path) = self.dialogs.picture() {
                     self.insert_picture(ctx, &path);
@@ -796,6 +802,8 @@ struct AppMenuState {
     /// Whether the insertion point is shown or a region edited or selected, for Esc to end
     /// it.
     active: bool,
+    /// How many regions are selected.
+    selected: usize,
     undo: bool,
     redo: bool,
     zoom: f32,
@@ -817,6 +825,7 @@ impl MenuState for AppMenuState {
             Action::Undo => self.undo,
             Action::Redo => self.redo,
             Action::SelectAll => !self.overlay,
+            Action::Arrange(how) => !self.overlay && self.selected >= how.least(),
             Action::ZoomIn => self.zoom < ZOOMS[ZOOMS.len() - 1] - 1e-3,
             Action::ZoomOut => self.zoom > ZOOMS[0] + 1e-3,
             Action::ActualSize => (self.zoom - 1.0).abs() > 1e-3,

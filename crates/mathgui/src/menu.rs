@@ -3,6 +3,8 @@
 
 use eframe::egui::Key;
 
+use mathgui_core::arrange::Arrangement;
+
 use crate::action::Action;
 use crate::keymap::{Chord, Keymap, Platform};
 
@@ -123,6 +125,30 @@ fn action(platform: Platform, action: Action) -> Item {
     }
 }
 
+/// The Arrange menu's items. Baselines come first of the ways to align regions in a row:
+/// formulas are evaluated by where their baselines are.
+fn arrange_items(platform: Platform) -> Vec<Item> {
+    let a = |how| action(platform, Action::Arrange(how));
+    vec![
+        a(Arrangement::Left),
+        a(Arrangement::Center),
+        a(Arrangement::Right),
+        Item::Separator,
+        a(Arrangement::Baselines),
+        a(Arrangement::Top),
+        a(Arrangement::Middle),
+        a(Arrangement::Bottom),
+        Item::Separator,
+        a(Arrangement::Horizontally),
+        a(Arrangement::Vertically),
+    ]
+}
+
+/// The menu a right click on a region opens.
+pub fn region_menu(platform: Platform) -> Vec<Item> {
+    arrange_items(platform)
+}
+
 /// The menu bar for `platform`, left to right.
 pub fn menu_bar(platform: Platform) -> Vec<Menu> {
     let mac = platform == Platform::Mac;
@@ -202,6 +228,11 @@ pub fn menu_bar(platform: Platform) -> Vec<Menu> {
         title: "Insert",
         role: Role::Plain,
         items: vec![a(Action::InsertPicture)],
+    });
+    menus.push(Menu {
+        title: "Arrange",
+        role: Role::Plain,
+        items: arrange_items(platform),
     });
     if mac {
         menus.push(Menu {

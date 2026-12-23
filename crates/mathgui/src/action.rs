@@ -1,5 +1,7 @@
 //! What the user can ask for with a key or a menu item.
 
+use mathgui_core::arrange::Arrangement;
+
 use crate::keymap::Platform;
 
 /// A command from a key or a menu item.
@@ -51,6 +53,8 @@ pub enum Action {
     ToggleGrid,
     /// Puts a picture file on the page, chosen in a file dialog.
     InsertPicture,
+    /// Aligns or distributes the regions selected.
+    Arrange(Arrangement),
 }
 
 impl Action {
@@ -83,6 +87,17 @@ impl Action {
             Action::TogglePalette => "Show Palette",
             Action::ToggleGrid => "Show Grid",
             Action::InsertPicture => "Picture…",
+            Action::Arrange(how) => match how {
+                Arrangement::Left => "Align Left",
+                Arrangement::Center => "Align Center",
+                Arrangement::Right => "Align Right",
+                Arrangement::Baselines => "Align Baselines",
+                Arrangement::Top => "Align Top",
+                Arrangement::Middle => "Align Middle",
+                Arrangement::Bottom => "Align Bottom",
+                Arrangement::Horizontally => "Distribute Horizontally",
+                Arrangement::Vertically => "Distribute Vertically",
+            },
         }
     }
 

@@ -4,6 +4,7 @@
 //! structural editor that changes it, formulas typeset as editing trees, and the Markdown
 //! subset of text regions.
 
+pub mod arrange;
 pub mod ast;
 pub mod builtins;
 pub mod commands;

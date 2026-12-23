@@ -9,7 +9,7 @@ use eframe::egui::{
 
 use crate::action::Action;
 use crate::keymap::Platform;
-use crate::menu::{Item, SystemItem, menu_bar};
+use crate::menu::{Item, SystemItem, menu_bar, region_menu};
 use crate::shortcuts::overview;
 use crate::ui::{Overlay, OverlayWindow, theme, window_title};
 
@@ -48,6 +48,30 @@ pub fn egui_menus(ui: &mut Ui, platform: Platform, state: &dyn MenuState) -> Opt
             menu_items(ui, &menu.items, platform, state, &mut clicked);
         });
     }
+    clicked
+}
+
+/// The menu of the regions selected, opened at `open` if a right click asks for it this
+/// frame, and shown while it is open. Returns the action of a clicked item.
+pub fn region_popup(
+    ctx: &egui::Context,
+    open: Option<egui::Pos2>,
+    platform: Platform,
+    state: &dyn MenuState,
+) -> Option<Action> {
+    let id = egui::Id::unique("mathgui region menu");
+    if let Some(at) = open {
+        ctx.data_mut(|d| d.insert_temp(id, at));
+        egui::Popup::open_id(ctx, id);
+    }
+    let at = ctx.data(|d| d.get_temp::<egui::Pos2>(id))?;
+    let mut clicked = None;
+    egui::Popup::new(id, ctx.clone(), at, egui::LayerId::background())
+        .kind(egui::PopupKind::Menu)
+        .open_memory(None)
+        .layout(Layout::top_down_justified(Align::Min))
+        .style(egui::containers::menu::menu_style)
+        .show(|ui| menu_items(ui, &region_menu(platform), platform, state, &mut clicked));
     clicked
 }
 

@@ -168,6 +168,8 @@ pub struct Sheet {
     selected: Vec<u64>,
     /// The rectangle being spanned to select regions.
     marquee: Option<Marquee>,
+    /// Where a right click on a region asks for its menu, on the screen.
+    menu: Option<Pos2>,
     /// The region to scroll to, one selected with the keyboard.
     reveal: Option<u64>,
     /// The picture being scaled by its corner (its id), the state before, and its size
@@ -214,6 +216,7 @@ impl Sheet {
             pictures: Pictures::default(),
             selected: Vec::new(),
             marquee: None,
+            menu: None,
             reveal: None,
             scaling: None,
             notice: None,
@@ -1053,6 +1056,7 @@ impl Sheet {
             )
             .show(|ui| ui.label(message.as_str()));
         }
+        self.right_click(id, &[&handle, &body]);
         let shift = ctx.input(|i| i.modifiers.shift);
         match link {
             _ if shift && (body.clicked() || handle.clicked()) => self.toggle(id),
@@ -1374,6 +1378,7 @@ impl Sheet {
                 colors.active,
             );
         }
+        self.right_click(id, &[&handle, &corner]);
         let shift = ctx.input(|i| i.modifiers.shift);
         if handle.clicked() || handle.drag_started() && !selected {
             self.select_clicked(id, shift);
