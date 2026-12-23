@@ -5,6 +5,7 @@ A cross-platform worksheet calculator for everyday engineering and science calcu
 - Real and complex numbers, also by magnitude and angle (`5∠30°`), and built-in functions
 - Units with dimension checks, and a unit of your choice for each result (`v_0 = km/h`)
 - Text regions in a subset of Markdown, with inline math
+- Regions placed freely on a grid, and selected, aligned, distributed, and copied together
 - PNG, JPEG, and SVG pictures, kept in the worksheet file
 
 The first start opens a tour of what MathGUI can do; Help → Interactive Tour brings it back.

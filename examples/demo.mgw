@@ -168,21 +168,35 @@ the energy $E = m*v^2/2$.
 2. Double the speed: `4` times the energy
 
 See [Wikipedia](https://en.wikipedia.org/wiki/Kinetic_energy) for more.
-@text 72,1984
+@text 72,1952
 ## 8  When something is wrong
-@text 72,2016
+@text 72,1984
 A formula that can't be calculated turns red.
 Point at it to see why. The rest still works.
 
 These three are wrong on purpose. Try to fix them.
-@math 456,2016
+@math 456,1984
 5 m + 2 s =
-@math 456,2056
+@math 456,2024
 v = kg
-@math 456,2096
+@math 456,2064
 2x =
+@text 72,2104
+## 9  Arranging the page
+@text 72,2136
+Drag across the page to select regions, or click
+an edge; Shift+click adds more. Then drag them,
+press the arrow keys, or use the Arrange menu.
+Try it on the right: select all three, then choose
+Align Left and Distribute Vertically.
+@text 456,2136
+First, select us.
+@text 496,2160
+Then align us.
+@text 472,2216
+Then space us evenly.
 @text 72,2320
-## 9  Example: throwing a ball
+## 10  Example: throwing a ball
 @text 72,2352
 How far does a ball fly, and how high? It leaves
 the hand at speed $v_0$, angle $α$, and height $h_0$.
@@ -229,7 +243,7 @@ ZyBmaWxsPSIjZDk4MjJiIj48Y2lyY2xlIGN4PSIzMC4wIiBjeT0iMTIyLjgiIHI9IjUiLz48Y2ly
 Y2xlIGN4PSIyNjAuOSIgY3k9IjI1LjkiIHI9IjUiLz48Y2lyY2xlIGN4PSI1MTEuNSIgY3k9IjE0
 MC4wIiByPSI1Ii8+PC9nPgo8L3N2Zz4=
 @text 72,2760
-## 10  Example: a resonant circuit
+## 11  Example: a resonant circuit
 @text 72,2792
 A resistor, a coil, and a capacitor in series:
 resonant frequency $f_0$, impedance $Z$, and
