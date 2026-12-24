@@ -2,5 +2,6 @@
 
 mod arrange;
 mod cli;
+mod pages;
 mod space;
 mod ui;

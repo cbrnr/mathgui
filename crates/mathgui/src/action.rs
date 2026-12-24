@@ -16,6 +16,8 @@ pub enum Action {
     ClearRecent,
     Save,
     SaveAs,
+    /// Writes the worksheet to a PDF file, chosen in a file dialog.
+    ExportPdf,
     Undo,
     Redo,
     /// Cuts the regions selected, or what is selected in the one edited, to the clipboard.
@@ -68,6 +70,12 @@ pub enum Action {
     ToggleGrid,
     /// Puts a picture file on the page, chosen in a file dialog.
     InsertPicture,
+    /// Begins a new page at the insertion point's line, or that of the region edited or
+    /// selected.
+    InsertPageBreak,
+    /// Takes away the page break before the page of the insertion point, or of the region
+    /// edited or selected.
+    RemovePageBreak,
     /// Aligns or distributes the regions selected.
     Arrange(Arrangement),
 }
@@ -82,6 +90,7 @@ impl Action {
             Action::ClearRecent => "Clear Recent Files",
             Action::Save => "Save",
             Action::SaveAs => "Save As…",
+            Action::ExportPdf => "Export as PDF…",
             Action::Undo => "Undo",
             Action::Redo => "Redo",
             Action::Cut => "Cut",
@@ -110,6 +119,8 @@ impl Action {
             Action::TogglePalette => "Show Palette",
             Action::ToggleGrid => "Show Grid",
             Action::InsertPicture => "Picture…",
+            Action::InsertPageBreak => "Page Break",
+            Action::RemovePageBreak => "Remove Page Break",
             Action::Arrange(how) => match how {
                 Arrangement::Left => "Align Left",
                 Arrangement::Center => "Align Center",

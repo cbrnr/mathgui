@@ -30,6 +30,11 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg"]
 muda = { version = "0.21", default-features = false }
 # Complex numbers: values and the elementary functions on them.
 num-complex = "0.4"
+# PDF export: pages of text in subset fonts, lines, pictures and links; krilla-svg draws SVG
+# pictures as vectors, from trees of the usvg it uses, an older one than resvg's.
+krilla = { version = "0.8.2", default-features = false, features = ["raster-images"] }
+krilla-svg = "0.8.1"
+usvg = "0.47"
 # macOS only, already pulled in by objc2-app-kit.
 objc2 = "0.6.5"
 # macOS only, already pulled in by eframe; names the process for the app menu and reads

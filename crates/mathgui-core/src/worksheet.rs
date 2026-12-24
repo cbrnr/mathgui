@@ -1,7 +1,9 @@
 //! A worksheet: math, text and picture regions at places on the page, its file format, and
 //! its evaluation, top to bottom, then left to right.
 //!
-//! The file is UTF-8 text: a first line `# mathgui 1`, then each region as a line
+//! The file is UTF-8 text: a first line `# mathgui 1`, then `@page letter` where the pages
+//! aren't A4 and `@break 2` for each page (from 1) that begins after a page break, then each
+//! region as a line
 //! `@math x,y`, `@text x,y` or `@picture x,y WxH format` (its place and a picture's size in
 //! points) followed by its content. A math region holds one line in text mode's syntax; a
 //! text region any number; a picture its file's bytes in Base64, 76 characters a line. A
@@ -17,6 +19,7 @@
 //! iVBORw0KGgoAAAANSUhEUgAA…
 //! ```
 
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::sync::Arc;
 
@@ -25,6 +28,7 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 
 use crate::ast::Statement;
 use crate::eval::{EvalError, Scope};
+use crate::pages::{LAST_PAGE, PageSize};
 use crate::parse::parse;
 use crate::value::{Value, format, format_as};
 
@@ -32,6 +36,9 @@ const HEADER: &str = "# mathgui 1";
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Worksheet {
+    pub page_size: PageSize,
+    /// The pages (from 0, which is never among them) that begin after a page break.
+    pub breaks: BTreeSet<usize>,
     pub regions: Vec<Region>,
 }
 
@@ -146,10 +153,14 @@ impl Worksheet {
                 if let Some(region) = open.take() {
                     worksheet.regions.push(region.finish()?);
                 }
-                let (kind, x, y) = header(line).map_err(|message| FileError {
+                let error = |message| FileError {
                     line: number,
                     message,
-                })?;
+                };
+                if worksheet.read_pages(line).map_err(error)? {
+                    continue;
+                }
+                let (kind, x, y) = header(line).map_err(error)?;
                 open = Some(Reading {
                     line: number,
                     x,
@@ -172,12 +183,41 @@ impl Worksheet {
         Ok(worksheet)
     }
 
+    /// Reads `line` if it is about the pages: their size, or a page break. Whether it is.
+    fn read_pages(&mut self, line: &str) -> Result<bool, String> {
+        let mut words = line.split_whitespace();
+        let kind = words.next();
+        let value = words.next().unwrap_or_default();
+        match kind {
+            Some("@page") => {
+                self.page_size = PageSize::from_name(value)
+                    .ok_or_else(|| format!("{value} is not a page size (a4 or letter)"))?;
+            }
+            Some("@break") => {
+                let page = value.parse().ok().filter(|p| (2..=LAST_PAGE).contains(p));
+                let page = page.ok_or_else(|| format!("{value} is not a page after the first"))?;
+                self.breaks.insert(page - 1);
+            }
+            _ => return Ok(false),
+        }
+        match words.next() {
+            Some(word) => Err(format!("{word} has no meaning here")),
+            None => Ok(true),
+        }
+    }
+
     /// The worksheet as its file's text.
     pub fn write(&self) -> String {
         let mut text = format!("{HEADER}\n");
+        // Writing to a String can't fail.
+        if self.page_size != PageSize::default() {
+            let _ = writeln!(text, "@page {}", self.page_size.name());
+        }
+        for page in &self.breaks {
+            let _ = writeln!(text, "@break {}", page + 1);
+        }
         for region in &self.regions {
             let (x, y) = (region.x, region.y);
-            // Writing to a String can't fail.
             let content = match &region.content {
                 Content::Math(content) => {
                     let _ = writeln!(text, "@math {x},{y}");

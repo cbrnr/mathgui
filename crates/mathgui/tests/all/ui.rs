@@ -16,6 +16,7 @@ use mathgui::recent::RecentFiles;
 use mathgui::settings::{FormulaMode, Settings};
 use mathgui::ui::Overlay;
 use mathgui::ui::sheet::Shown;
+use mathgui_core::pages::PageSize;
 use mathgui_core::rows::{Caret, Step};
 use mathgui_core::worksheet::{Content, Format, Picture, Region, Worksheet};
 
@@ -518,10 +519,12 @@ fn a_click_on_a_link_opens_it() {
 
 /// File dialogs that answer with the paths given.
 #[derive(Default)]
-struct Dialogs {
-    open: Option<PathBuf>,
-    save: Option<PathBuf>,
-    picture: Option<PathBuf>,
+pub struct Dialogs {
+    pub open: Option<PathBuf>,
+    pub save: Option<PathBuf>,
+    pub picture: Option<PathBuf>,
+    /// The directory to export to, under the name suggested.
+    pub export: Option<PathBuf>,
 }
 
 impl FileDialogs for Dialogs {
@@ -531,6 +534,10 @@ impl FileDialogs for Dialogs {
 
     fn save(&mut self, _: &str) -> Option<PathBuf> {
         self.save.clone()
+    }
+
+    fn export(&mut self, name: &str) -> Option<PathBuf> {
+        self.export.as_ref().map(|dir| dir.join(name))
     }
 
     fn picture(&mut self) -> Option<PathBuf> {
@@ -554,7 +561,7 @@ fn save_new_and_open_bring_a_worksheet_back() {
     harness.state_mut().set_dialogs(Box::new(Dialogs {
         open: Some(dir.join("sheet.mgw")),
         save: Some(dir.join("sheet")),
-        picture: None,
+        ..Dialogs::default()
     }));
     type_formulas(&mut harness, &["x := 1", "x ="]);
     assert!(harness.state().modified());
@@ -596,7 +603,7 @@ fn unsaved_changes_are_asked_about_first() {
     harness.state_mut().set_dialogs(Box::new(Dialogs {
         open: None,
         save: Some(dir.join("kept.mgw")),
-        picture: None,
+        ..Dialogs::default()
     }));
     type_formulas(&mut harness, &["x := 1"]);
     press_command(&mut harness, command(), Key::N);
@@ -623,7 +630,7 @@ fn unsaved_changes_are_asked_about_first() {
 }
 
 /// The worksheet of the tour, as its file in the repository has it.
-fn tour() -> Worksheet {
+pub fn tour() -> Worksheet {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/demo.mgw");
     let text = std::fs::read_to_string(path).expect("the tour's file");
     Worksheet::read(&text).expect("a worksheet")
@@ -688,6 +695,7 @@ fn only_the_first_start_shows_the_tour() {
 fn worksheet_file(path: &std::path::Path, formula: &str) {
     let sheet = Worksheet {
         regions: vec![math(72.0, 72.0, formula)],
+        ..Worksheet::default()
     };
     std::fs::create_dir_all(path.parent().expect("a folder")).expect("made");
     std::fs::write(path, sheet.write()).expect("written");
@@ -1300,7 +1308,7 @@ pub fn png(width: u32, height: u32) -> Vec<u8> {
 }
 
 /// A JPEG file of `width` × `height` pixels at `dpi` pixels per inch.
-fn jpeg(width: u32, height: u32, dpi: u16) -> Vec<u8> {
+pub fn jpeg(width: u32, height: u32, dpi: u16) -> Vec<u8> {
     let image =
         image::RgbImage::from_fn(width, height, |x, _| image::Rgb([(x % 256) as u8, 90, 40]));
     let mut data = Vec::new();
@@ -1310,7 +1318,7 @@ fn jpeg(width: u32, height: u32, dpi: u16) -> Vec<u8> {
     data
 }
 
-const SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="160" height="80" viewBox="0 0 160 80">
+pub const SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="160" height="80" viewBox="0 0 160 80">
 <rect x="0" y="0" width="160" height="80" fill="none" stroke="black"/>
 <circle cx="80" cy="40" r="30" fill="steelblue"/>
 <line x1="80" y1="40" x2="110" y2="40" stroke="black" stroke-width="2"/>
@@ -1385,7 +1393,7 @@ fn a_picture_takes_its_size_from_its_resolution_and_fits_the_page() {
     click_page(&mut harness, pos2(72.0, 72.0));
     insert_picture(&mut harness);
     let inserted = picture(&harness, 0);
-    let page = mathgui::ui::sheet::PAGE.x;
+    let page = PageSize::A4.width();
     assert!(72.0 + inserted.width < page, "{}", inserted.width);
     assert!((inserted.width / inserted.height - 2.0).abs() < 1e-3);
     // An SVG's size is its width and height.
@@ -1572,7 +1580,7 @@ fn a_picture_that_cannot_be_read_is_kept_unchanged() {
     harness.state_mut().set_dialogs(Box::new(Dialogs {
         open: Some(path.clone()),
         save: Some(path.clone()),
-        picture: None,
+        ..Dialogs::default()
     }));
     press_command(&mut harness, command(), Key::O);
     harness.run_steps(2);
@@ -1705,6 +1713,7 @@ fn the_toolbars_open_button_opens_a_worksheet() {
     let path = dir.join("sheet.mgw");
     let sheet = Worksheet {
         regions: vec![math(72.0, 72.0, "x := 1")],
+        ..Worksheet::default()
     };
     std::fs::write(&path, sheet.write()).expect("written");
     let mut harness = window();
@@ -1807,6 +1816,7 @@ fn settings_are_kept_between_runs() {
         grid: true,
         imaginary: mathgui_core::typeset::ImaginaryUnit::J,
         muted_units: false,
+        page_size: PageSize::Letter,
     };
     let mut storage = Memory::default();
     settings.save(&mut storage);

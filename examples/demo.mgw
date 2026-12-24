@@ -1,4 +1,7 @@
 # mathgui 1
+@break 2
+@break 3
+@break 4
 @text 72,80
 # Tour of MathGUI
 @text 72,112
@@ -181,9 +184,9 @@ These three are wrong on purpose. Try to fix them.
 v = kg
 @math 456,2064
 2x =
-@text 72,2104
+@text 72,2320
 ## 9  Arranging the page
-@text 72,2136
+@text 72,2352
 Drag across the page to select regions, or click
 an edge; Shift+click adds more. Then drag them,
 press the arrow keys, or use the Arrange menu.
@@ -191,46 +194,54 @@ Try it on the right: select all three, then choose
 Align Left and Distribute Vertically.
 
 Return at the caret adds space, Backspace removes it.
-@text 456,2136
+@text 456,2352
 First, select us.
-@text 496,2160
+@text 496,2376
 Then align us.
-@text 472,2216
+@text 472,2432
 Then space us evenly.
-@text 72,2320
-## 10  Example: throwing a ball
-@text 72,2352
+@text 72,2512
+## 10  Pages and PDF
+@text 72,2544
+File → Export as PDF… writes the pages as you see them.
+Settings (⌘,) have the page size, A4 or Letter.
+
+Insert → Page Break starts a new page at the caret.
+Backspace at the top of that page removes it.
+@text 72,2696
+## 11  Example: throwing a ball
+@text 72,2728
 How far does a ball fly, and how high? It leaves
 the hand at speed $v_0$, angle $α$, and height $h_0$.
-@math 456,2352
+@math 456,2728
 v_0 := 20 m/s
-@math 616,2352
+@math 616,2728
 α := 40°
-@math 456,2392
+@math 456,2768
 h_0 := 1.5 m
-@math 616,2392
+@math 616,2768
 g := 9.81 m/s^2
-@text 72,2520
+@text 72,2896
 Time in the air:
-@math 312,2520
+@math 312,2896
 t_1 := (v_0*sin(α) + sqrt((v_0*sin(α))^2 + 2*g*h_0))/g =
-@text 72,2568
+@text 72,2944
 Distance:
-@math 312,2568
+@math 312,2944
 w := v_0*cos(α)*t_1 =
-@text 72,2608
+@text 72,2984
 Greatest height:
-@math 312,2608
+@math 312,2984
 h_max := h_0 + (v_0*sin(α))^2/(2*g) =
-@text 72,2664
+@text 72,3040
 Height at distance $x$:
-@math 312,2664
+@math 312,3040
 y(x) := h_0 + x*tan(α) - g*x^2/(2*(v_0*cos(α))^2)
-@math 312,2704
+@math 312,3080
 y(10 m) =
-@math 472,2704
+@math 472,3080
 y(40 m) = cm
-@picture 72,2392 336x86.4 svg
+@picture 72,2768 336x86.4 svg
 PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI1NjAiIGhlaWdo
 dD0iMTQ0IiB2aWV3Qm94PSIwIDkgNTYwIDE0NCI+CjxnIGZpbGw9Im5vbmUiIHN0cm9rZS1saW5l
 Y2FwPSJyb3VuZCIgc3Ryb2tlLXdpZHRoPSIxLjUiPgo8cGF0aCBkPSJNMTAgMTQwLjBINTUwIiBz
@@ -244,21 +255,21 @@ LjdsLTMuNCA5LjQiIHN0cm9rZT0iI2Q5ODIyYiIgc3Ryb2tlLXdpZHRoPSIyLjUiLz4KPC9nPgo8
 ZyBmaWxsPSIjZDk4MjJiIj48Y2lyY2xlIGN4PSIzMC4wIiBjeT0iMTIyLjgiIHI9IjUiLz48Y2ly
 Y2xlIGN4PSIyNjAuOSIgY3k9IjI1LjkiIHI9IjUiLz48Y2lyY2xlIGN4PSI1MTEuNSIgY3k9IjE0
 MC4wIiByPSI1Ii8+PC9nPgo8L3N2Zz4=
-@text 72,2760
-## 11  Example: a resonant circuit
-@text 72,2792
+@text 72,3440
+## 12  Example: a resonant circuit
+@text 72,3472
 A resistor, a coil, and a capacitor in series:
 resonant frequency $f_0$, impedance $Z$, and
 current $I$ at frequency $f$.
-@math 456,2792
+@math 456,3472
 R := 100 Ω
-@math 616,2792
+@math 616,3472
 L := 10 mH
-@math 456,2824
+@math 456,3504
 C := 1 µF
-@math 616,2824
+@math 616,3504
 U := 5 V
-@picture 72,2856 320x120 svg
+@picture 72,3536 320x120 svg
 PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIzMjAiIGhlaWdo
 dD0iMTIwIiB2aWV3Qm94PSIwIDAgMzIwIDEyMCI+CjxnIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzg4
 ODg4OCIgc3Ryb2tlLXdpZHRoPSIyIiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5l
@@ -272,19 +283,19 @@ ZyBzdHJva2U9IiNkOTgyMmIiPjxwYXRoIGQ9Ik04NSA2OHYtMTRoNmE0IDQgMCAwIDEgMCA4aC02
 bTUgMGw2IDYiLz48cGF0aCBkPSJNMTg2IDU0djE0aDkiLz48cGF0aCBkPSJNMjc5IDU3YTcgNyAw
 IDEgMCAwIDgiLz48cGF0aCBkPSJNNjAgNTN2OWE1IDUgMCAwIDAgMTAgMHYtOSIgdHJhbnNmb3Jt
 PSJ0cmFuc2xhdGUoLTQgMjYpIi8+PC9nPgo8L2c+PC9zdmc+
-@math 456,2872
+@math 456,3552
 f_0 := 1/(2*π*sqrt(L*C)) = Hz
-@math 456,2920
+@math 456,3600
 Z(f) := R + 2i*π*f*L + 1/(2i*π*f*C)
-@math 456,2968
+@math 456,3648
 I(f) := abs(U/Z(f))
-@math 72,3000
+@math 72,3680
 Z(1 kHz) =
-@math 72,3024
+@math 72,3704
 arg(Z(1 kHz)) = deg
-@math 456,3024
+@math 456,3704
 I(1 kHz) = mA
-@math 616,3024
+@math 616,3704
 I(f_0) = mA
-@text 72,3064
+@text 72,3744
 **Your turn:** press ⌘N for an empty worksheet. ⌘/ lists all keys, clicks, and gestures.

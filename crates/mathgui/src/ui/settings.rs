@@ -2,6 +2,7 @@
 
 use eframe::egui::{self, Ui};
 
+use mathgui_core::pages::PageSize;
 use mathgui_core::typeset::ImaginaryUnit;
 
 use crate::action::Action;
@@ -47,6 +48,16 @@ pub fn settings_window(ctx: &egui::Context, open: &mut bool, settings: &mut Sett
                         .map(|c| c.display(Platform::current()))
                         .unwrap_or_default();
                     hint(ui, &format!("{switch} switches the formula edited."));
+                    ui.label("Page size");
+                    ui.horizontal(|ui| {
+                        for size in PageSize::ALL {
+                            focus::control(ui, Ring::Radio, |ui| {
+                                ui.radio_value(&mut settings.page_size, size, size.label())
+                            });
+                        }
+                    });
+                    ui.end_row();
+                    hint(ui, "For this worksheet and new ones.");
                     ui.label("Imaginary unit");
                     ui.horizontal(|ui| {
                         for unit in ImaginaryUnit::ALL {

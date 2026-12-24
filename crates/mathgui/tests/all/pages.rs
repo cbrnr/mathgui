@@ -1,0 +1,358 @@
+//! Pages: sheets of paper with gaps between them, page breaks, the page size, and the PDF
+//! file they are exported to.
+
+use eframe::egui::{Color32, Key, Pos2, Theme, pos2, vec2};
+use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable;
+use mathgui::action::Action;
+use mathgui::app::App;
+use mathgui::pdf::{Piece, write};
+use mathgui_core::pages::PageSize;
+use mathgui_core::typeset::ImaginaryUnit;
+use mathgui_core::worksheet::{Content, Format, Picture, Region, Worksheet};
+use mathgui_layout::{Fonts, layout_text};
+
+use crate::arrange::{edge, places, selected, window_with};
+use crate::ui::{
+    Dialogs, SVG, calculate, click, click_page, command, drag, jpeg, png, press, press_command,
+    regions, scratch, tour, type_text, window,
+};
+
+/// How far below a page the next one's lines begin.
+const PAGE: f32 = 1120.0;
+
+/// Two formulas on the first page and one on the second.
+const TWO_PAGES: [(f32, f32, &str); 3] = [
+    (72.0, 72.0, "a := 1"),
+    (72.0, 200.0, "b := 2"),
+    (72.0, PAGE + 80.0, "a + b ="),
+];
+
+fn perform(harness: &mut Harness<'_, App>, action: Action) {
+    let ctx = harness.ctx.clone();
+    harness.state_mut().perform(&ctx, action);
+    harness.run_steps(3);
+}
+
+fn point(harness: &Harness<'_, App>) -> Option<Pos2> {
+    harness.state().sheet().point()
+}
+
+fn breaks(harness: &Harness<'_, App>) -> Vec<usize> {
+    let breaks = &harness.state().sheet().worksheet().breaks;
+    breaks.iter().copied().collect()
+}
+
+fn lines(harness: &Harness<'_, App>) -> Vec<f32> {
+    places(harness).into_iter().map(|(_, y)| y).collect()
+}
+
+#[test]
+fn pages_are_apart_and_a_click_between_them_puts_no_insertion_point() {
+    let mut harness = window_with(&TWO_PAGES);
+    perform(&mut harness, Action::Zoom(50));
+    let sheet = harness.state().sheet();
+    let end = sheet.on_screen(pos2(400.0, PAGE - 1.0));
+    let next = sheet.on_screen(pos2(400.0, PAGE));
+    // The paper's last three points, and the gap.
+    assert!(next.y - end.y > 10.0, "{end:?} {next:?}");
+    click(&mut harness, next - vec2(0.0, 6.0));
+    assert_eq!(point(&harness), None);
+    // Just above the end of a page is on it still.
+    click(&mut harness, end);
+    assert_eq!(point(&harness), Some(pos2(400.0, PAGE - 8.0)));
+    click_page(&mut harness, pos2(400.0, PAGE + 80.0));
+    assert_eq!(point(&harness), Some(pos2(400.0, PAGE + 80.0)));
+}
+
+#[test]
+fn a_region_dragged_to_the_next_page_goes_where_the_pointer_is() {
+    let mut harness = window_with(&TWO_PAGES);
+    perform(&mut harness, Action::Zoom(50));
+    let from = edge(&harness, 1);
+    let sheet = harness.state().sheet();
+    let by = sheet.on_screen(pos2(72.0, PAGE + 200.0)) - sheet.on_screen(pos2(72.0, 200.0));
+    drag(&mut harness, from, from + by);
+    assert_eq!(lines(&harness), [72.0, PAGE + 200.0, PAGE + 80.0]);
+}
+
+#[test]
+fn a_page_break_begins_a_new_page_at_the_insertion_point() {
+    let mut harness = window_with(&TWO_PAGES);
+    click_page(&mut harness, pos2(72.0, 176.0));
+    perform(&mut harness, Action::InsertPageBreak);
+    let after = [72.0, PAGE + 96.0, 2.0 * PAGE + 80.0];
+    assert_eq!(lines(&harness), after);
+    assert_eq!(breaks(&harness), [1]);
+    assert_eq!(point(&harness), Some(pos2(72.0, PAGE + 72.0)));
+    press_command(&mut harness, command(), Key::Z);
+    assert_eq!(lines(&harness), [72.0, 200.0, PAGE + 80.0]);
+    assert_eq!(breaks(&harness), []);
+    assert_eq!(point(&harness), Some(pos2(72.0, 176.0)));
+}
+
+#[test]
+fn a_page_break_at_a_region_selected_moves_it_to_the_new_page() {
+    let mut harness = window_with(&TWO_PAGES);
+    let at = edge(&harness, 1);
+    click(&mut harness, at);
+    perform(&mut harness, Action::InsertPageBreak);
+    assert_eq!(lines(&harness), [72.0, PAGE + 72.0, 2.0 * PAGE + 80.0]);
+    assert_eq!(selected(&harness), [1]);
+}
+
+#[test]
+fn a_page_break_below_everything_on_its_page_moves_nothing() {
+    let mut harness = window_with(&TWO_PAGES);
+    click_page(&mut harness, pos2(72.0, 304.0));
+    perform(&mut harness, Action::InsertPageBreak);
+    assert_eq!(lines(&harness), TWO_PAGES.map(|(_, y, _)| y));
+    // Above what the page begins with already.
+    assert_eq!(point(&harness), Some(pos2(72.0, PAGE + 56.0)));
+}
+
+#[test]
+fn space_before_a_page_break_moves_nothing_after_it() {
+    let dir = scratch("break");
+    let path = dir.join("sheet.mgw");
+    let text = "# mathgui 1\n@break 2\n@math 72,72\na := 1\n@math 72,200\nb := 2\n@math 72,1200\na + b =\n";
+    std::fs::write(&path, text).expect("written");
+    let mut harness = window();
+    harness.state_mut().open(&path);
+    let _ = std::fs::remove_dir_all(dir);
+    calculate(&mut harness);
+    click_page(&mut harness, pos2(72.0, 176.0));
+    press(&mut harness, Key::Enter);
+    assert_eq!(lines(&harness), [72.0, 224.0, 1200.0]);
+    press(&mut harness, Key::Backspace);
+    assert_eq!(lines(&harness), [72.0, 200.0, 1200.0]);
+}
+
+#[test]
+fn backspace_at_the_top_of_the_page_removes_the_page_break() {
+    let mut harness = window_with(&TWO_PAGES);
+    click_page(&mut harness, pos2(72.0, 176.0));
+    perform(&mut harness, Action::InsertPageBreak);
+    // Down a line and back first.
+    press(&mut harness, Key::Enter);
+    press(&mut harness, Key::Backspace);
+    assert_eq!(breaks(&harness), [1]);
+    press(&mut harness, Key::Backspace);
+    assert_eq!(breaks(&harness), []);
+    // Together on the first page again, the last page as it was.
+    let [first, second, last] = lines(&harness)[..] else {
+        panic!("three regions");
+    };
+    assert_eq!((first, last), (72.0, PAGE + 80.0));
+    assert!((96.0..200.0).contains(&second), "{second}");
+}
+
+#[test]
+fn what_fits_on_the_page_before_goes_there_as_the_page_break_goes() {
+    let dir = scratch("fits");
+    let path = dir.join("sheet.mgw");
+    // Room for one more line on the first page.
+    let text = "# mathgui 1\n@break 2\n@math 72,1048\na := 1\n@math 72,1192\nb := 2\n\
+        @math 72,1300\nc := 3\n@math 72,2300\na =\n";
+    std::fs::write(&path, text).expect("written");
+    let mut harness = window();
+    harness.state_mut().open(&path);
+    let _ = std::fs::remove_dir_all(dir);
+    calculate(&mut harness);
+    perform(&mut harness, Action::Zoom(50));
+    let at = edge(&harness, 1);
+    click(&mut harness, at);
+    perform(&mut harness, Action::RemovePageBreak);
+    assert_eq!(breaks(&harness), []);
+    let after = lines(&harness);
+    assert!((1064.0..PAGE).contains(&after[1]), "{after:?}");
+    // The rest from the page's top on, the next page as it was.
+    assert_eq!(after[2..], [PAGE + 72.0, 2300.0]);
+    press_command(&mut harness, command(), Key::Z);
+    assert_eq!(lines(&harness), [1048.0, 1192.0, 1300.0, 2300.0]);
+    assert_eq!(breaks(&harness), [1]);
+}
+
+#[test]
+fn return_goes_on_on_the_next_page_when_one_is_full() {
+    let mut harness = window_with(&[(72.0, 1040.0, "a := 1")]);
+    harness.key_press_modifiers(command(), Key::A);
+    harness.run_steps(2);
+    press(&mut harness, Key::Enter);
+    assert_eq!(harness.state().sheet().editing(), Some(0));
+    press(&mut harness, Key::Enter);
+    assert_eq!(point(&harness), Some(pos2(72.0, PAGE + 72.0)));
+    type_text(&mut harness, "b := 2");
+    assert_eq!(lines(&harness), [1040.0, PAGE + 72.0]);
+}
+
+#[test]
+fn the_settings_page_size_is_the_worksheets_and_new_ones() {
+    let mut harness = window();
+    let choose = |harness: &mut Harness<'_, App>, size: PageSize| {
+        perform(harness, Action::Settings);
+        let radio = harness.get_by_label(size.label()).rect().center();
+        click(harness, radio);
+        perform(harness, Action::Close);
+    };
+    let size = |harness: &Harness<'_, App>| harness.state().sheet().page_size();
+    assert_eq!(size(&harness), PageSize::A4);
+    // An empty worksheet isn't changed by it.
+    choose(&mut harness, PageSize::Letter);
+    assert_eq!(size(&harness), PageSize::Letter);
+    assert!(!harness.state().modified());
+    // One with something on it is, and undo takes it back.
+    click_page(&mut harness, pos2(72.0, 72.0));
+    type_text(&mut harness, "x := 1");
+    press(&mut harness, Key::Escape);
+    choose(&mut harness, PageSize::A4);
+    assert_eq!(size(&harness), PageSize::A4);
+    assert_eq!(harness.state().settings().page_size, PageSize::A4);
+    press_command(&mut harness, command(), Key::Z);
+    assert_eq!(size(&harness), PageSize::Letter);
+    // Another setting changed leaves new worksheets' size alone.
+    perform(&mut harness, Action::Settings);
+    let muted = harness.get_by_label("Muted").rect().center();
+    click(&mut harness, muted);
+    assert!(!harness.state().settings().muted_units);
+    assert_eq!(harness.state().settings().page_size, PageSize::A4);
+}
+
+/// How often `what` is in `data`.
+fn count(data: &[u8], what: &str) -> usize {
+    data.windows(what.len())
+        .filter(|w| *w == what.as_bytes())
+        .count()
+}
+
+/// The PDF file `worksheet` is exported to, named `sheet.mgw`.
+fn export(name: &str, worksheet: &Worksheet) -> Vec<u8> {
+    let dir = scratch(name);
+    let path = dir.join("sheet.mgw");
+    std::fs::write(&path, worksheet.write()).expect("written");
+    let mut harness = window();
+    harness.state_mut().open(&path);
+    harness.state_mut().set_dialogs(Box::new(Dialogs {
+        export: Some(dir.clone()),
+        ..Dialogs::default()
+    }));
+    // The results may not be there yet; the file waits for them.
+    perform(&mut harness, Action::ExportPdf);
+    calculate(&mut harness);
+    assert_eq!(harness.state().notice(), None);
+    assert!(!harness.state().modified());
+    let data = std::fs::read(dir.join("sheet.pdf")).expect("exported");
+    let _ = std::fs::remove_dir_all(dir);
+    data
+}
+
+#[test]
+fn the_tour_exports_as_a_page_of_pdf_for_each_of_its_own() {
+    let mut sheet = tour();
+    let data = export("pdf", &sheet);
+    assert!(data.starts_with(b"%PDF-"));
+    assert_eq!(count(&data, "/MediaBox[0 0 595.276 841.89]"), 4);
+    assert_eq!(count(&data, "https://en.wikipedia.org"), 1);
+    // The PDF's fonts are subsets: the math font alone is larger.
+    assert!(data.len() < 600_000, "{}", data.len());
+    sheet.set_page_size(PageSize::Letter);
+    let data = export("pdf-letter", &sheet);
+    // Each page breaks where it did.
+    assert_eq!(count(&data, "/MediaBox[0 0 612 792]"), 4);
+}
+
+#[test]
+fn pictures_are_exported() {
+    let picture = |y: f32, format, data: Vec<u8>| Region {
+        x: 72.0,
+        y,
+        content: Content::Picture(Picture {
+            width: 160.0,
+            height: 80.0,
+            format,
+            data: data.into(),
+        }),
+    };
+    let mut sheet = Worksheet {
+        regions: vec![
+            picture(200.0, Format::Png, png(200, 100)),
+            picture(300.0, Format::Jpeg, jpeg(200, 100, 96)),
+            picture(400.0, Format::Svg, SVG.as_bytes().to_vec()),
+        ],
+        ..Worksheet::default()
+    };
+    let data = export("pictures", &sheet);
+    assert_eq!(count(&data, "/Subtype/Image"), 2);
+    if let Some(dir) = std::env::var_os("MATHGUI_SCREENSHOTS") {
+        let path = std::path::Path::new(&dir).join("pictures.pdf");
+        std::fs::write(path, &data).expect("written");
+    }
+    // One that can't be read is told about, not left out.
+    sheet
+        .regions
+        .push(picture(500.0, Format::Png, vec![1, 2, 3]));
+    let mut harness = window();
+    let dir = scratch("unreadable");
+    let path = dir.join("sheet.mgw");
+    std::fs::write(&path, sheet.write()).expect("written");
+    harness.state_mut().open(&path);
+    let error = harness.state().sheet().pdf("x").expect_err("no file");
+    assert!(error.contains("picture"), "{error}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn characters_the_texts_font_lacks_are_exported_in_others() {
+    let fonts = Fonts::embedded();
+    let export = |text: &str| {
+        let blocks = mathgui_core::markdown::parse(text);
+        let laid = layout_text(&fonts, &blocks, 15.0, ImaginaryUnit::I);
+        let colors = vec![Color32::BLACK; laid.items.len()];
+        let page = vec![Piece::Items(pos2(72.0, 72.0), &laid.items, colors)];
+        write("x", PageSize::A4, &[page]).expect("a file")
+    };
+    let fonts_in = |data: &[u8]| count(data, "/Subtype/Type0");
+    assert_eq!(fonts_in(&export("Größe")), 1);
+    // The arrow is in the math font.
+    assert_eq!(fonts_in(&export("Größe ⟹")), 2);
+    // Whether the system has a font for them or not.
+    let foreign = export("Größe ⟹ ☁ 日本 \u{10FFFD}");
+    assert!(fonts_in(&foreign) >= 2);
+    if let Some(dir) = std::env::var_os("MATHGUI_SCREENSHOTS") {
+        let path = std::path::Path::new(&dir).join("fonts.pdf");
+        std::fs::write(path, &foreign).expect("written");
+    }
+}
+
+#[test]
+fn a_region_past_its_pages_end_goes_on_on_the_next_page() {
+    let mut harness = window_with(&[(72.0, 1112.0, "a := 1/2")]);
+    calculate(&mut harness);
+    let data = harness.state().sheet().pdf("x").expect("a file");
+    assert_eq!(count(&data, "/MediaBox"), 2);
+    let empty = window().state().sheet().pdf("x").expect("a file");
+    assert_eq!(count(&empty, "/MediaBox"), 1);
+    assert_eq!(regions(&harness).len(), 1);
+}
+
+#[test]
+fn screenshots() {
+    let Some(dir) = std::env::var_os("MATHGUI_SCREENSHOTS") else {
+        return;
+    };
+    let dir = std::path::PathBuf::from(dir);
+    std::fs::write(dir.join("tour.pdf"), export("screenshot", &tour())).expect("written");
+    for (name, theme) in [("light", Theme::Light), ("dark", Theme::Dark)] {
+        let mut harness = window();
+        perform(&mut harness, Action::Tour);
+        perform(&mut harness, Action::Zoom(50));
+        click_page(&mut harness, pos2(72.0, 1072.0));
+        harness.ctx.set_theme(theme);
+        calculate(&mut harness);
+        harness.run_steps(3);
+        let image = harness.render().expect("a screenshot");
+        image
+            .save(dir.join(format!("pages-{name}.png")))
+            .expect("the screenshot is written");
+    }
+}

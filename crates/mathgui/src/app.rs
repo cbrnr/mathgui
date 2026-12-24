@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use eframe::egui::{self, Event, Ui};
+use mathgui_core::pages::PageSize;
 use mathgui_core::worksheet::Worksheet;
 
 use crate::action::Action;
@@ -93,6 +94,8 @@ pub struct App {
     /// The files last opened or saved, in this run or earlier ones.
     recent: RecentFiles,
     dialogs: Box<dyn FileDialogs>,
+    /// Where to write a PDF file once the results are computed.
+    exporting: Option<PathBuf>,
     /// What waits for the answer to whether the changes should be saved first.
     question: Option<Pending>,
     /// A message shown until it is dismissed.
@@ -141,12 +144,16 @@ impl App {
             o.input_options.max_click_duration = f64::INFINITY;
         });
         apply_fonts(ctx, options.system_font);
+        let empty = empty_worksheet(&options.settings);
+        let mut sheet = Sheet::new(ctx);
+        sheet.set_worksheet(empty.clone());
         App {
-            sheet: Sheet::new(ctx),
+            sheet,
             path: None,
-            saved: Worksheet::default(),
+            saved: empty,
             recent: RecentFiles::default(),
             dialogs: Box::new(SystemDialogs),
+            exporting: None,
             question: None,
             notice: None,
             tour_shown: false,
@@ -322,7 +329,7 @@ impl App {
             None => format!("Untitled.{}", document::EXTENSION),
         };
         match self.dialogs.save(&name) {
-            Some(path) => self.save_to(document::with_extension(path)),
+            Some(path) => self.save_to(document::with_extension(path, document::EXTENSION)),
             None => false,
         }
     }
@@ -343,6 +350,38 @@ impl App {
         }
     }
 
+    /// Exports the worksheet as a PDF file where the dialog says, once the results of its
+    /// formulas are computed.
+    fn export(&mut self) {
+        let name = document::name(self.path.as_deref());
+        let name = Path::new(&name).with_extension(document::PDF_EXTENSION);
+        self.exporting = self
+            .dialogs
+            .export(&name.to_string_lossy())
+            .map(|path| document::with_extension(path, document::PDF_EXTENSION));
+    }
+
+    /// Writes the PDF file asked for, if the results are computed; the worker wakes the
+    /// window when they are.
+    fn finish_export(&mut self) {
+        if !self.sheet.calculated() {
+            return;
+        }
+        let Some(path) = self.exporting.take() else {
+            return;
+        };
+        let name = document::name(self.path.as_deref());
+        let title = Path::new(&name).with_extension("");
+        let written = self
+            .sheet
+            .pdf(&title.to_string_lossy())
+            .map_err(|reason| anyhow::anyhow!("cannot export the worksheet: {reason}"))
+            .and_then(|data| document::write_data(&path, &data));
+        if let Err(error) = written {
+            self.notice = Some(format!("{error:#}"));
+        }
+    }
+
     /// Does `pending`, once the changes are saved or the user lets them go: asks first if
     /// there are any.
     pub fn after_saving(&mut self, ctx: &egui::Context, pending: Pending) {
@@ -354,11 +393,11 @@ impl App {
     }
 
     fn carry_out(&mut self, ctx: &egui::Context, pending: Pending) {
+        // What was to be exported goes.
+        self.exporting = None;
         match pending {
             Pending::New => {
-                self.sheet.set_worksheet(Worksheet::default());
-                self.saved = Worksheet::default();
-                self.path = None;
+                self.show_empty();
             }
             Pending::Open(path) => self.open(&path),
             Pending::Tour => self.open_tour(),
@@ -367,6 +406,13 @@ impl App {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
         }
+    }
+
+    /// Puts an empty worksheet in place of the one shown.
+    fn show_empty(&mut self) {
+        self.saved = empty_worksheet(&self.options.settings);
+        self.sheet.set_worksheet(self.saved.clone());
+        self.path = None;
     }
 
     /// Acts on the answer to whether to save the changes before what waits.
@@ -406,9 +452,24 @@ impl App {
         &self.options.settings
     }
 
-    /// Changes the settings; the theme applies from the next frame.
+    /// Changes the settings; the theme applies from the next frame. A new worksheet still
+    /// empty takes their page size.
     pub fn set_settings(&mut self, settings: Settings) {
+        let resized = settings.page_size != self.options.settings.page_size;
+        let new = self.sheet.worksheet() == &empty_worksheet(&self.options.settings);
         self.options.settings = settings;
+        if resized && new && self.path.is_none() {
+            self.show_empty();
+        }
+    }
+
+    /// Gives the pages of the worksheet shown, and of new ones, this size.
+    fn set_page_size(&mut self, size: PageSize) {
+        self.set_settings(Settings {
+            page_size: size,
+            ..self.options.settings.clone()
+        });
+        self.sheet.set_page_size(size);
     }
 
     /// Has System follow `mode` (the system's app mode, read on Windows and Linux) instead
@@ -481,6 +542,7 @@ impl App {
             selected: self.sheet.selected().len(),
             editing: self.sheet.editing().is_some(),
             space: self.sheet.can_space(),
+            broken: self.sheet.can_remove_page_break(),
             undo: self.sheet.can_undo(),
             redo: self.sheet.can_redo(),
             zoom: self.sheet.zoom(),
@@ -601,9 +663,21 @@ impl App {
         }
         shortcuts_window(&ctx, &mut self.shortcuts_open, platform);
         about_window(&ctx, &mut self.about_open);
-        let mut settings = self.options.settings.clone();
+        // The page size shown there is the worksheet's.
+        let page_size = self.sheet.page_size();
+        let mut settings = Settings {
+            page_size,
+            ..self.options.settings.clone()
+        };
         if settings_window(&ctx, &mut self.settings_open, &mut settings) {
+            let chosen = settings.page_size;
+            if chosen == page_size {
+                settings.page_size = self.options.settings.page_size;
+            }
             self.set_settings(settings);
+            if chosen != page_size {
+                self.set_page_size(chosen);
+            }
             self.apply_theme(&ctx);
         }
         if self.question.is_some() {
@@ -640,8 +714,9 @@ impl App {
         self.sheet
             .set_muted_units(self.options.settings.muted_units);
         egui::CentralPanel::default()
-            .frame(egui::Frame::central_panel(ui.style()).fill(theme::content_fill(ui.visuals())))
+            .frame(egui::Frame::central_panel(ui.style()).fill(theme::desk_fill(ui.visuals())))
             .show(ui, |ui| self.sheet.show(ui, keys));
+        self.finish_export();
         let menu = self.sheet.take_menu();
         if let Some(action) = context_popup(&ctx, menu, platform, &self.menu_state()) {
             self.perform(&ctx, action);
@@ -693,6 +768,7 @@ impl App {
             Action::SaveAs => {
                 self.save_as();
             }
+            Action::ExportPdf => self.export(),
             Action::Undo => self.sheet.undo(ctx),
             Action::Redo => self.sheet.redo(ctx),
             // They come back as events, as the keys give them, to what has the keyboard.
@@ -708,6 +784,8 @@ impl App {
             Action::SelectAll => self.sheet.select_all(ctx),
             Action::InsertSpace => self.sheet.insert_space(),
             Action::RemoveSpace => self.sheet.remove_space(),
+            Action::InsertPageBreak => self.sheet.insert_page_break(),
+            Action::RemovePageBreak => self.sheet.remove_page_break(),
             Action::Shortcuts => self.shortcuts_open = !self.shortcuts_open,
             Action::Tour => self.after_saving(ctx, Pending::Tour),
             Action::About => {
@@ -830,6 +908,14 @@ impl eframe::App for App {
     }
 }
 
+/// A new worksheet, its pages as `settings` have them.
+fn empty_worksheet(settings: &Settings) -> Worksheet {
+    Worksheet {
+        page_size: settings.page_size,
+        ..Worksheet::default()
+    }
+}
+
 /// What the menus show: what can be done now, and the toggles' states.
 struct AppMenuState {
     /// Whether a window over the worksheet is active, for Close to close it.
@@ -843,6 +929,8 @@ struct AppMenuState {
     editing: bool,
     /// Whether there is a place to insert or remove space at.
     space: bool,
+    /// Whether that place is on a page that begins after a page break.
+    broken: bool,
     undo: bool,
     redo: bool,
     zoom: f32,
@@ -870,7 +958,10 @@ impl MenuState for AppMenuState {
             Action::Cut | Action::Copy => !self.overlay && (self.selected > 0 || self.editing),
             Action::Duplicate => !self.overlay && self.selected > 0,
             Action::Paste | Action::SelectAll => !self.overlay,
-            Action::InsertSpace | Action::RemoveSpace => !self.overlay && self.space,
+            Action::InsertSpace | Action::RemoveSpace | Action::InsertPageBreak => {
+                !self.overlay && self.space
+            }
+            Action::RemovePageBreak => !self.overlay && self.broken,
             Action::Arrange(how) => !self.overlay && self.selected >= how.least(),
             Action::ZoomIn => self.zoom < ZOOMS[ZOOMS.len() - 1] - 1e-3,
             Action::ZoomOut => self.zoom > ZOOMS[0] + 1e-3,

@@ -161,14 +161,23 @@ pub fn button_row(ui: &mut egui::Ui, add_buttons: impl FnOnce(&mut egui::Ui)) {
 /// the content areas of the systems' own apps are darker than their sidebars.
 pub const CONTENT_DARK: Color32 = Color32::from_gray(20);
 
-/// The color of the main area (the worksheet, and the header bar unified with macOS's title
-/// bar): white in light mode, as the content areas of the systems' own apps are,
+/// The color of the header bar (unified with macOS's title bar): white in light mode, as the content areas of the systems' own apps are,
 /// [`CONTENT_DARK`] in dark mode. The menu bar egui draws keeps the panels' color.
 pub fn content_fill(visuals: &Visuals) -> Color32 {
     if visuals.dark_mode {
         CONTENT_DARK
     } else {
         Color32::WHITE
+    }
+}
+
+/// The color around the worksheet's pages: a light gray in light mode, which the white paper
+/// stands out from, [`CONTENT_DARK`] in dark mode, darker than the paper.
+pub fn desk_fill(visuals: &Visuals) -> Color32 {
+    if visuals.dark_mode {
+        CONTENT_DARK
+    } else {
+        Color32::from_gray(236)
     }
 }
 

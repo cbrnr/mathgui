@@ -18,10 +18,13 @@ test = false
 anyhow.workspace = true
 eframe.workspace = true
 image.workspace = true
+krilla.workspace = true
+krilla-svg.workspace = true
 mathgui-core.workspace = true
 mathgui-layout.workspace = true
 resvg.workspace = true
 rfd.workspace = true
+usvg.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 muda.workspace = true

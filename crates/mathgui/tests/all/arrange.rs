@@ -20,7 +20,11 @@ pub fn window_with(formulas: &[(f32, f32, &str)]) -> Harness<'static, App> {
     let regions: Vec<Region> = formulas.iter().map(|&(x, y, t)| math(x, y, t)).collect();
     let dir = crate::ui::scratch(&format!("arrange-{:?}", std::thread::current().id()));
     let path = dir.join("sheet.mgw");
-    std::fs::write(&path, Worksheet { regions }.write()).expect("written");
+    let worksheet = Worksheet {
+        regions,
+        ..Worksheet::default()
+    };
+    std::fs::write(&path, worksheet.write()).expect("written");
     harness.state_mut().open(&path);
     let _ = std::fs::remove_dir_all(dir);
     harness.run_steps(2);
@@ -409,6 +413,7 @@ fn a_region_pasted_into_one_edited_gives_its_text() {
         type_text(&mut harness, "x := ");
         let copied = Worksheet {
             regions: vec![math(8.0, 80.0, "a + 1")],
+            ..Worksheet::default()
         };
         harness.event(Event::Paste(copied.write()));
         harness.run_steps(2);

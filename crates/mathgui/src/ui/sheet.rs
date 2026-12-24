@@ -1,4 +1,4 @@
-//! The worksheet: a page with math, text and picture regions on it, typeset, edited
+//! The worksheet: pages with math, text and picture regions on it, typeset, edited
 //! graphically or as text, and their results, computed on a worker thread ([`Calculator`]).
 //!
 //! A region is shown typeset through the layout crate: a formula with its result after it
@@ -26,6 +26,8 @@
 //! the page. A click anywhere on it selects it, a drag moves it, and dragging its corner scales it, keeping its proportions.
 
 mod clipboard;
+mod export;
+mod pages;
 mod selection;
 mod space;
 
@@ -59,17 +61,16 @@ use crate::ui::palette::{Insert, Target};
 use crate::ui::picture::{self, Pictures};
 use crate::ui::theme;
 
-use selection::{Dragging, Marquee, arrow_steps, step_point};
+use selection::{Dragging, Marquee, arrow_steps};
 
 /// The size of formulas and text at 100 %, in points.
 pub const FONT_SIZE: f32 = 15.0;
 
-/// The page's size at 100 %: A4 at 96 points per inch. A worksheet longer than a page goes
-/// on to more, below it.
-pub const PAGE: Vec2 = vec2(794.0, 1123.0);
-
 /// The grid regions snap to, in points.
 pub const GRID: f32 = 8.0;
+
+/// A line of the page: the space a key press inserts or removes.
+const LINE: f32 = 3.0 * GRID;
 
 /// The least distance between the grid's lines on the screen, in points.
 const GRID_SPACING: f32 = 6.0;
@@ -77,7 +78,7 @@ const GRID_SPACING: f32 = 6.0;
 /// The zoom factors View → Zoom In and Zoom Out step through.
 pub const ZOOMS: [f32; 11] = [0.5, 0.67, 0.75, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 3.0];
 
-/// The room around the page, in points.
+/// The room around the pages, in points.
 const MARGIN: f32 = 24.0;
 
 /// The edge around a region's text where a drag moves the region, in points at 100 %.
@@ -89,7 +90,8 @@ const MIN_WIDTH: f32 = 12.0;
 /// The side of the square at a picture's corner that scales it, on screen.
 const CORNER: f32 = 9.0;
 
-/// Where a region goes with no insertion point on an empty page: its left, and its top.
+/// Where a region goes with no insertion point on an empty page: its left, and its top. Also
+/// how far below its page's top what follows a page break begins.
 const START: f32 = 72.0;
 
 /// What undo goes back to: the worksheet and its regions' ids, which keep the keyboard in a
@@ -124,6 +126,18 @@ enum CaretPlace {
     Formula(u64, Caret),
 }
 
+/// Where a region was last drawn: its text, and with it how far it reaches.
+struct Drawn {
+    id: u64,
+    /// Its text, on the screen.
+    rect: Rect,
+    /// Its text, on the page in points at 100 %.
+    on_page: Rect,
+    /// How far it reaches there: where it was drawn, and for one edited where it reaches
+    /// typeset too, for regions below to make room for either.
+    extent: Rect,
+}
+
 pub struct Sheet {
     state: State,
     history: History<State>,
@@ -153,13 +167,12 @@ pub struct Sheet {
     returned: Option<u64>,
     /// The regions being dragged.
     dragging: Option<Dragging>,
-    /// The page's left top corner where it was last drawn.
-    page_at: Pos2,
-    /// Where each region's text was last drawn, by id.
-    drawn: Vec<(u64, Rect)>,
-    /// How far each region reaches on screen, by id: where it was drawn, and for one edited
-    /// where it reaches typeset too, for regions below to make room for either.
-    extents: Vec<(u64, Rect)>,
+    /// The first page's left top corner where it was last drawn.
+    pages_at: Pos2,
+    /// How many pages were last shown.
+    pages: usize,
+    /// Where each region was last drawn.
+    drawn: Vec<Drawn>,
     /// What formulas and text are measured with.
     fonts: Fonts,
     /// The structural editor of the region edited in graphical mode.
@@ -225,9 +238,9 @@ impl Sheet {
             group: 0,
             returned: None,
             dragging: None,
-            page_at: Pos2::ZERO,
+            pages_at: Pos2::ZERO,
+            pages: 1,
             drawn: Vec::new(),
-            extents: Vec::new(),
             fonts: Fonts::embedded(),
             editor: None,
             mode: FormulaMode::default(),
@@ -309,7 +322,7 @@ impl Sheet {
         let at = at
             .or_else(|| self.point.map(|point| self.picture_place(point)))
             .unwrap_or_else(|| self.free_place());
-        let room = (PAGE.x - at.x - GRID).max(8.0 * GRID);
+        let room = (self.page_size().width() - at.x - GRID).max(8.0 * GRID);
         if picture.width > room {
             picture.height *= room / picture.width;
             picture.width = room;
@@ -345,7 +358,11 @@ impl Sheet {
     /// whose caret's middle is nearest to it.
     fn point_at(&self, at: Pos2) -> Pos2 {
         let baseline = at.y - self.caret_rect(Pos2::ZERO).center().y;
-        step_point(snap(pos2(at.x, baseline)), Vec2::ZERO)
+        // On the page clicked, also just above its end.
+        let worksheet = &self.state.worksheet;
+        let end = worksheet.page_top(worksheet.page_of(at.y) + 1) - GRID;
+        let point = snap(pos2(at.x, baseline));
+        self.step_point(pos2(point.x, point.y.min(end)), Vec2::ZERO)
     }
 
     /// Draws the caret in `rect` on the screen, blinking as a text field's; shown at once
@@ -363,9 +380,9 @@ impl Sheet {
     /// A place below every region, at the page's left; near its top on an empty page.
     fn free_place(&self) -> Pos2 {
         let bottom = self
-            .extents
+            .drawn
             .iter()
-            .map(|(_, r)| (r.bottom() - self.page_at.y) / self.zoom + EDGE + GRID)
+            .map(|drawn| drawn.extent.bottom() + EDGE + GRID)
             .fold(START - GRID, f32::max);
         snap(pos2(START, bottom.max(START)))
     }
@@ -631,15 +648,26 @@ impl Sheet {
         self.zoom = zoom.clamp(ZOOMS[0], ZOOMS[ZOOMS.len() - 1]);
     }
 
-    /// Where a place on the page, in points at 100 %, was last shown on screen.
-    pub fn on_screen(&self, at: Pos2) -> Pos2 {
-        self.page_at + at.to_vec2() * self.zoom
+    /// Where region `id` was last drawn.
+    fn drawn(&self, id: u64) -> Option<&Drawn> {
+        self.drawn.iter().find(|drawn| drawn.id == id)
+    }
+
+    /// Region `index` as drawn at `rect` on the screen, reaching as far as `extent` there.
+    fn drawn_at(&self, index: usize, rect: Rect, extent: Rect) -> Drawn {
+        let y = self.state.worksheet.regions[index].y;
+        Drawn {
+            id: self.state.ids[index],
+            rect,
+            on_page: self.on_page(y, rect),
+            extent: self.on_page(y, extent),
+        }
     }
 
     /// Where region `index`'s text was last drawn on screen.
     pub fn region_rect(&self, index: usize) -> Option<Rect> {
         let id = *self.state.ids.get(index)?;
-        self.drawn.iter().find(|(i, _)| *i == id).map(|(_, r)| *r)
+        self.drawn(id).map(|drawn| drawn.rect)
     }
 
     pub fn can_undo(&self) -> bool {
@@ -758,18 +786,7 @@ impl Sheet {
                 }
             }
         }
-        let bottom = self
-            .state
-            .worksheet
-            .regions
-            .iter()
-            .map(|r| r.y)
-            .fold(0.0, f32::max);
-        // A page more once regions come near the last one's end.
-        let pages = ((bottom + PAGE.y / 4.0) / PAGE.y).ceil().max(1.0);
-        // And as many as the insertion point is on.
-        let caret_bottom = self.point.map_or(0.0, |p| self.caret_rect(p).bottom());
-        let pages = pages.max((caret_bottom / PAGE.y).ceil());
+        self.pages = self.count_pages();
         let zoomed = if keys { self.wheel_zoom(ui) } else { None };
         let mut scroll_to = zoomed.or_else(|| self.pan(ui));
         if std::mem::take(&mut self.to_top) {
@@ -781,38 +798,17 @@ impl Sheet {
             scroll = scroll.scroll_offset(offset);
         }
         let shown = scroll.show(ui, |ui| {
-            let page_size = vec2(PAGE.x, PAGE.y * pages) * zoom;
-            let width = ui.available_width().max(page_size.x + 2.0 * MARGIN);
-            let (rect, response) = ui.allocate_exact_size(
-                vec2(width, page_size.y + 2.0 * MARGIN),
-                Sense::click_and_drag(),
-            );
-            let page = Rect::from_min_size(
-                pos2(rect.center().x - page_size.x / 2.0, rect.top() + MARGIN),
-                page_size,
-            );
-            self.page_at = page.min;
+            let size = self.pages_size(self.pages) * zoom;
+            let width = ui.available_width().max(size.x + 2.0 * MARGIN);
+            let (rect, response) =
+                ui.allocate_exact_size(vec2(width, size.y + 2.0 * MARGIN), Sense::click_and_drag());
+            self.pages_at = pos2(rect.center().x - size.x / 2.0, rect.top() + MARGIN);
             let colors = Colors::new(ui.ctx());
             // The same caret in text fields, formulas and on the page.
             ui.visuals_mut().text_cursor.stroke = Stroke::new(1.5, colors.ink);
-            draw_page(ui.painter(), page, pages as usize, zoom, &colors);
-            if self.grid {
-                draw_grid(ui.painter(), page, zoom, colors.grid);
-            }
             // Files dragged over the window go on the page.
-            if ui.ctx().input(|i| !i.raw.hovered_files.is_empty()) {
-                ui.painter().rect_stroke(
-                    page,
-                    2.0,
-                    Stroke::new(2.0, colors.active),
-                    StrokeKind::Inside,
-                );
-            }
-            let on_page = |at: Pos2| {
-                let on_page = ((at - page.min) / zoom).to_pos2();
-                page.contains(at)
-                    .then(|| snap(on_page.clamp(Pos2::ZERO, (page_size / zoom).to_pos2())))
-            };
+            let dropping = ui.ctx().input(|i| !i.raw.hovered_files.is_empty());
+            self.show_pages(ui, &colors, dropping);
             let shift = ui.ctx().input(|i| i.modifiers.shift);
             self.drag_marquee(&response, shift);
             // With Shift, a click that misses a region leaves the selection as it is.
@@ -820,9 +816,7 @@ impl Sheet {
                 && !(shift && !self.selected.is_empty())
                 && let Some(at) = response.interact_pointer_pos()
             {
-                self.point = page
-                    .contains(at)
-                    .then(|| self.point_at(((at - page.min) / zoom).to_pos2()));
+                self.point = self.on_paper(at).then(|| self.point_at(self.place_at(at)));
                 self.clear_selection();
                 let ended = self.end_graphical();
                 self.ended.extend(ended);
@@ -830,14 +824,13 @@ impl Sheet {
             // A right click puts it there too, and asks for its menu.
             if response.secondary_clicked()
                 && let Some(at) = response.interact_pointer_pos()
-                && page.contains(at)
+                && self.on_paper(at)
             {
                 self.deselect(ui.ctx());
-                self.point = Some(self.point_at(((at - page.min) / zoom).to_pos2()));
+                self.point = Some(self.point_at(self.place_at(at)));
                 self.menu = Some((at, ContextMenu::Page));
             }
             self.drawn.clear();
-            self.extents.clear();
             let mut left = Vec::new();
             for index in 0..self.state.worksheet.regions.len() {
                 if let Some(group) = self.region(ui, index, &colors) {
@@ -845,9 +838,9 @@ impl Sheet {
                 }
                 let id = self.state.ids[index];
                 if self.reveal == Some(id)
-                    && let Some((_, rect)) = self.drawn.iter().find(|(i, _)| *i == id)
+                    && let Some(drawn) = self.drawn(id)
                 {
-                    ui.scroll_to_rect(rect.expand(MARGIN), None);
+                    ui.scroll_to_rect(drawn.rect.expand(MARGIN), None);
                     self.reveal = None;
                 }
             }
@@ -864,8 +857,13 @@ impl Sheet {
                 self.remove_if_empty(id, group);
             }
             if let Some(point) = self.point {
-                let caret = self.caret_rect(point);
-                let rect = Rect::from_min_max(self.on_screen(caret.min), self.on_screen(caret.max));
+                // From the baseline, on whose page it is.
+                let caret = self.caret_rect(Pos2::ZERO);
+                let at = self.on_screen(point);
+                let rect = Rect::from_min_max(
+                    at + caret.min.to_vec2() * zoom,
+                    at + caret.max.to_vec2() * zoom,
+                );
                 self.draw_caret(ui, rect, CaretPlace::Page(point));
                 if self.reveal_point {
                     ui.scroll_to_rect(rect.expand(MARGIN), None);
@@ -874,12 +872,13 @@ impl Sheet {
             self.reveal_point = false;
             self.draw_marquee(ui.painter(), &colors);
             self.pictures.forget_unused();
-            let dropped = ui.ctx().input(|i| {
-                let at = i.pointer.latest_pos().and_then(on_page);
-                (at, i.raw.dropped_files.clone())
-            });
+            let dropped = ui
+                .ctx()
+                .input(|i| (i.pointer.latest_pos(), i.raw.dropped_files.clone()));
             if !dropped.1.is_empty() {
-                self.drop_files(ui.ctx(), dropped.0, dropped.1);
+                let at = dropped.0.filter(|&at| self.on_paper(at));
+                let at = at.map(|at| snap(self.place_at(at)));
+                self.drop_files(ui.ctx(), at, dropped.1);
             }
         });
         self.scrolled = shown.state.clamped_offset();
@@ -923,13 +922,13 @@ impl Sheet {
             return None;
         }
         let before = self.zoom;
-        let under = (pointer - self.page_at) / before;
+        let under = (pointer - self.pages_at) / before;
         self.set_zoom(before * delta);
         if self.zoom == before {
             return None;
         }
-        // The page as `show` lays it out: centered across the content, below a margin.
-        let page = PAGE.x * self.zoom;
+        // The pages as `show` lays them out: centered across the content, below a margin.
+        let page = self.page_size().width() * self.zoom;
         let width = area.width().max(page + 2.0 * MARGIN);
         let left = area.left() + (width - page) / 2.0;
         let top = area.top() + MARGIN;
@@ -1082,14 +1081,13 @@ impl Sheet {
         let region = &self.state.worksheet.regions[index];
         let shown = self.shown(index);
         let laid = self.typeset(index, &shown);
-        let at = self.on_screen(pos2(region.x, region.y - laid.baseline()));
+        let at = self.on_screen(pos2(region.x, region.y)) - vec2(0.0, laid.baseline() * zoom);
         let size = laid.size();
         let rect = Rect::from_min_size(
             at,
             vec2(size.x.max(MIN_WIDTH), size.y.max(FONT_SIZE)) * zoom,
         );
-        self.drawn.push((id, rect));
-        self.extents.push((id, rect));
+        self.drawn.push(self.drawn_at(index, rect, rect));
         let graphical = self.mode_of(id) == FormulaMode::Graphical;
         let outer = rect.expand(EDGE * zoom);
         let handle = ui.interact(
@@ -1216,13 +1214,12 @@ impl Sheet {
             galley.size().y.max(row),
         );
         let rect = Rect::from_min_size(at, size);
-        self.drawn.push((id, rect));
         let typeset = self.typeset(index, &shown);
-        let typeset_at = self.on_screen(pos2(region.x, region.y - typeset.baseline()));
-        self.extents.push((
-            id,
-            rect.union(Rect::from_min_size(typeset_at, typeset.size() * zoom)),
-        ));
+        let typeset_at =
+            self.on_screen(pos2(region.x, region.y)) - vec2(0.0, typeset.baseline() * zoom);
+        let typeset_rect = Rect::from_min_size(typeset_at, typeset.size() * zoom);
+        self.drawn
+            .push(self.drawn_at(index, rect, rect.union(typeset_rect)));
         // No result while the text is edited: all inside the edge is what was typed.
         let outer = Rect::from_min_size(at, size).expand(EDGE * zoom);
 
@@ -1417,8 +1414,7 @@ impl Sheet {
         };
         let at = self.on_screen(pos2(region.x, region.y));
         let rect = Rect::from_min_size(at, vec2(picture.width, picture.height) * zoom);
-        self.drawn.push((id, rect));
-        self.extents.push((id, rect));
+        self.drawn.push(self.drawn_at(index, rect, rect));
         let outer = rect.expand(EDGE * zoom);
         let handle = ui.interact(
             outer,
@@ -1537,7 +1533,7 @@ impl Sheet {
         // No result while the formula is edited: all inside the edge is what was typed. An
         // error still shows, below.
         let laid = Typeset::math(&self.fonts, editor.root(), &Shown::Nothing, self.imaginary);
-        let at = self.on_screen(pos2(region.x, region.y - laid.baseline()));
+        let at = self.on_screen(pos2(region.x, region.y)) - vec2(0.0, laid.baseline() * zoom);
         let size = laid.size();
         let rect = Rect::from_min_size(
             at,
@@ -1641,8 +1637,7 @@ impl Sheet {
             .flatten()
             .and_then(caret_at);
         let shift = ctx.input(|i| i.modifiers.shift);
-        self.drawn.push((id, rect));
-        self.extents.push((id, rect));
+        self.drawn.push(self.drawn_at(index, rect, rect));
         if let Some(editor) = &mut self.editor {
             if let Some(caret) = clicked {
                 if shift {
@@ -1760,23 +1755,38 @@ impl Sheet {
     fn room_below(&self, index: usize) -> Pos2 {
         // A line of text's height above its baseline.
         let ascent = -self.caret_rect(Pos2::ZERO).top();
-        let on_page = |rect: Rect| self.on_page(rect).expand(EDGE);
-        let below = |rect: Rect| ((rect.bottom() + GRID + ascent) / GRID).ceil() * GRID;
+        let below = |rect: Rect| ((rect.bottom() + EDGE + GRID + ascent) / GRID).ceil() * GRID;
         let region = &self.state.worksheet.regions[index];
-        let id = self.state.ids[index];
-        let Some(own) = self.extents.iter().find(|(i, _)| *i == id).map(|(_, r)| *r) else {
+        let Some(own) = self.drawn(self.state.ids[index]) else {
             return pos2(region.x, region.y + GRID);
         };
-        let mut at = pos2(region.x, below(on_page(own)));
-        // A line of text there; each region in its way moves it down, so this ends.
-        while let Some(blocking) = self.extents.iter().map(|(_, r)| on_page(*r)).find(|r| {
+        let mut at = pos2(region.x, below(own.extent));
+        // A line of text there; each region in its way, and the end of its page, moves it
+        // down, so this ends.
+        loop {
+            let worksheet = &self.state.worksheet;
+            let next = worksheet.page_of(at.y) + 1;
+            let end = worksheet.page_top(next);
+            // Not onto a page after a page break.
+            let last = worksheet.breaks.contains(&next);
+            if at.y > end - START && !last {
+                at.y = end + START;
+            }
             let line =
                 Rect::from_min_size(at - vec2(0.0, ascent), vec2(4.0 * GRID, 1.2 * FONT_SIZE));
-            r.intersects(line)
-        }) {
-            at.y = below(blocking);
+            let extents = self.drawn.iter().map(|drawn| drawn.extent);
+            let Some(blocking) = extents
+                .into_iter()
+                .find(|r| r.expand(EDGE).intersects(line))
+            else {
+                return at;
+            };
+            let y = below(blocking);
+            if last && y >= end {
+                return at;
+            }
+            at.y = y;
         }
-        at
     }
 
     /// Removes the region `id` if its text is empty, as part of the typing of `group`.
@@ -1815,7 +1825,7 @@ impl Sheet {
         });
         let step = arrow_steps(ctx, egui::Modifiers::NONE);
         if step != Vec2::ZERO {
-            self.point = Some(step_point(point, step));
+            self.point = Some(self.step_point(point, step));
             self.reveal_point = true;
         }
         // A button that has the keyboard takes Return.
@@ -1995,44 +2005,69 @@ impl Typeset {
         }
     }
 
-    /// Paints it with its left top corner at `at`, `zoom` times as large, in `inks`.
-    fn paint(&self, painter: &egui::Painter, at: Pos2, zoom: f32, inks: &Inks) {
+    /// What to draw of it in `inks`: a formula, and its result after it, or a text.
+    fn parts(&self, inks: &Inks) -> Vec<Part<'_>> {
         match self {
             Typeset::Math { formula, result } => {
-                let baseline = at + vec2(0.0, Self::ascent(formula, result.as_deref()) * zoom);
-                paint_items(painter, &formula.items, baseline, zoom, |index| {
-                    if formula.in_inset(index) {
-                        if formula.in_unit(index) {
-                            inks.result_unit
-                        } else {
-                            inks.result
-                        }
-                    } else if formula.in_unit(index) {
-                        inks.unit
-                    } else {
-                        inks.ink
-                    }
-                });
+                let baseline = Self::ascent(formula, result.as_deref());
+                let color = |index| match (formula.in_inset(index), formula.in_unit(index)) {
+                    (true, true) => inks.result_unit,
+                    (true, false) => inks.result,
+                    (false, true) => inks.unit,
+                    (false, false) => inks.ink,
+                };
+                let mut parts = vec![Part::new(&formula.items, vec2(0.0, baseline), color)];
                 if let Some(result) = result {
-                    let at = baseline + vec2(formula.width * zoom, 0.0);
-                    paint_items(painter, &result.items, at, zoom, |index| {
+                    let offset = vec2(formula.width, baseline);
+                    parts.push(Part::new(&result.items, offset, |index| {
                         if result.in_unit(index) {
                             inks.result_unit
                         } else {
                             inks.result
                         }
-                    });
+                    }));
                 }
+                parts
             }
-            Typeset::Text(text) => {
-                paint_items(painter, &text.items, at, zoom, |index| {
-                    if text.links.iter().any(|l| l.items.contains(&index)) {
-                        inks.link
-                    } else {
-                        inks.ink
-                    }
-                });
-            }
+            Typeset::Text(text) => vec![Part::new(&text.items, Vec2::ZERO, |index| {
+                if text.links.iter().any(|l| l.items.contains(&index)) {
+                    inks.link
+                } else {
+                    inks.ink
+                }
+            })],
+        }
+    }
+
+    /// Paints it with its left top corner at `at`, `zoom` times as large, in `inks`.
+    fn paint(&self, painter: &egui::Painter, at: Pos2, zoom: f32, inks: &Inks) {
+        for part in self.parts(inks) {
+            paint_items(
+                painter,
+                part.items,
+                at + part.offset * zoom,
+                zoom,
+                |index| part.colors[index],
+            );
+        }
+    }
+}
+
+/// Laid out items of a region, in points at 100 %.
+struct Part<'a> {
+    items: &'a [Item],
+    /// Where their origin is from the region's left top corner.
+    offset: Vec2,
+    /// The color of each.
+    colors: Vec<Color32>,
+}
+
+impl Part<'_> {
+    fn new(items: &[Item], offset: Vec2, color: impl Fn(usize) -> Color32) -> Part<'_> {
+        Part {
+            items,
+            offset,
+            colors: (0..items.len()).map(color).collect(),
         }
     }
 }
@@ -2267,46 +2302,23 @@ impl Colors {
                 grid: Color32::from_gray(40),
             }
         } else {
-            Colors {
-                paper: Color32::WHITE,
-                edge: Color32::from_gray(200),
-                ink: Color32::from_gray(10),
-                unit: Color32::from_gray(100),
-                error: Color32::from_rgb(200, 30, 30),
-                link: Color32::from_rgb(20, 90, 200),
-                active: accent,
-                hover: Color32::from_gray(190),
-                grid: Color32::from_gray(242),
-            }
+            Colors::light(accent)
         }
     }
-}
 
-/// The paper, `pages` pages in `page`, with a dashed line where one ends and the next
-/// begins.
-fn draw_page(painter: &egui::Painter, page: Rect, pages: usize, zoom: f32, colors: &Colors) {
-    let shadow = egui::Shadow {
-        offset: [0, 2],
-        blur: 8,
-        spread: 0,
-        color: Color32::from_black_alpha(40),
-    };
-    painter.add(shadow.as_shape(page, 2.0));
-    painter.rect_filled(page, 2.0, colors.paper);
-    painter.rect_stroke(
-        page,
-        2.0,
-        Stroke::new(1.0, colors.edge),
-        StrokeKind::Outside,
-    );
-    for k in 1..pages {
-        let y = page.top() + k as f32 * PAGE.y * zoom;
-        painter.add(egui::Shape::dashed_line(
-            &[pos2(page.left(), y), pos2(page.right(), y)],
-            Stroke::new(1.0, colors.edge),
-            6.0,
-            4.0,
-        ));
+    /// Those of light mode, also a PDF's.
+    fn light(accent: Color32) -> Colors {
+        Colors {
+            paper: Color32::WHITE,
+            edge: Color32::from_gray(200),
+            ink: Color32::from_gray(10),
+            unit: Color32::from_gray(100),
+            error: Color32::from_rgb(200, 30, 30),
+            link: Color32::from_rgb(20, 90, 200),
+            active: accent,
+            hover: Color32::from_gray(190),
+            grid: Color32::from_gray(242),
+        }
     }
 }
 

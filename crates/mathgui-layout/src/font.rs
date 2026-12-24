@@ -22,6 +22,13 @@ pub const STIX_TWO_TEXT_BOLD_ITALIC: &[u8] = include_bytes!("../assets/STIXTwoTe
 /// Hack (MIT license), egui's monospaced font: inline code in text regions.
 pub const HACK: &[u8] = epaint_default_fonts::HACK_REGULAR;
 
+/// The index of `c`'s glyph in font `index` of the font file `data`; `None` if the font has
+/// none for it, or is none.
+pub fn glyph_index(data: &[u8], index: u32, c: char) -> Option<u32> {
+    let font = FontRef::from_index(data, index).ok()?;
+    Some(font.charmap().map(c)?.to_u32())
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum FontError {
     #[error("not a math font: {0}")]

@@ -87,6 +87,7 @@ impl Sheet {
                 .into_iter()
                 .map(|index| regions[index].clone())
                 .collect(),
+            ..Worksheet::default()
         }
     }
 

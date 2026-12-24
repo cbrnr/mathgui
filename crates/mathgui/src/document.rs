@@ -8,6 +8,9 @@ use mathgui_core::worksheet::Worksheet;
 /// The extension of worksheet files.
 pub const EXTENSION: &str = "mgw";
 
+/// The extension of the files worksheets are exported to.
+pub const PDF_EXTENSION: &str = "pdf";
+
 /// The dialogs that ask for a file to open or a place to save to. The system's in the
 /// window ([`SystemDialogs`]); tests answer them themselves.
 pub trait FileDialogs {
@@ -15,6 +18,8 @@ pub trait FileDialogs {
     fn open(&mut self) -> Option<PathBuf>;
     /// Where to save a worksheet, `name` the name suggested; `None` if canceled.
     fn save(&mut self, name: &str) -> Option<PathBuf>;
+    /// Where to export a PDF file, `name` the name suggested; `None` if canceled.
+    fn export(&mut self, name: &str) -> Option<PathBuf>;
     /// The picture file to put on the page; `None` if the dialog was canceled.
     fn picture(&mut self) -> Option<PathBuf>;
 }
@@ -32,6 +37,13 @@ impl FileDialogs for SystemDialogs {
     fn save(&mut self, name: &str) -> Option<PathBuf> {
         rfd::FileDialog::new()
             .add_filter("MathGUI Worksheet", &[EXTENSION])
+            .set_file_name(name)
+            .save_file()
+    }
+
+    fn export(&mut self, name: &str) -> Option<PathBuf> {
+        rfd::FileDialog::new()
+            .add_filter("PDF", &[PDF_EXTENSION])
             .set_file_name(name)
             .save_file()
     }
@@ -62,26 +74,30 @@ pub fn read(path: &Path) -> Result<Worksheet> {
     Worksheet::read(&text).with_context(|| format!("cannot open {}", path.display()))
 }
 
-/// Writes `worksheet` to the file at `path`: to a file beside it first, which then takes
-/// its place, so a failed write leaves the old file whole.
+/// Writes `worksheet` to the file at `path`.
 pub fn write(path: &Path, worksheet: &Worksheet) -> Result<()> {
+    write_data(path, worksheet.write().as_bytes())
+}
+
+/// Writes `data` to the file at `path`: to a file beside it first, which then takes its
+/// place, so a failed write leaves the old file whole.
+pub fn write_data(path: &Path, data: &[u8]) -> Result<()> {
     let mut temporary = path.as_os_str().to_owned();
     temporary.push(".saving");
     let temporary = PathBuf::from(temporary);
-    let written = std::fs::write(&temporary, worksheet.write())
-        .and_then(|()| std::fs::rename(&temporary, path));
+    let written = std::fs::write(&temporary, data).and_then(|()| std::fs::rename(&temporary, path));
     if written.is_err() {
         let _ = std::fs::remove_file(&temporary);
     }
     written.with_context(|| format!("cannot save {}", path.display()))
 }
 
-/// `path` with the worksheet extension, if it has none.
-pub fn with_extension(path: PathBuf) -> PathBuf {
+/// `path` with `extension`, if it has none.
+pub fn with_extension(path: PathBuf, extension: &str) -> PathBuf {
     if path.extension().is_some() {
         path
     } else {
-        path.with_extension(EXTENSION)
+        path.with_extension(extension)
     }
 }
 

@@ -8,6 +8,7 @@ A cross-platform worksheet calculator for everyday engineering and science calcu
 - Regions placed freely on a grid, and selected, aligned, distributed, and copied together
 - Space inserted and removed anywhere on the page with Return and Backspace, as in a word processor
 - PNG, JPEG, and SVG pictures, kept in the worksheet file
+- A4 or Letter pages with page breaks, exported as PDF
 
 The first start opens a tour of what MathGUI can do; Help → Interactive Tour brings it back.
 

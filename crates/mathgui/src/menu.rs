@@ -170,6 +170,9 @@ impl ContextMenu {
                 action(platform, Action::RemoveSpace),
                 Item::Separator,
                 action(platform, Action::InsertPicture),
+                Item::Separator,
+                action(platform, Action::InsertPageBreak),
+                action(platform, Action::RemovePageBreak),
             ],
         }
     }
@@ -218,6 +221,8 @@ pub fn menu_bar(platform: Platform) -> Vec<Menu> {
         a(Action::Close),
         a(Action::Save),
         a(Action::SaveAs),
+        Item::Separator,
+        a(Action::ExportPdf),
     ];
     if !mac {
         file.extend([
@@ -247,6 +252,7 @@ pub fn menu_bar(platform: Platform) -> Vec<Menu> {
             Item::Separator,
             a(Action::InsertSpace),
             a(Action::RemoveSpace),
+            a(Action::RemovePageBreak),
             Item::Separator,
             a(Action::EditGraphically),
             a(Action::EditAsText),
@@ -272,7 +278,7 @@ pub fn menu_bar(platform: Platform) -> Vec<Menu> {
     menus.push(Menu {
         title: "Insert",
         role: Role::Plain,
-        items: vec![a(Action::InsertPicture)],
+        items: vec![a(Action::InsertPicture), a(Action::InsertPageBreak)],
     });
     menus.push(Menu {
         title: "Arrange",

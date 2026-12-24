@@ -94,6 +94,10 @@ fn editing(platform: Platform) -> Vec<Row> {
             "Backspace at the insertion point",
         ),
         row("Remove Space Below", "Delete at the insertion point"),
+        row(
+            "Remove a Page Break",
+            "Backspace at the top of the page after it",
+        ),
         row("Edit a Region", "Click in it"),
         row("End a Region, Go On Below", "Return"),
         row("Break a Line in a Text Region", "Shift+Return"),

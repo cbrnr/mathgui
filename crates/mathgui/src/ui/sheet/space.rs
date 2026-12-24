@@ -1,25 +1,24 @@
 //! Inserting and removing space on the page, a line at a time: everything that begins at or
-//! below the insertion point's line moves down or up, across the page's whole width (see
-//! [`mathgui_core::space`]).
+//! below the insertion point's line, up to the next page break, moves down or up, across the
+//! page's whole width (see [`mathgui_core::space`] and [`mathgui_core::pages`]).
 //!
 //! At the insertion point Return inserts a line and Backspace removes one, both taking the
-//! insertion point along, and Delete removes one below it. The menus' commands also act
+//! insertion point along, and Delete removes one below it. At the top of a page after a page
+//! break, Backspace removes the break. The menus' commands also act
 //! where a region is edited or regions are selected, from the topmost of them, which moves
 //! too.
 
-use eframe::egui::{Pos2, Rect, vec2};
+use eframe::egui::{Pos2, vec2};
 use mathgui_core::space::{Block, room};
+use mathgui_core::worksheet::Worksheet;
 
 use super::selection::top;
-use super::{GRID, Sheet};
-
-/// The space a key press inserts or removes.
-const LINE: f32 = 3.0 * GRID;
+use super::{GRID, LINE, Sheet};
 
 impl Sheet {
     /// The line space is inserted or removed at: the insertion point's, or that of the
     /// region edited or the topmost one selected.
-    fn space_line(&self) -> Option<f32> {
+    pub(super) fn space_line(&self) -> Option<f32> {
         if let Some(point) = self.point {
             return Some(point.y);
         }
@@ -45,13 +44,15 @@ impl Sheet {
 
     /// Moves everything from the insertion point's line on up, and the insertion point with
     /// it: a line, or as far as there is room. Where the insertion point has none, removes
-    /// the space below it.
+    /// the space below it. At the top of a page after a page break, removes the break.
     pub fn remove_space(&mut self) {
         let Some(at) = self.space_line() else {
             return;
         };
         let by = self.space_above(at);
-        if by > 0.0 {
+        if self.after_break(at) {
+            self.remove_page_break();
+        } else if by > 0.0 {
             self.move_below(at, -by, self.point.map(|p| p - vec2(0.0, by)));
         } else {
             self.remove_space_below();
@@ -73,62 +74,58 @@ impl Sheet {
     /// How far what begins at or below the line `at` can move up, with the insertion point.
     fn space_above(&self, at: f32) -> f32 {
         let (mut moving, staying) = self.blocks(at);
-        // Low enough on the page still for a line of text.
-        let regions = &self.state.worksheet.regions;
-        let mut most = regions
+        // Low enough on the first page, or the one after the page break before, still for a
+        // line of text.
+        let worksheet = &self.state.worksheet;
+        let (lines, start) = (worksheet.below(at), worksheet.stretch_top(at));
+        let mut most = worksheet
+            .regions
             .iter()
-            .filter(|r| r.y >= at)
-            .map(|r| r.y - top(&r.content))
+            .filter(|r| lines.contains(&r.y))
+            .map(|r| r.y - top(&r.content) - start)
             .fold(LINE, f32::min);
         if let Some(point) = self.point {
-            let caret = self.caret_rect(point);
-            most = most.min(caret.top());
-            moving.push(Block {
-                left: caret.left(),
-                top: caret.top(),
-                right: caret.left() + 4.0 * GRID,
-                bottom: caret.bottom(),
-                y: point.y,
-            });
+            let caret = self.caret_block(point);
+            most = most.min(caret.top - start);
+            moving.push(caret);
         }
         room(&moving, &staying, most, GRID)
     }
 
-    /// The regions that move with space at the line `at`, and those that stay, as they are
-    /// drawn, results included.
-    fn blocks(&self, at: f32) -> (Vec<Block>, Vec<Block>) {
-        let regions = &self.state.worksheet.regions;
-        let extent = |id: u64| self.extents.iter().find(|(i, _)| *i == id);
-        regions
-            .iter()
-            .zip(&self.state.ids)
-            .map(|(region, &id)| {
-                // One not drawn yet is where it begins.
-                let rect = extent(id).map_or(
-                    Rect::from_pos(Pos2::new(region.x, region.y)),
-                    |(_, rect)| self.on_page(*rect),
-                );
-                Block {
-                    left: rect.left(),
-                    top: rect.top(),
-                    right: rect.right(),
-                    bottom: rect.bottom(),
-                    y: region.y,
-                }
-            })
-            .partition(|block| block.moves(at))
+    /// The insertion point's caret at `point` as space moves it, with room to type.
+    pub(super) fn caret_block(&self, point: Pos2) -> Block {
+        let caret = self.caret_rect(point);
+        Block {
+            left: caret.left(),
+            top: caret.top(),
+            right: caret.left() + 4.0 * GRID,
+            bottom: caret.bottom(),
+            y: point.y,
+        }
     }
 
-    /// Moves the regions that begin at or below the line `at` down by `by`, and the insertion
-    /// point to `point`. Undo takes both back.
+    /// The regions that move with space at the line `at`, and those before it, which stay.
+    fn blocks(&self, at: f32) -> (Vec<Block>, Vec<Block>) {
+        let moving = self.blocks_in(self.state.worksheet.below(at));
+        (moving, self.blocks_in(f32::NEG_INFINITY..at))
+    }
+
+    /// Moves the regions that begin at or below the line `at`, up to the next page break,
+    /// down by `by`, and the insertion point to `point`.
     fn move_below(&mut self, at: f32, by: f32, point: Option<Pos2>) {
+        let lines = self.point.zip(point).map(|(from, to)| (from.y, to.y));
+        self.change_pages(|worksheet| {
+            worksheet.move_below(at, by, lines);
+            point
+        });
+    }
+
+    /// Moves regions with `change`, which gives the insertion point's place after. Undo
+    /// takes both back.
+    pub(super) fn change_pages(&mut self, change: impl FnOnce(&mut Worksheet) -> Option<Pos2>) {
         self.state.point = None;
         let mut before = self.state.clone();
-        for region in &mut self.state.worksheet.regions {
-            if region.y >= at {
-                region.y += by;
-            }
-        }
+        let point = change(&mut self.state.worksheet);
         if self.state != before {
             before.point = self.point;
             self.state.point = point;

@@ -4,6 +4,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use mathgui_core::pages::PageSize;
 use mathgui_core::worksheet::{Content, FileError, Format, Picture, Region, Worksheet};
 use proptest::prelude::*;
 
@@ -173,6 +174,7 @@ fn a_picture_keeps_its_bytes_in_lines_of_base64() {
                 data: data.clone().into(),
             }),
         }],
+        ..Worksheet::default()
     };
     let text = worksheet.write();
     let mut lines = text.lines().skip(1);
@@ -196,6 +198,25 @@ fn a_picture_format_is_told_by_how_its_file_begins() {
     assert_eq!(Format::sniff(svg.as_bytes()), Some(Format::Svg));
     assert_eq!(Format::sniff(b"GIF89a"), None);
     assert_eq!(Format::sniff(b"x := 1"), None);
+}
+
+#[test]
+fn the_pages_come_before_the_regions() {
+    let text = "# mathgui 1\n@page letter\n@break 2\n@break 5\n@math 72,72\nx := 1\n";
+    let worksheet = read(text).expect("a worksheet");
+    assert_eq!(worksheet.page_size, PageSize::Letter);
+    // From 0 here, from 1 in the file.
+    assert_eq!(Vec::from_iter(worksheet.breaks.iter().copied()), [1, 4]);
+    assert_eq!(worksheet.write(), text);
+    for (line, message) in [
+        ("@page a3", "a3 is not a page size (a4 or letter)"),
+        ("@page", " is not a page size (a4 or letter)"),
+        ("@break 1", "1 is not a page after the first"),
+        ("@break 2 3", "3 has no meaning here"),
+    ] {
+        let error = read(&format!("# mathgui 1\n{line}\n")).expect_err(line);
+        assert_eq!((error.line, error.message.as_str()), (2, message));
+    }
 }
 
 /// Regions as the app makes them: a formula without spaces around it, a text without
@@ -227,9 +248,12 @@ fn regions() -> impl Strategy<Value = Region> {
 proptest! {
     #[test]
     fn written_worksheets_read_back_the_same(
-        regions in prop::collection::vec(regions(), 0..6)
+        regions in prop::collection::vec(regions(), 0..6),
+        breaks in prop::collection::btree_set(1usize..20, 0..4),
+        letter in any::<bool>(),
     ) {
-        let worksheet = Worksheet { regions };
+        let page_size = if letter { PageSize::Letter } else { PageSize::A4 };
+        let worksheet = Worksheet { page_size, breaks, regions };
         prop_assert_eq!(read(&worksheet.write()), Ok(worksheet));
     }
 }

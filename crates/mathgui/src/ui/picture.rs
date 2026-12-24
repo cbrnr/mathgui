@@ -78,7 +78,7 @@ fn natural_size(format: Format, data: &[u8]) -> Result<Vec2, String> {
     }
 }
 
-fn image_format(format: Format) -> image::ImageFormat {
+pub(crate) fn image_format(format: Format) -> image::ImageFormat {
     match format {
         Format::Jpeg => image::ImageFormat::Jpeg,
         Format::Png | Format::Svg => image::ImageFormat::Png,

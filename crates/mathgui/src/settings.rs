@@ -2,6 +2,7 @@
 
 use eframe::Storage;
 use eframe::egui;
+use mathgui_core::pages::PageSize;
 use mathgui_core::typeset::ImaginaryUnit;
 
 const THEME_KEY: &str = "mathgui.theme";
@@ -10,6 +11,7 @@ const FORMULA_MODE_KEY: &str = "mathgui.formula_mode";
 const PALETTE_KEY: &str = "mathgui.palette";
 const GRID_KEY: &str = "mathgui.grid";
 const IMAGINARY_KEY: &str = "mathgui.imaginary_unit";
+const PAGE_SIZE_KEY: &str = "mathgui.page_size";
 const MUTED_UNITS_KEY: &str = "mathgui.muted_units";
 
 /// How a formula is edited: graphically, as a tree of fractions, scripts and roots with a
@@ -117,6 +119,9 @@ pub struct Settings {
     /// Whether units are drawn in a muted color, set apart from names, in formulas edited
     /// either way and in results.
     pub muted_units: bool,
+    /// The size of new worksheets' pages. Each worksheet keeps its own in its file; the
+    /// Settings window shows that of the one open, and sets both.
+    pub page_size: PageSize,
 }
 
 impl Default for Settings {
@@ -129,6 +134,7 @@ impl Default for Settings {
             grid: false,
             imaginary: ImaginaryUnit::I,
             muted_units: true,
+            page_size: PageSize::default(),
         }
     }
 }
@@ -164,6 +170,9 @@ impl Settings {
             muted_units: get(MUTED_UNITS_KEY)
                 .and_then(|v| v.trim().parse().ok())
                 .unwrap_or(defaults.muted_units),
+            page_size: get(PAGE_SIZE_KEY)
+                .and_then(|v| PageSize::from_name(v.trim()))
+                .unwrap_or(defaults.page_size),
         }
     }
 
@@ -176,5 +185,6 @@ impl Settings {
         storage.set_string(GRID_KEY, self.grid.to_string());
         storage.set_string(IMAGINARY_KEY, self.imaginary.letter().to_string());
         storage.set_string(MUTED_UNITS_KEY, self.muted_units.to_string());
+        storage.set_string(PAGE_SIZE_KEY, self.page_size.name().to_owned());
     }
 }

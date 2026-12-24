@@ -15,11 +15,8 @@ use mathgui_core::worksheet::Content;
 
 use crate::menu::ContextMenu;
 
-use super::{Colors, GRID, PAGE, Sheet, State, editor_id, snap, text};
-
-/// The furthest right a region or the insertion point goes: the last line of the grid with
-/// room on the page after it.
-const RIGHT: f32 = ((PAGE.x - GRID) / GRID).floor() * GRID;
+use super::pages::right;
+use super::{Colors, GRID, Sheet, State, editor_id, snap, text};
 
 /// The arrow keys, and the step of the grid each goes.
 const ARROWS: [(Key, Vec2); 4] = [
@@ -49,13 +46,8 @@ pub(super) struct Dragging {
     before: State,
     /// The regions' places then, the one under the pointer first.
     from: Vec<(u64, Pos2)>,
-    /// Where the pointer was pressed, on the screen.
+    /// Where the pointer was pressed, on the page in points at 100 %.
     pressed: Pos2,
-}
-
-/// The insertion point moved by `step`, on the page.
-pub(super) fn step_point(point: Pos2, step: Vec2) -> Pos2 {
-    (point + step).clamp(Pos2::ZERO, pos2(RIGHT, f32::INFINITY))
 }
 
 /// The steps of the arrow keys pressed with `modifiers` this frame, taking the keys.
@@ -69,6 +61,12 @@ pub(super) fn arrow_steps(ctx: &egui::Context, modifiers: Modifiers) -> Vec2 {
 }
 
 impl Sheet {
+    /// The insertion point moved by `step`, on the page.
+    pub(super) fn step_point(&self, point: Pos2, step: Vec2) -> Pos2 {
+        let right = right(self.page_size());
+        (point + step).clamp(Pos2::ZERO, pos2(right, f32::INFINITY))
+    }
+
     /// The regions selected, by their indices, in order.
     pub fn selected(&self) -> Vec<usize> {
         let mut selected: Vec<usize> = self
@@ -212,8 +210,11 @@ impl Sheet {
                 keyboard: true,
             });
         }
-        if let Some(marquee) = self.marquee.as_mut().filter(|m| m.keyboard) {
-            marquee.to = step_point(marquee.to, step);
+        if let Some(marquee) = self.marquee.as_ref().filter(|m| m.keyboard) {
+            let to = self.step_point(marquee.to, step);
+            if let Some(marquee) = &mut self.marquee {
+                marquee.to = to;
+            }
             self.select_touched();
         }
     }
@@ -328,26 +329,17 @@ impl Sheet {
 
     /// Where region `id` was last drawn, on the page in points at 100 %.
     pub(super) fn page_rect(&self, id: u64) -> Option<Rect> {
-        let (_, rect) = self.drawn.iter().find(|(i, _)| *i == id)?;
-        Some(self.on_page(*rect))
-    }
-
-    /// A rectangle on the screen, on the page in points at 100 %.
-    pub(super) fn on_page(&self, rect: Rect) -> Rect {
-        Rect::from_min_max(
-            ((rect.min - self.page_at) / self.zoom).to_pos2(),
-            ((rect.max - self.page_at) / self.zoom).to_pos2(),
-        )
+        self.drawn(id).map(|drawn| drawn.on_page)
     }
 
     /// Selects with a drag of the page, `page`: the regions the rectangle from where it
     /// began to the pointer touches. Before the regions are drawn, by where they were.
     pub(super) fn drag_marquee(&mut self, page: &egui::Response, shift: bool) {
         let primary = egui::PointerButton::Primary;
-        let to_page = |at: Pos2| ((at - self.page_at) / self.zoom).to_pos2();
-        let pointer = page.interact_pointer_pos().map(to_page);
+        let pointer = page.interact_pointer_pos().map(|at| self.place_at(at));
         if page.drag_started_by(primary) {
-            let pressed = page.ctx.input(|i| i.pointer.press_origin()).map(to_page);
+            let pressed = page.ctx.input(|i| i.pointer.press_origin());
+            let pressed = pressed.map(|at| self.place_at(at));
             let kept = if shift {
                 self.selected.clone()
             } else {
@@ -438,6 +430,7 @@ impl Sheet {
                 from: self.places(&ids),
                 pressed: pressed
                     .or(handle.interact_pointer_pos())
+                    .map(|at| self.place_at(at))
                     .unwrap_or_default(),
             });
         }
@@ -449,7 +442,7 @@ impl Sheet {
             && let Some((_, at)) = dragging.from.first()
         {
             // By the grid step nearest to where the pointer takes the region dragged.
-            let by = snap(*at + (pointer - dragging.pressed) / self.zoom) - *at;
+            let by = snap(*at + (self.place_at(pointer) - dragging.pressed)) - *at;
             let to = moved(&self.state, &dragging.from, by);
             if self.places(&to.iter().map(|(id, _)| *id).collect::<Vec<_>>()) != to {
                 put(&mut self.state, &to);
@@ -482,12 +475,13 @@ pub(super) fn top(content: &Content) -> f32 {
 /// Where the regions at `from` are after moving by `by`, on the grid: all as far as the
 /// first of them to reach the page's edge.
 pub(super) fn moved(state: &State, from: &[(u64, Pos2)], by: Vec2) -> Vec<(u64, Pos2)> {
+    let right = right(state.worksheet.page_size);
     let (mut least, mut most) = (Vec2::splat(f32::NEG_INFINITY), f32::INFINITY);
     for (id, at) in from {
         if let Some(index) = state.ids.iter().position(|i| i == id) {
             let top = top(&state.worksheet.regions[index].content);
             least = least.max(vec2(-at.x, top - at.y));
-            most = most.min(RIGHT - at.x);
+            most = most.min(right - at.x);
         }
     }
     let by = vec2(by.x.min(most).max(least.x), by.y.max(least.y));

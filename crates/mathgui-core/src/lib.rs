@@ -1,6 +1,6 @@
 //! MathGUI's model without GUI: the math language (syntax tree, parser, printer, units,
 //! values, evaluator, built-in functions and backslash commands), the worksheet and its
-//! file format, undo and redo, and the editing tree of formulas with its caret, the
+//! file format, its pages, undo and redo, and the editing tree of formulas with its caret, the
 //! structural editor that changes it, formulas typeset as editing trees, and the Markdown
 //! subset of text regions.
 
@@ -12,6 +12,7 @@ pub mod editor;
 pub mod eval;
 pub mod history;
 pub mod markdown;
+pub mod pages;
 pub mod parse;
 pub mod parts;
 pub mod print;
