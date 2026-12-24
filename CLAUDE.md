@@ -41,6 +41,7 @@ PLAN.md                plan and decisions
 - The tour (`examples/demo.mgw`, embedded by `document::tour`) opens from Help → Interactive Tour as an unsaved worksheet without a file (`Pending::Tour`), and on the first start without a file (`App::open_first`; eframe's storage keeps that it was shown).
 - File → Recent Files (`menu::Item::RecentFiles`) lists the files last opened or saved (`recent::RecentFiles`, kept in eframe's storage); `MenuState::recent` names them, and the native menu refills its submenu when they change.
 - File dialogs go through `document::FileDialogs`, so tests answer them (`open`, `save`, `export`, `picture`).
+- On Windows wgpu draws with Direct 3D 12, not Vulkan, its own first choice (`app::avoid_vulkan_on_windows`): with some drivers Vulkan freezes the window for seconds at the start and at every resize. `WGPU_BACKEND` overrides it.
 
 ## Conventions
 

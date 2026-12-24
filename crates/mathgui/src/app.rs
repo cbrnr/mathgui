@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use eframe::egui::{self, Event, Ui};
+use eframe::egui_wgpu::{WgpuSetup, wgpu::Backends};
 use mathgui_core::pages::PageSize;
 use mathgui_core::worksheet::Worksheet;
 
@@ -1000,7 +1001,7 @@ pub fn run(path: Option<PathBuf>) -> Result<()> {
     #[cfg(target_os = "macos")]
     objc2_foundation::NSProcessInfo::processInfo()
         .setProcessName(objc2_foundation::ns_string!(APP_NAME));
-    let options = eframe::NativeOptions {
+    let mut options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(APP_NAME)
             .with_app_id("mathgui")
@@ -1012,6 +1013,7 @@ pub fn run(path: Option<PathBuf>) -> Result<()> {
             .with_title_shown(!cfg!(target_os = "macos")),
         ..Default::default()
     };
+    avoid_vulkan_on_windows(&mut options.wgpu_options.wgpu_setup);
     let creator: eframe::AppCreator<'static> = Box::new(move |cc| {
         let options = Options {
             settings: Settings::load(cc.storage),
@@ -1036,6 +1038,19 @@ pub fn run(path: Option<PathBuf>) -> Result<()> {
     });
     eframe::run_native(APP_NAME, options, creator)
         .map_err(|e| anyhow::anyhow!("cannot open a window: {e}"))
+}
+
+/// Has wgpu draw with Direct 3D 12 on Windows, or OpenGL without it, unless the environment
+/// variable `WGPU_BACKEND` names another. By default wgpu takes Vulkan first, whose swapchain
+/// some Windows drivers take seconds to create: at the start and at every step of a resize,
+/// while the window is frozen (<https://github.com/emilk/egui/issues/7718>).
+fn avoid_vulkan_on_windows(setup: &mut WgpuSetup) {
+    if cfg!(windows)
+        && Backends::from_env().is_none()
+        && let WgpuSetup::CreateNew(new) = setup
+    {
+        new.instance_descriptor.backends = Backends::DX12 | Backends::GL;
+    }
 }
 
 /// Under System, whether the system's appearance is dark as AppKit tells it; `None` under
