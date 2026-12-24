@@ -7,6 +7,7 @@ mod history;
 mod markdown;
 mod parts;
 mod rows;
+mod space;
 mod syntax;
 mod typeset;
 mod units;

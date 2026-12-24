@@ -16,6 +16,7 @@ pub mod parse;
 pub mod parts;
 pub mod print;
 pub mod rows;
+pub mod space;
 pub mod typeset;
 pub mod units;
 pub mod value;
