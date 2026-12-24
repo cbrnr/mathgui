@@ -136,7 +136,6 @@ const UNITS: &[(&str, &str)] = &[
     ("\u{B0}C", "Degree Celsius"),
     ("\u{B0}F", "Degree Fahrenheit"),
     ("\u{3A9}", "Ohm"),
-    ("\u{B5}", "Micro"),
 ];
 
 fn units() -> Vec<Entry> {
