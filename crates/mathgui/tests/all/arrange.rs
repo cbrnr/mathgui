@@ -15,7 +15,7 @@ use crate::ui::{
 };
 
 /// A window with a formula at each of the places, none selected.
-fn window_with(formulas: &[(f32, f32, &str)]) -> Harness<'static, App> {
+pub fn window_with(formulas: &[(f32, f32, &str)]) -> Harness<'static, App> {
     let mut harness = window_in(FormulaMode::Graphical);
     let regions: Vec<Region> = formulas.iter().map(|&(x, y, t)| math(x, y, t)).collect();
     let dir = crate::ui::scratch(&format!("arrange-{:?}", std::thread::current().id()));
@@ -28,17 +28,17 @@ fn window_with(formulas: &[(f32, f32, &str)]) -> Harness<'static, App> {
     harness
 }
 
-fn selected(harness: &Harness<'_, App>) -> Vec<usize> {
+pub fn selected(harness: &Harness<'_, App>) -> Vec<usize> {
     harness.state().sheet().selected()
 }
 
 /// The regions' places.
-fn places(harness: &Harness<'_, App>) -> Vec<(f32, f32)> {
+pub fn places(harness: &Harness<'_, App>) -> Vec<(f32, f32)> {
     regions(harness).iter().map(|r| (r.x, r.y)).collect()
 }
 
 /// On the edge of region `index`, left of its text.
-fn edge(harness: &Harness<'_, App>, index: usize) -> Pos2 {
+pub fn edge(harness: &Harness<'_, App>, index: usize) -> Pos2 {
     let rect = harness.state().sheet().region_rect(index).expect("drawn");
     rect.left_center() - vec2(2.0, 0.0)
 }
@@ -417,7 +417,7 @@ fn a_region_pasted_into_one_edited_gives_its_text() {
     }
 }
 
-fn right_click(harness: &mut Harness<'_, App>, at: Pos2) {
+pub fn right_click(harness: &mut Harness<'_, App>, at: Pos2) {
     for pressed in [true, false] {
         harness.event(Event::PointerMoved(at));
         harness.event(Event::PointerButton {

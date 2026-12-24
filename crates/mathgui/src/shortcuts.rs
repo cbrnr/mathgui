@@ -85,6 +85,15 @@ fn editing(platform: Platform) -> Vec<Row> {
         row("Move the Insertion Point", "Arrow keys"),
         row("Start a Formula", "Type at the insertion point"),
         row("Start a Text Region", "\" at the insertion point"),
+        row(
+            "Insert Space, Move All Below Down",
+            "Return at the insertion point",
+        ),
+        row(
+            "Remove Space, Move All Below Up",
+            "Backspace at the insertion point",
+        ),
+        row("Remove Space Below", "Delete at the insertion point"),
         row("Edit a Region", "Click in it"),
         row("End a Region, Go On Below", "Return"),
         row("Break a Line in a Text Region", "Shift+Return"),

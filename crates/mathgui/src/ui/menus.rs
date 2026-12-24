@@ -9,7 +9,7 @@ use eframe::egui::{
 
 use crate::action::Action;
 use crate::keymap::Platform;
-use crate::menu::{Item, RECENT_FILES, SystemItem, menu_bar, region_menu};
+use crate::menu::{ContextMenu, Item, RECENT_FILES, SystemItem, menu_bar};
 use crate::shortcuts::overview;
 use crate::ui::{Overlay, OverlayWindow, theme, window_title};
 
@@ -53,27 +53,27 @@ pub fn egui_menus(ui: &mut Ui, platform: Platform, state: &dyn MenuState) -> Opt
     clicked
 }
 
-/// The menu of the regions selected, opened at `open` if a right click asks for it this
-/// frame, and shown while it is open. Returns the action of a clicked item.
-pub fn region_popup(
+/// The menu a right click on the worksheet opens, at the place `open` has if one asks for it
+/// this frame, and shown while it is open. Returns the action of a clicked item.
+pub fn context_popup(
     ctx: &egui::Context,
-    open: Option<egui::Pos2>,
+    open: Option<(egui::Pos2, ContextMenu)>,
     platform: Platform,
     state: &dyn MenuState,
 ) -> Option<Action> {
-    let id = egui::Id::unique("mathgui region menu");
-    if let Some(at) = open {
-        ctx.data_mut(|d| d.insert_temp(id, at));
+    let id = egui::Id::unique("mathgui context menu");
+    if let Some(open) = open {
+        ctx.data_mut(|d| d.insert_temp(id, open));
         egui::Popup::open_id(ctx, id);
     }
-    let at = ctx.data(|d| d.get_temp::<egui::Pos2>(id))?;
+    let (at, menu) = ctx.data(|d| d.get_temp::<(egui::Pos2, ContextMenu)>(id))?;
     let mut clicked = None;
     egui::Popup::new(id, ctx.clone(), at, egui::LayerId::background())
         .kind(egui::PopupKind::Menu)
         .open_memory(None)
         .layout(Layout::top_down_justified(Align::Min))
         .style(egui::containers::menu::menu_style)
-        .show(|ui| menu_items(ui, &region_menu(platform), platform, state, &mut clicked));
+        .show(|ui| menu_items(ui, &menu.items(platform), platform, state, &mut clicked));
     clicked
 }
 

@@ -150,8 +150,32 @@ fn arrange_items(platform: Platform) -> Vec<Item> {
     ]
 }
 
-/// The menu a right click on a region opens.
-pub fn region_menu(platform: Platform) -> Vec<Item> {
+/// The menus a right click on the worksheet opens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ContextMenu {
+    /// On a region: for the regions selected.
+    Regions,
+    /// On the page's empty space: for the insertion point put there.
+    Page,
+}
+
+impl ContextMenu {
+    pub fn items(self, platform: Platform) -> Vec<Item> {
+        match self {
+            ContextMenu::Regions => region_items(platform),
+            ContextMenu::Page => vec![
+                action(platform, Action::Paste),
+                Item::Separator,
+                action(platform, Action::InsertSpace),
+                action(platform, Action::RemoveSpace),
+                Item::Separator,
+                action(platform, Action::InsertPicture),
+            ],
+        }
+    }
+}
+
+fn region_items(platform: Platform) -> Vec<Item> {
     let mut items = vec![
         action(platform, Action::Cut),
         action(platform, Action::Copy),
@@ -220,6 +244,9 @@ pub fn menu_bar(platform: Platform) -> Vec<Menu> {
             a(Action::Paste),
             a(Action::Duplicate),
             a(Action::SelectAll),
+            Item::Separator,
+            a(Action::InsertSpace),
+            a(Action::RemoveSpace),
             Item::Separator,
             a(Action::EditGraphically),
             a(Action::EditAsText),

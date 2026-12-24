@@ -13,6 +13,8 @@ use eframe::egui::{self, Color32, Event, Key, Modifiers, Pos2, Rect, Vec2, pos2,
 use mathgui_core::arrange::{Arrangement, Block, arrange};
 use mathgui_core::worksheet::Content;
 
+use crate::menu::ContextMenu;
+
 use super::{Colors, GRID, PAGE, Sheet, State, editor_id, snap, text};
 
 /// The furthest right a region or the insertion point goes: the last line of the grid with
@@ -282,12 +284,14 @@ impl Sheet {
             if !self.is_selected(id) {
                 self.select(id);
             }
-            self.menu = part.interact_pointer_pos();
+            self.menu = part
+                .interact_pointer_pos()
+                .map(|at| (at, ContextMenu::Regions));
         }
     }
 
-    /// Where a right click asks for the menu of the regions selected, once.
-    pub fn take_menu(&mut self) -> Option<Pos2> {
+    /// Which menu a right click asks for, and where, once.
+    pub fn take_menu(&mut self) -> Option<(Pos2, ContextMenu)> {
         self.menu.take()
     }
 
@@ -468,7 +472,7 @@ fn tint(active: Color32) -> Color32 {
 
 /// How far up a region with `content` goes: a formula's or text's baseline stays low enough
 /// for its line to be on the page.
-fn top(content: &Content) -> f32 {
+pub(super) fn top(content: &Content) -> f32 {
     match content {
         Content::Picture(_) => 0.0,
         Content::Math(_) | Content::Text(_) => 2.0 * GRID,

@@ -71,6 +71,7 @@ pub fn key_accelerator(chord: Chord) -> Option<KeyAccelerator> {
         EguiKey::PageDown => Some(Key::Named(NamedKey::PageDown)),
         EguiKey::Backspace => Some(Key::Named(NamedKey::Backspace)),
         EguiKey::Delete => Some(Key::Named(NamedKey::Delete)),
+        EguiKey::Enter => Some(Key::Named(NamedKey::Enter)),
         EguiKey::Escape => Some(Key::Named(NamedKey::Escape)),
         EguiKey::F10 => Some(Key::Named(NamedKey::F10)),
         EguiKey::Plus => character("+"),

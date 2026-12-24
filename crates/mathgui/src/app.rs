@@ -18,7 +18,7 @@ use crate::ui::Overlay;
 use crate::ui::dialogs::{Answer, notice, unsaved_question};
 use crate::ui::focus::Windows;
 use crate::ui::fonts::apply_fonts;
-use crate::ui::menus::{MenuState, about_window, egui_menu_bar, region_popup, shortcuts_window};
+use crate::ui::menus::{MenuState, about_window, context_popup, egui_menu_bar, shortcuts_window};
 use crate::ui::palette;
 use crate::ui::settings::settings_window;
 use crate::ui::sheet::{Sheet, ZOOMS};
@@ -480,6 +480,7 @@ impl App {
             active: self.sheet.active(),
             selected: self.sheet.selected().len(),
             editing: self.sheet.editing().is_some(),
+            space: self.sheet.can_space(),
             undo: self.sheet.can_undo(),
             redo: self.sheet.can_redo(),
             zoom: self.sheet.zoom(),
@@ -642,7 +643,7 @@ impl App {
             .frame(egui::Frame::central_panel(ui.style()).fill(theme::content_fill(ui.visuals())))
             .show(ui, |ui| self.sheet.show(ui, keys));
         let menu = self.sheet.take_menu();
-        if let Some(action) = region_popup(&ctx, menu, platform, &self.menu_state()) {
+        if let Some(action) = context_popup(&ctx, menu, platform, &self.menu_state()) {
             self.perform(&ctx, action);
         }
         if let Some(message) = self.sheet.take_notice() {
@@ -705,6 +706,8 @@ impl App {
             }
             Action::Duplicate => self.sheet.duplicate(),
             Action::SelectAll => self.sheet.select_all(ctx),
+            Action::InsertSpace => self.sheet.insert_space(),
+            Action::RemoveSpace => self.sheet.remove_space(),
             Action::Shortcuts => self.shortcuts_open = !self.shortcuts_open,
             Action::Tour => self.after_saving(ctx, Pending::Tour),
             Action::About => {
@@ -838,6 +841,8 @@ struct AppMenuState {
     selected: usize,
     /// Whether a region is edited.
     editing: bool,
+    /// Whether there is a place to insert or remove space at.
+    space: bool,
     undo: bool,
     redo: bool,
     zoom: f32,
@@ -865,6 +870,7 @@ impl MenuState for AppMenuState {
             Action::Cut | Action::Copy => !self.overlay && (self.selected > 0 || self.editing),
             Action::Duplicate => !self.overlay && self.selected > 0,
             Action::Paste | Action::SelectAll => !self.overlay,
+            Action::InsertSpace | Action::RemoveSpace => !self.overlay && self.space,
             Action::Arrange(how) => !self.overlay && self.selected >= how.least(),
             Action::ZoomIn => self.zoom < ZOOMS[ZOOMS.len() - 1] - 1e-3,
             Action::ZoomOut => self.zoom > ZOOMS[0] + 1e-3,

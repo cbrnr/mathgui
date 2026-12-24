@@ -26,6 +26,11 @@ pub enum Action {
     Duplicate,
     /// Selects all regions, or everything in the one edited.
     SelectAll,
+    /// Moves everything from the insertion point's line on, or from the region edited or
+    /// selected on, a line down.
+    InsertSpace,
+    /// Moves it a line up, as far as there is room.
+    RemoveSpace,
     /// Closes the active window over the worksheet.
     Close,
     Quit,
@@ -84,6 +89,8 @@ impl Action {
             Action::Paste => "Paste",
             Action::Duplicate => "Duplicate",
             Action::SelectAll => "Select All",
+            Action::InsertSpace => "Insert Space",
+            Action::RemoveSpace => "Remove Space",
             Action::Close => "Close Window",
             Action::Quit => "Quit",
             Action::Settings => "Settings…",

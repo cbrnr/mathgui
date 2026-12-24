@@ -14,7 +14,8 @@
 //! as a line of text, where what is typed begins; typing starts a math region at it, and `"`
 //! a text region. A click in a region puts the caret there.
 //! Return ends a region and puts the insertion point below it, past any region in the
-//! way; Shift+Return breaks a text region's line, and in a formula is Return too. Esc ends
+//! way; at the insertion point, Return, Backspace and Delete insert and remove space (see
+//! [`space`]). Shift+Return breaks a text region's line, and in a formula is Return too. Esc ends
 //! any region and selects it (see [`selection`]).
 //! A region left empty is removed. Dragging a region by its edge moves it, from one place
 //! on the grid to the next, and the others selected with it. A formula's or text's place is where its baseline begins,
@@ -26,6 +27,7 @@
 
 mod clipboard;
 mod selection;
+mod space;
 
 use std::collections::HashMap;
 
@@ -50,6 +52,7 @@ use mathgui_layout::{
 };
 
 use crate::calc::Calculator;
+use crate::menu::ContextMenu;
 use crate::settings::FormulaMode;
 use crate::ui::fonts::face_family;
 use crate::ui::palette::{Insert, Target};
@@ -96,6 +99,9 @@ struct State {
     worksheet: Worksheet,
     /// One per region, never used twice.
     ids: Vec<u64>,
+    /// Where the insertion point was, for a change of the page's space, which moves it too:
+    /// undo and redo put it back.
+    point: Option<Pos2>,
 }
 
 /// What a region shows after its text.
@@ -185,8 +191,8 @@ pub struct Sheet {
     selected: Vec<u64>,
     /// The rectangle being spanned to select regions.
     marquee: Option<Marquee>,
-    /// Where a right click on a region asks for its menu, on the screen.
-    menu: Option<Pos2>,
+    /// Where a right click asks for a menu, on the screen, and for which.
+    menu: Option<(Pos2, ContextMenu)>,
     /// The region to scroll to, one selected with the keyboard.
     reveal: Option<u64>,
     /// The picture being scaled by its corner (its id), the state before, and its size
@@ -203,6 +209,7 @@ impl Sheet {
             state: State {
                 worksheet: Worksheet::default(),
                 ids: Vec::new(),
+                point: None,
             },
             history: History::new(),
             calculator: Calculator::new(ctx),
@@ -259,7 +266,11 @@ impl Sheet {
         let ids = (0..worksheet.regions.len())
             .map(|_| self.new_id())
             .collect();
-        self.state = State { worksheet, ids };
+        self.state = State {
+            worksheet,
+            ids,
+            point: None,
+        };
         self.history.clear();
         self.point = None;
         self.editing = None;
@@ -655,6 +666,10 @@ impl Sheet {
     /// still there, the caret at the end of its text.
     fn restore(&mut self, ctx: &egui::Context, state: State) {
         self.state = state;
+        if self.point.is_some() && self.state.point.is_some() {
+            self.point = self.state.point;
+            self.reveal_point = true;
+        }
         self.dragging = None;
         self.scaling = None;
         self.marquee = None;
@@ -682,6 +697,7 @@ impl Sheet {
     /// Makes a change with `change`, which undo takes back, joining the last change of the
     /// same `group`.
     fn change(&mut self, group: Option<u64>, change: impl FnOnce(&mut State)) {
+        self.state.point = None;
         let before = self.state.clone();
         change(&mut self.state);
         if self.state != before {
@@ -810,6 +826,15 @@ impl Sheet {
                 self.clear_selection();
                 let ended = self.end_graphical();
                 self.ended.extend(ended);
+            }
+            // A right click puts it there too, and asks for its menu.
+            if response.secondary_clicked()
+                && let Some(at) = response.interact_pointer_pos()
+                && page.contains(at)
+            {
+                self.deselect(ui.ctx());
+                self.point = Some(self.point_at(((at - page.min) / zoom).to_pos2()));
+                self.menu = Some((at, ContextMenu::Page));
             }
             self.drawn.clear();
             self.extents.clear();
@@ -1705,7 +1730,7 @@ impl Sheet {
                                 editor.delete();
                                 changed = true;
                             }
-                            Key::Enter => returned = true,
+                            Key::Enter if !modifiers.command => returned = true,
                             Key::A if modifiers.command => editor.select_all(),
                             _ => return true,
                         }
@@ -1772,7 +1797,8 @@ impl Sheet {
     }
 
     /// The keys at the insertion point: typing starts a math region there, `"` a text
-    /// region; the arrow keys move the point.
+    /// region; the arrow keys move the point; Return, Backspace and Delete insert and remove
+    /// space.
     fn point_keys(&mut self, ctx: &egui::Context) {
         let Some(point) = self.point else {
             return;
@@ -1792,6 +1818,25 @@ impl Sheet {
             self.point = Some(step_point(point, step));
             self.reveal_point = true;
         }
+        // A button that has the keyboard takes Return.
+        let free = ctx.memory(|m| m.focused().is_none());
+        let (insert, remove, remove_below) = ctx.input_mut(|i| {
+            (
+                free && i.consume_key(egui::Modifiers::NONE, Key::Enter),
+                i.consume_key(egui::Modifiers::NONE, Key::Backspace),
+                i.consume_key(egui::Modifiers::NONE, Key::Delete),
+            )
+        });
+        if insert {
+            self.insert_space();
+        } else if remove {
+            self.remove_space();
+        } else if remove_below {
+            self.remove_space_below();
+        }
+        let Some(point) = self.point else {
+            return;
+        };
         if typed.is_empty() || typed.trim().is_empty() {
             return;
         }

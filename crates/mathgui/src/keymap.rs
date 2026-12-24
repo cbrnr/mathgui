@@ -118,6 +118,7 @@ impl Chord {
                 Key::Backspace => "⌫",
                 Key::Delete => "⌦",
                 Key::Escape => "⎋",
+                Key::Enter => "↩",
                 key => key.symbol_or_name(),
             });
         } else {
@@ -164,6 +165,8 @@ pub const BINDINGS: &[(Action, Chord)] = &[
     (Action::Paste, Chord::cmd(Key::V)),
     (Action::Duplicate, Chord::cmd(Key::D)),
     (Action::SelectAll, Chord::cmd(Key::A)),
+    (Action::InsertSpace, Chord::cmd(Key::Enter)),
+    (Action::RemoveSpace, Chord::shift_cmd(Key::Enter)),
     (Action::ToggleTextMode, Chord::cmd(Key::E)),
     (Action::Close, Chord::cmd(Key::W)),
     (Action::Quit, Chord::cmd(Key::Q)),
