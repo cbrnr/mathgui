@@ -12,6 +12,7 @@ use mathgui::action::Action;
 use mathgui::app::{App, Menus, Options, Pending};
 use mathgui::document::FileDialogs;
 use mathgui::keymap::Platform;
+use mathgui::recent::RecentFiles;
 use mathgui::settings::{FormulaMode, Settings};
 use mathgui::ui::Overlay;
 use mathgui::ui::sheet::Shown;
@@ -679,6 +680,106 @@ fn only_the_first_start_shows_the_tour() {
     harness.state_mut().open_first(None, Some(&storage));
     assert_eq!(regions(&harness), []);
     let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A worksheet file at `path` with one formula.
+fn worksheet_file(path: &std::path::Path, formula: &str) {
+    let sheet = Worksheet {
+        regions: vec![math(72.0, 72.0, formula)],
+    };
+    std::fs::create_dir_all(path.parent().expect("a folder")).expect("made");
+    std::fs::write(path, sheet.write()).expect("written");
+}
+
+#[test]
+fn the_recent_files_menu_opens_files_of_earlier_runs() {
+    let dir = scratch("recent");
+    let (a, b) = (dir.join("a.mgw"), dir.join("b.mgw"));
+    worksheet_file(&a, "a := 1");
+    worksheet_file(&b, "b := 2");
+    let mut storage = Memory::default();
+    let mut harness = window();
+    click_button(&mut harness, "File");
+    assert!(disabled(&harness, "Recent Files"));
+    press(&mut harness, Key::Escape);
+    harness.state_mut().open(&a);
+    harness.state_mut().open(&b);
+    eframe::App::save(harness.state_mut(), &mut storage);
+
+    let mut harness = window();
+    harness.state_mut().open_first(Some(&b), Some(&storage));
+    harness.run_steps(2);
+    // Changes are asked about first.
+    click_page(&mut harness, pos2(200.0, 200.0));
+    type_text(&mut harness, "c := 3");
+    press(&mut harness, Key::Enter);
+    click_button(&mut harness, "File");
+    click_button(&mut harness, "Recent Files");
+    click_button(&mut harness, "a.mgw");
+    assert_eq!(harness.state().question(), Some(&Pending::Open(a.clone())));
+    harness.get_by_label("Don't Save").click();
+    harness.run_steps(2);
+    assert_eq!(harness.state().path(), Some(a.as_path()));
+    assert_eq!(regions(&harness), [math(72.0, 72.0, "a := 1")]);
+
+    click_button(&mut harness, "File");
+    click_button(&mut harness, "Recent Files");
+    click_button(&mut harness, "Clear Recent Files");
+    click_button(&mut harness, "File");
+    assert!(disabled(&harness, "Recent Files"));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_recent_file_that_is_gone_leaves_the_menu() {
+    let dir = scratch("recent-gone");
+    let (a, b) = (dir.join("a.mgw"), dir.join("b.mgw"));
+    worksheet_file(&a, "a := 1");
+    worksheet_file(&b, "b := 2");
+    let mut harness = window();
+    harness.state_mut().open(&a);
+    harness.state_mut().open(&b);
+    std::fs::remove_file(&a).expect("removed");
+    let ctx = harness.ctx.clone();
+    harness.state_mut().perform(&ctx, Action::OpenRecent(1));
+    harness.run_steps(2);
+    assert!(harness.state().notice().is_some());
+    assert_eq!(harness.state().path(), Some(b.as_path()));
+    harness.get_by_label("OK").click();
+    harness.run_steps(2);
+    click_button(&mut harness, "File");
+    click_button(&mut harness, "Recent Files");
+    assert!(harness.query_by_label("b.mgw").is_some());
+    assert!(harness.query_by_label("a.mgw").is_none());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn recent_files_are_the_latest_first_each_once_told_apart_by_folder() {
+    let root = std::env::temp_dir();
+    let mut recent = RecentFiles::default();
+    for i in 0..20 {
+        recent.add(&root.join(format!("{i}.mgw")));
+    }
+    assert_eq!(recent.paths().len(), mathgui::recent::MOST);
+    assert_eq!(recent.labels()[..2], ["19.mgw", "18.mgw"]);
+    recent.add(&root.join("18.mgw"));
+    assert_eq!(recent.labels()[..3], ["18.mgw", "19.mgw", "17.mgw"]);
+    let folder = root.join("other");
+    recent.add(&folder.join("18.mgw"));
+    let labels = recent.labels();
+    assert_eq!(labels[0], format!("18.mgw — {}", folder.display()));
+    assert_eq!(
+        labels[1],
+        format!(
+            "18.mgw — {}",
+            root.join("18.mgw").parent().expect("a folder").display()
+        )
+    );
+    assert_eq!(labels[2], "19.mgw");
+    let mut storage = Memory::default();
+    recent.save(&mut storage);
+    assert_eq!(RecentFiles::load(Some(&storage)), recent);
 }
 
 #[test]

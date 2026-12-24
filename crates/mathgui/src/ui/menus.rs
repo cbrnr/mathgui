@@ -9,7 +9,7 @@ use eframe::egui::{
 
 use crate::action::Action;
 use crate::keymap::Platform;
-use crate::menu::{Item, SystemItem, menu_bar, region_menu};
+use crate::menu::{Item, RECENT_FILES, SystemItem, menu_bar, region_menu};
 use crate::shortcuts::overview;
 use crate::ui::{Overlay, OverlayWindow, theme, window_title};
 
@@ -21,6 +21,8 @@ pub trait MenuState {
     fn checked(&self, action: Action) -> Option<bool>;
     /// The worksheet's zoom, 1 at 100 %.
     fn zoom(&self) -> f32;
+    /// What the Recent Files menu calls its files, the latest first.
+    fn recent(&self) -> &[String];
 }
 
 /// The menu bar of `platform` drawn by egui. Returns the action of a clicked item.
@@ -121,6 +123,24 @@ fn menu_items(
             }
             Item::Submenu { title, items } => {
                 ui.menu_button(*title, |ui| menu_items(ui, items, platform, state, clicked));
+            }
+            Item::RecentFiles => {
+                let recent = state.recent();
+                ui.add_enabled_ui(!recent.is_empty(), |ui| {
+                    ui.menu_button(RECENT_FILES, |ui| {
+                        for (i, label) in recent.iter().enumerate() {
+                            if ui.button(label).clicked() {
+                                *clicked = Some(Action::OpenRecent(i));
+                                ui.close();
+                            }
+                        }
+                        ui.separator();
+                        if ui.button(Action::ClearRecent.label()).clicked() {
+                            *clicked = Some(Action::ClearRecent);
+                            ui.close();
+                        }
+                    });
+                });
             }
         }
     }

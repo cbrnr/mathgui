@@ -19,7 +19,8 @@ use muda::{
 
 use crate::action::Action;
 use crate::keymap::{Chord, Platform};
-use crate::menu::{Item, Role, SystemItem, menu_bar};
+use crate::menu::{Item, RECENT_FILES, Role, SystemItem, menu_bar};
+use crate::recent;
 use crate::settings::Theme;
 use crate::ui::menus::{ABOUT, COPYRIGHT, FONT_LICENSE, LICENSE, MenuState};
 
@@ -31,6 +32,9 @@ pub struct NativeMenu {
     menu: ManuallyDrop<Menu>,
     items: Vec<(Action, Entry)>,
     actions: HashMap<MenuId, Action>,
+    /// The Recent Files submenu, and the files it names.
+    recent: Submenu,
+    recent_shown: Vec<String>,
     events: Receiver<MenuId>,
     /// What each item showed at the last [`update`](Self::update).
     shown: HashMap<Action, (bool, Option<bool>)>,
@@ -118,9 +122,17 @@ impl NativeMenu {
         let credits = format!("{ABOUT}\n\n{LICENSE}\n{FONT_LICENSE}");
         let menu = Menu::new();
         let mut items = Vec::new();
+        let recent = Submenu::new(RECENT_FILES, false);
         for description in menu_bar(platform) {
             let submenu = Submenu::new(description.title, true);
-            append(&submenu, &description.items, platform, &mut items, &credits)?;
+            append(
+                &submenu,
+                &description.items,
+                platform,
+                &mut items,
+                &recent,
+                &credits,
+            )?;
             menu.append(&submenu)?;
             #[cfg(target_os = "macos")]
             match description.role {
@@ -133,12 +145,17 @@ impl NativeMenu {
         }
         let actions = items
             .iter()
-            .map(|(action, _)| (action_id(*action), *action))
+            .map(|(action, _)| *action)
+            .chain((0..recent::MOST).map(Action::OpenRecent))
+            .chain([Action::ClearRecent])
+            .map(|action| (action_id(action), action))
             .collect();
         Ok(NativeMenu {
             menu: ManuallyDrop::new(menu),
             items,
             actions,
+            recent,
+            recent_shown: Vec::new(),
             events,
             shown: HashMap::new(),
             #[cfg(windows)]
@@ -286,15 +303,47 @@ impl NativeMenu {
             }
             self.shown.insert(*action, now);
         }
+        if self.recent_shown != state.recent() {
+            self.recent_shown = state.recent().to_vec();
+            if let Err(error) = self.fill_recent() {
+                eprintln!("mathgui: cannot update the Recent Files menu: {error}");
+            }
+        }
+    }
+
+    /// Puts the files of `recent_shown` into the Recent Files submenu, in place of those there.
+    fn fill_recent(&self) -> muda::Result<()> {
+        while self.recent.remove_at(0).is_some() {}
+        for (i, label) in self.recent_shown.iter().enumerate() {
+            // A single & would mark the next letter as the item's key.
+            let text = label.replace('&', "&&");
+            let id = action_id(Action::OpenRecent(i));
+            self.recent
+                .append(&MenuItem::with_id(id, text, true, None))?;
+        }
+        if !self.recent_shown.is_empty() {
+            let clear = Action::ClearRecent;
+            self.recent.append(&PredefinedMenuItem::separator())?;
+            self.recent.append(&MenuItem::with_id(
+                action_id(clear),
+                clear.label(),
+                true,
+                None,
+            ))?;
+        }
+        self.recent.set_enabled(!self.recent_shown.is_empty());
+        Ok(())
     }
 }
 
-/// Appends `items` to `submenu`, and their action items to `entries`.
+/// Appends `items` to `submenu`, and their action items to `entries`; `recent` is the Recent
+/// Files submenu.
 fn append(
     submenu: &Submenu,
     items: &[Item],
     platform: Platform,
     entries: &mut Vec<(Action, Entry)>,
+    recent: &Submenu,
     credits: &str,
 ) -> muda::Result<()> {
     for item in items {
@@ -330,9 +379,10 @@ fn append(
             Item::Separator => submenu.append(&PredefinedMenuItem::separator())?,
             Item::Submenu { title, items } => {
                 let inner = Submenu::new(*title, true);
-                append(&inner, items, platform, entries, credits)?;
+                append(&inner, items, platform, entries, recent, credits)?;
                 submenu.append(&inner)?;
             }
+            Item::RecentFiles => submenu.append(recent)?,
         }
     }
     Ok(())

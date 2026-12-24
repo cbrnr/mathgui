@@ -65,7 +65,13 @@ pub enum Item {
         title: &'static str,
         items: Vec<Item>,
     },
+    /// The Recent Files submenu: the files `MenuState::recent` names, then Clear Recent
+    /// Files; disabled without any.
+    RecentFiles,
 }
+
+/// The title of [`Item::RecentFiles`].
+pub const RECENT_FILES: &str = "Recent Files";
 
 /// The items of `items` and of their submenus, depth first, without the submenus
 /// themselves.
@@ -183,6 +189,7 @@ pub fn menu_bar(platform: Platform) -> Vec<Menu> {
     let mut file = vec![
         a(Action::New),
         a(Action::Open),
+        Item::RecentFiles,
         Item::Separator,
         a(Action::Close),
         a(Action::Save),

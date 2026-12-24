@@ -35,6 +35,7 @@ PLAN.md                plan and decisions
 - Never call `Context::read_response` for the focused widget after the regions are shown: it runs egui's interaction again, which takes the focus from a field the pointer was released away from. Read `this_pass.widgets` instead (as `ui/focus.rs` does).
 - A picture region (`Content::Picture`) keeps its file's bytes unchanged in an `Arc<[u8]>` (undo snapshots and the calculator's copies share them), its size on the page and its format; the file holds them in Base64. `ui/picture.rs` reads a file's natural size (a PNG's or JPEG's resolution, an SVG's width and height) and keeps a texture per region: PNG and JPEG decoded once, SVG drawn with resvg again at each size shown. Pictures come from Insert → Picture…, `Event::PasteImage` (kept as PNG) and files dropped (`raw.dropped_files`); its corner scales it.
 - The tour (`examples/demo.mgw`, embedded by `document::tour`) opens from Help → Interactive Tour as an unsaved worksheet without a file (`Pending::Tour`), and on the first start without a file (`App::open_first`; eframe's storage keeps that it was shown).
+- File → Recent Files (`menu::Item::RecentFiles`) lists the files last opened or saved (`recent::RecentFiles`, kept in eframe's storage); `MenuState::recent` names them, and the native menu refills its submenu when they change.
 - File dialogs go through `document::FileDialogs`, so tests answer them (`open`, `save`, `picture`).
 
 ## Conventions

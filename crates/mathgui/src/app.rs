@@ -12,6 +12,7 @@ use crate::app_mode::AppMode;
 use crate::document::{self, FileDialogs, SystemDialogs};
 use crate::keymap::{Keymap, Platform};
 use crate::native_menu::NativeMenu;
+use crate::recent::RecentFiles;
 use crate::settings::{Settings, Theme};
 use crate::ui::Overlay;
 use crate::ui::dialogs::{Answer, notice, unsaved_question};
@@ -89,6 +90,8 @@ pub struct App {
     path: Option<PathBuf>,
     /// The worksheet as it was last opened or saved, to tell whether it changed since.
     saved: Worksheet,
+    /// The files last opened or saved, in this run or earlier ones.
+    recent: RecentFiles,
     dialogs: Box<dyn FileDialogs>,
     /// What waits for the answer to whether the changes should be saved first.
     question: Option<Pending>,
@@ -142,6 +145,7 @@ impl App {
             sheet: Sheet::new(ctx),
             path: None,
             saved: Worksheet::default(),
+            recent: RecentFiles::default(),
             dialogs: Box::new(SystemDialogs),
             question: None,
             notice: None,
@@ -263,16 +267,24 @@ impl App {
                 self.saved = worksheet.clone();
                 self.sheet.set_worksheet(worksheet);
                 self.path = Some(path.to_owned());
+                self.recent.add(path);
             }
-            Err(error) => self.notice = Some(format!("{error:#}")),
+            Err(error) => {
+                self.notice = Some(format!("{error:#}"));
+                // A file that is gone can't be opened again; one that can't be read now may be.
+                if matches!(path.try_exists(), Ok(false)) {
+                    self.recent.remove(path);
+                }
+            }
         }
     }
 
     /// Shows what the window starts with: the worksheet in the file at `path`, or without
     /// one the tour, if `storage` tells it was never shown. Without a storage to keep that
-    /// it was, the page is empty.
+    /// it was, the page is empty. The Recent Files menu gets the files `storage` keeps.
     pub fn open_first(&mut self, path: Option<&Path>, storage: Option<&dyn eframe::Storage>) {
         self.tour_shown = storage.is_none_or(|s| s.get_string(TOUR_SHOWN_KEY).is_some());
+        self.recent = RecentFiles::load(storage);
         match path {
             Some(path) => self.open(path),
             None if !self.tour_shown => self.open_tour(),
@@ -320,6 +332,7 @@ impl App {
         match document::write(&path, &worksheet) {
             Ok(()) => {
                 self.saved = worksheet;
+                self.recent.add(&path);
                 self.path = Some(path);
                 true
             }
@@ -470,6 +483,7 @@ impl App {
             undo: self.sheet.can_undo(),
             redo: self.sheet.can_redo(),
             zoom: self.sheet.zoom(),
+            recent: self.recent.labels(),
             text_mode: self.sheet.text_mode(),
             palette: self.options.settings.palette,
             grid: self.options.settings.grid,
@@ -666,6 +680,12 @@ impl App {
                     self.after_saving(ctx, Pending::Open(path));
                 }
             }
+            Action::OpenRecent(index) => {
+                if let Some(path) = self.recent.paths().get(index).cloned() {
+                    self.after_saving(ctx, Pending::Open(path));
+                }
+            }
+            Action::ClearRecent => self.recent.clear(),
             Action::Save => {
                 self.save();
             }
@@ -797,9 +817,10 @@ impl eframe::App for App {
         self.frame(ui);
     }
 
-    /// Keeps the settings, and whether the tour was shown, for the next run.
+    /// Keeps the settings, the recent files, and whether the tour was shown, for the next run.
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         self.options.settings.save(storage);
+        self.recent.save(storage);
         if self.tour_shown {
             storage.set_string(TOUR_SHOWN_KEY, true.to_string());
         }
@@ -820,6 +841,8 @@ struct AppMenuState {
     undo: bool,
     redo: bool,
     zoom: f32,
+    /// What the Recent Files menu calls its files.
+    recent: Vec<String>,
     /// Whether the formula edited is in text mode; `None` while none is edited.
     text_mode: Option<bool>,
     palette: bool,
@@ -835,6 +858,8 @@ impl MenuState for AppMenuState {
             Action::Close => self.overlay,
             Action::Deselect => self.overlay || self.active,
             Action::ShowMenu => self.menu_button,
+            Action::OpenRecent(index) => index < self.recent.len(),
+            Action::ClearRecent => !self.recent.is_empty(),
             Action::Undo => self.undo,
             Action::Redo => self.redo,
             Action::Cut | Action::Copy => !self.overlay && (self.selected > 0 || self.editing),
@@ -864,6 +889,10 @@ impl MenuState for AppMenuState {
 
     fn zoom(&self) -> f32 {
         self.zoom
+    }
+
+    fn recent(&self) -> &[String] {
+        &self.recent
     }
 }
 

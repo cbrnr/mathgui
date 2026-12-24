@@ -10,6 +10,10 @@ pub enum Action {
     /// Puts an empty worksheet in place of the one shown.
     New,
     Open,
+    /// Opens a file of the Recent Files menu, by its place there from 0.
+    OpenRecent(usize),
+    /// Empties the Recent Files menu.
+    ClearRecent,
     Save,
     SaveAs,
     Undo,
@@ -69,6 +73,8 @@ impl Action {
         match self {
             Action::New => "New",
             Action::Open => "Open…",
+            Action::OpenRecent(_) => "Open Recent File",
+            Action::ClearRecent => "Clear Recent Files",
             Action::Save => "Save",
             Action::SaveAs => "Save As…",
             Action::Undo => "Undo",
