@@ -1596,6 +1596,10 @@ fn screenshots() {
     let dir = std::path::PathBuf::from(dir);
     for (name, theme) in [("light", egui::Theme::Light), ("dark", egui::Theme::Dark)] {
         let mut harness = window_in(FormulaMode::Graphical);
+        // The caret shown whenever the picture is taken.
+        harness
+            .ctx
+            .all_styles_mut(|style| style.visuals.text_cursor.blink = false);
         type_formulas(
             &mut harness,
             &[

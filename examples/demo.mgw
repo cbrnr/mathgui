@@ -8,7 +8,7 @@ On Windows and Linux, press Ctrl where this tour says ⌘.
 @text 72,208
 ## 1  First steps
 @text 72,240
-1. Click an empty spot. A cross appears there.
+1. Click an empty spot. A caret appears there.
 2. Type `2+3/4=` and the result shows.
 3. Press Return to go on below.
 4. Type `"` first to write text instead.
@@ -189,6 +189,8 @@ an edge; Shift+click adds more. Then drag them,
 press the arrow keys, or use the Arrange menu.
 Try it on the right: select all three, then choose
 Align Left and Distribute Vertically.
+
+Return at the caret adds space, Backspace removes it.
 @text 456,2136
 First, select us.
 @text 496,2160
