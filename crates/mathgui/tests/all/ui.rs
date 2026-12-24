@@ -75,9 +75,11 @@ pub fn click(harness: &mut Harness<'_, App>, at: Pos2) {
     harness.run_steps(2);
 }
 
-/// Clicks the page at `at`, in points at 100 % from its left top corner.
+/// Clicks the page where the insertion point `at` (in points at 100 % from the page's left
+/// top corner, a baseline's left end) has its caret.
 pub fn click_page(harness: &mut Harness<'_, App>, at: Pos2) {
-    let at = harness.state().sheet().on_screen(at);
+    let sheet = harness.state().sheet();
+    let at = sheet.on_screen(sheet.caret_rect(at).center());
     click(harness, at);
 }
 
@@ -815,6 +817,42 @@ fn a_file_that_is_not_a_worksheet_is_not_opened() {
 }
 
 #[test]
+fn the_caret_goes_where_the_click_is_and_text_begins_at_it() {
+    let mut harness = window();
+    for at in [pos2(100.0, 100.0), pos2(203.0, 305.0), pos2(77.0, 211.0)] {
+        let screen = harness.state().sheet().on_screen(at);
+        click(&mut harness, screen);
+        let sheet = harness.state().sheet();
+        let caret = sheet.caret_rect(sheet.point().expect("a point"));
+        assert!((caret.center() - at).abs().max_elem() <= 4.0, "{caret:?}");
+        assert!(caret.height() > 12.0 && caret.height() < 24.0, "{caret:?}");
+        type_text(&mut harness, "\"Text");
+        press(&mut harness, Key::Escape);
+        let sheet = harness.state().sheet();
+        let index = sheet.worksheet().regions.len() - 1;
+        let text = sheet.region_rect(index).expect("drawn");
+        assert!((text.left_top() - sheet.on_screen(caret.min)).length() < 1.0);
+        press(&mut harness, Key::Escape);
+    }
+}
+
+#[test]
+fn the_insertion_point_stays_in_sight_as_keys_move_it() {
+    let mut harness = window();
+    click_page(&mut harness, pos2(72.0, 72.0));
+    for _ in 0..200 {
+        press(&mut harness, Key::ArrowDown);
+    }
+    harness.run_steps(10);
+    // On a second page now.
+    let sheet = harness.state().sheet();
+    let point = sheet.point().expect("a point");
+    assert_eq!(point.y, 72.0 + 200.0 * 8.0);
+    let y = sheet.on_screen(point).y;
+    assert!(y > 100.0 && y < 800.0, "{y}");
+}
+
+#[test]
 fn esc_takes_the_insertion_point_away() {
     let mut harness = window();
     click_page(&mut harness, pos2(100.0, 100.0));
@@ -1319,7 +1357,8 @@ fn a_picture_inserted_goes_at_the_insertion_point_at_its_natural_size() {
     let regions = regions(&harness);
     assert_eq!(
         (regions.len(), regions[0].x, regions[0].y),
-        (1, 200.0, 96.0)
+        // Its top at the caret's top, a line's ascent above the baseline.
+        (1, 200.0, 88.0)
     );
     let inserted = picture(&harness, 0);
     assert_eq!((inserted.width, inserted.height), (120.0, 60.0));
@@ -1381,7 +1420,7 @@ fn a_file_that_is_no_picture_is_not_inserted() {
 #[test]
 fn a_picture_is_selected_moved_and_removed() {
     let (mut harness, dir) = window_with_picture("select", "plot.png", &png(80, 40));
-    click_page(&mut harness, pos2(72.0, 72.0));
+    click_page(&mut harness, pos2(72.0, 80.0));
     insert_picture(&mut harness);
     press(&mut harness, Key::Escape);
     assert_eq!(harness.state().sheet().selected(), []);
@@ -1440,7 +1479,7 @@ fn drag_corner(harness: &mut Harness<'_, App>, by: egui::Vec2) {
 #[test]
 fn dragging_a_pictures_corner_scales_it() {
     let (mut harness, dir) = window_with_picture("scale", "plot.png", &png(100, 50));
-    click_page(&mut harness, pos2(72.0, 72.0));
+    click_page(&mut harness, pos2(72.0, 80.0));
     insert_picture(&mut harness);
     // Its proportions kept: the larger of the two scales wins.
     drag_corner(&mut harness, vec2(100.0, 10.0));
@@ -1472,7 +1511,7 @@ fn a_picture_pasted_goes_at_the_insertion_point_as_a_png() {
     harness.run_steps(2);
     assert_eq!(
         (regions(&harness)[0].x, regions(&harness)[0].y),
-        (160.0, 240.0)
+        (160.0, 232.0)
     );
     let pasted = picture(&harness, 0);
     assert_eq!(pasted.format, Format::Png);

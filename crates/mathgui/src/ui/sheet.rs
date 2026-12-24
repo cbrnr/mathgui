@@ -10,8 +10,9 @@
 //! start in the mode the settings give. A formula edited shows no result, only what was
 //! typed, so no computed number looks like a typed one; an error shows below it.
 //!
-//! A click on the page's empty space puts the insertion point there, a cross; typing starts
-//! a math region at it, and `"` a text region. A click in a region puts the caret there.
+//! A click on the page's empty space puts the insertion point there, a blinking caret as tall
+//! as a line of text, where what is typed begins; typing starts a math region at it, and `"`
+//! a text region. A click in a region puts the caret there.
 //! Return ends a region and puts the insertion point below it, past any region in the
 //! way; Shift+Return breaks a text region's line, and in a formula is Return too. Esc ends
 //! any region and selects it (see [`selection`]).
@@ -30,6 +31,7 @@ use std::collections::HashMap;
 
 use eframe::egui::text::{CCursor, CCursorRange};
 use eframe::egui::text_edit::TextEditState;
+use eframe::egui::text_selection::visuals::paint_text_cursor;
 use eframe::egui::{
     self, Color32, CursorIcon, Event, FontId, Id, Key, Pos2, Rect, Sense, Stroke, StrokeKind,
     TextEdit, Ui, Vec2, pos2, vec2,
@@ -107,6 +109,15 @@ pub enum Shown {
     Error(String),
 }
 
+/// Where the caret this module draws is; a text field draws its own.
+#[derive(Clone, Debug, PartialEq)]
+enum CaretPlace {
+    /// The insertion point, on the page.
+    Page(Pos2),
+    /// In the formula (its id) edited graphically.
+    Formula(u64, Caret),
+}
+
 pub struct Sheet {
     state: State,
     history: History<State>,
@@ -120,8 +131,13 @@ pub struct Sheet {
     imaginary: ImaginaryUnit,
     /// Whether units are drawn in [`Colors::unit`], apart from names.
     muted_units: bool,
-    /// Where typing starts a region, on the page in points at 100 %.
+    /// Where typing starts a region (the left end of its baseline), on the page in points at
+    /// 100 %.
     point: Option<Pos2>,
+    /// Whether to scroll to the insertion point, moved with the keyboard.
+    reveal_point: bool,
+    /// Where the caret was last drawn, and since when it is there: it blinks from then on.
+    caret: Option<(CaretPlace, f64)>,
     /// The region whose text has the keyboard (its id), and the group its typing is undone
     /// in.
     editing: Option<(u64, u64)>,
@@ -196,6 +212,8 @@ impl Sheet {
             imaginary: ImaginaryUnit::I,
             muted_units: true,
             point: None,
+            reveal_point: false,
+            caret: None,
             editing: None,
             group: 0,
             returned: None,
@@ -277,7 +295,9 @@ impl Sheet {
     /// Puts `picture` on the page as [`Sheet::insert_picture`] does, scaled down to fit the
     /// page's width from where it goes.
     fn place_picture(&mut self, ctx: &egui::Context, mut picture: Picture, at: Option<Pos2>) {
-        let at = at.or(self.point).unwrap_or_else(|| self.free_place());
+        let at = at
+            .or_else(|| self.point.map(|point| self.picture_place(point)))
+            .unwrap_or_else(|| self.free_place());
         let room = (PAGE.x - at.x - GRID).max(8.0 * GRID);
         if picture.width > room {
             picture.height *= room / picture.width;
@@ -294,6 +314,39 @@ impl Sheet {
             state.ids.push(id);
         });
         self.selected = vec![id];
+    }
+
+    /// The insertion point's caret at `point`, on the page in points at 100 %: a line of
+    /// text's height, `point` the left end of its baseline.
+    pub fn caret_rect(&self, point: Pos2) -> Rect {
+        let line = Typeset::text(&self.fonts, "x", self.imaginary);
+        let top = point.y - line.baseline();
+        Rect::from_min_size(pos2(point.x, top), vec2(0.0, line.size().y))
+    }
+
+    /// Where a picture put at the insertion point `point` goes: its top edge at the caret's
+    /// top, on the grid.
+    fn picture_place(&self, point: Pos2) -> Pos2 {
+        snap(pos2(point.x, self.caret_rect(point).top().max(0.0)))
+    }
+
+    /// The insertion point a click at `at` (on the page in points at 100 %) puts: the one
+    /// whose caret's middle is nearest to it.
+    fn point_at(&self, at: Pos2) -> Pos2 {
+        let baseline = at.y - self.caret_rect(Pos2::ZERO).center().y;
+        step_point(snap(pos2(at.x, baseline)), Vec2::ZERO)
+    }
+
+    /// Draws the caret in `rect` on the screen, blinking as a text field's; shown at once
+    /// where it moved to.
+    fn draw_caret(&mut self, ui: &Ui, rect: Rect, place: CaretPlace) {
+        let now = ui.input(|i| i.time);
+        let since = match &self.caret {
+            Some((last, since)) if *last == place => *since,
+            _ => now,
+        };
+        self.caret = Some((place, since));
+        paint_text_cursor(ui, ui.painter(), rect, now - since);
     }
 
     /// A place below every region, at the page's left; near its top on an empty page.
@@ -698,6 +751,9 @@ impl Sheet {
             .fold(0.0, f32::max);
         // A page more once regions come near the last one's end.
         let pages = ((bottom + PAGE.y / 4.0) / PAGE.y).ceil().max(1.0);
+        // And as many as the insertion point is on.
+        let caret_bottom = self.point.map_or(0.0, |p| self.caret_rect(p).bottom());
+        let pages = pages.max((caret_bottom / PAGE.y).ceil());
         let zoomed = if keys { self.wheel_zoom(ui) } else { None };
         let mut scroll_to = zoomed.or_else(|| self.pan(ui));
         if std::mem::take(&mut self.to_top) {
@@ -721,6 +777,8 @@ impl Sheet {
             );
             self.page_at = page.min;
             let colors = Colors::new(ui.ctx());
+            // The same caret in text fields, formulas and on the page.
+            ui.visuals_mut().text_cursor.stroke = Stroke::new(1.5, colors.ink);
             draw_page(ui.painter(), page, pages as usize, zoom, &colors);
             if self.grid {
                 draw_grid(ui.painter(), page, zoom, colors.grid);
@@ -746,7 +804,9 @@ impl Sheet {
                 && !(shift && !self.selected.is_empty())
                 && let Some(at) = response.interact_pointer_pos()
             {
-                self.point = on_page(at);
+                self.point = page
+                    .contains(at)
+                    .then(|| self.point_at(((at - page.min) / zoom).to_pos2()));
                 self.clear_selection();
                 let ended = self.end_graphical();
                 self.ended.extend(ended);
@@ -769,6 +829,7 @@ impl Sheet {
             // Once every region has its place this frame, to find room below.
             if let Some(index) = self.returned.take().and_then(|id| self.index(id)) {
                 self.point = Some(self.room_below(index));
+                self.reveal_point = true;
             }
             if let Some((id, caret)) = self.clicked.take() {
                 self.edit(ui.ctx(), id, caret);
@@ -778,8 +839,14 @@ impl Sheet {
                 self.remove_if_empty(id, group);
             }
             if let Some(point) = self.point {
-                draw_point(ui.painter(), self.on_screen(point), zoom, colors.point);
+                let caret = self.caret_rect(point);
+                let rect = Rect::from_min_max(self.on_screen(caret.min), self.on_screen(caret.max));
+                self.draw_caret(ui, rect, CaretPlace::Page(point));
+                if self.reveal_point {
+                    ui.scroll_to_rect(rect.expand(MARGIN), None);
+                }
             }
+            self.reveal_point = false;
             self.draw_marquee(ui.painter(), &colors);
             self.pictures.forget_unused();
             let dropped = ui.ctx().input(|i| {
@@ -1502,10 +1569,9 @@ impl Sheet {
         }
         laid.paint(ui.painter(), at, zoom, &inks);
         if let Some(stop) = formula.stop(editor.caret()) {
-            ui.painter().line_segment(
-                [point(stop.x, stop.top), point(stop.x, stop.bottom)],
-                Stroke::new(1.5, colors.ink),
-            );
+            let rect = Rect::from_min_max(point(stop.x, stop.top), point(stop.x, stop.bottom));
+            let place = CaretPlace::Formula(id, editor.caret().clone());
+            self.draw_caret(ui, rect, place);
         }
         if let Shown::Error(message) = &shown {
             ui.painter().text(
@@ -1668,7 +1734,7 @@ impl Sheet {
     /// line typed there, and further down past any region that would be in the way of it.
     fn room_below(&self, index: usize) -> Pos2 {
         // A line of text's height above its baseline.
-        let ascent = Typeset::text(&self.fonts, "", self.imaginary).baseline();
+        let ascent = -self.caret_rect(Pos2::ZERO).top();
         let on_page = |rect: Rect| self.on_page(rect).expand(EDGE);
         let below = |rect: Rect| ((rect.bottom() + GRID + ascent) / GRID).ceil() * GRID;
         let region = &self.state.worksheet.regions[index];
@@ -1724,6 +1790,7 @@ impl Sheet {
         let step = arrow_steps(ctx, egui::Modifiers::NONE);
         if step != Vec2::ZERO {
             self.point = Some(step_point(point, step));
+            self.reveal_point = true;
         }
         if typed.is_empty() || typed.trim().is_empty() {
             return;
@@ -2121,8 +2188,8 @@ fn snap(at: Pos2) -> Pos2 {
     pos2((at.x / GRID).round() * GRID, (at.y / GRID).round() * GRID)
 }
 
-/// The worksheet's colors: paper, its edge, the text, errors, links, the insertion point and
-/// the outlines of the region edited and the one under the mouse.
+/// The worksheet's colors: paper, its edge, the text, errors, links and the
+/// outlines of the region edited and the one under the mouse.
 struct Colors {
     paper: Color32,
     edge: Color32,
@@ -2131,7 +2198,6 @@ struct Colors {
     unit: Color32,
     error: Color32,
     link: Color32,
-    point: Color32,
     active: Color32,
     hover: Color32,
     grid: Color32,
@@ -2151,7 +2217,6 @@ impl Colors {
                 unit: Color32::from_gray(150),
                 error: Color32::from_rgb(255, 110, 100),
                 link: Color32::from_rgb(110, 170, 255),
-                point: Color32::from_rgb(255, 110, 100),
                 active: accent,
                 hover: Color32::from_gray(90),
                 grid: Color32::from_gray(40),
@@ -2164,7 +2229,6 @@ impl Colors {
                 unit: Color32::from_gray(100),
                 error: Color32::from_rgb(200, 30, 30),
                 link: Color32::from_rgb(20, 90, 200),
-                point: Color32::from_rgb(220, 40, 40),
                 active: accent,
                 hover: Color32::from_gray(190),
                 grid: Color32::from_gray(242),
@@ -2221,12 +2285,4 @@ fn draw_grid(painter: &egui::Painter, page: Rect, zoom: f32, color: Color32) {
         painter.hline(xs, y, stroke);
         y += step;
     }
-}
-
-/// The insertion point at `at`: a small cross.
-fn draw_point(painter: &egui::Painter, at: Pos2, zoom: f32, color: Color32) {
-    let arm = 5.0 * zoom;
-    let stroke = Stroke::new(1.5, color);
-    painter.line_segment([at - vec2(arm, 0.0), at + vec2(arm, 0.0)], stroke);
-    painter.line_segment([at - vec2(0.0, arm), at + vec2(0.0, arm)], stroke);
 }

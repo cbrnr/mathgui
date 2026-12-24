@@ -242,7 +242,7 @@ fn a_picture_is_selected_and_moved_with_the_formulas() {
     assert_eq!(selected(&harness), [0, 1]);
     let from = center(&harness, 1);
     drag(&mut harness, from, from + vec2(16.0, 8.0));
-    assert_eq!(places(&harness), [(88.0, 80.0), (216.0, 104.0)]);
+    assert_eq!(places(&harness), [(88.0, 80.0), (216.0, 96.0)]);
     let _ = std::fs::remove_dir_all(dir);
 }
 
