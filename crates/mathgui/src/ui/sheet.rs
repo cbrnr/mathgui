@@ -899,8 +899,9 @@ impl Sheet {
                     self.reveal = None;
                 }
             }
-            // Headers and footers count the pages by where the regions were.
-            if self.last_drawn() != last && !self.state.worksheet.headers.is_empty() {
+            // The pages, and their count in headers and footers, go by where the regions were.
+            let counted = self.last_drawn() == last || self.state.worksheet.headers.is_empty();
+            if !counted || self.count_pages() != self.pages {
                 ui.ctx().request_repaint();
             }
             // Once every region has its place this frame, to find room below.

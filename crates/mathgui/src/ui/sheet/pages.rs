@@ -37,17 +37,26 @@ impl Sheet {
         self.state.worksheet.page_size
     }
 
+    /// How many pages were last shown.
+    pub fn pages(&self) -> usize {
+        self.pages
+    }
+
     /// Gives the worksheet's pages another size.
     pub fn set_page_size(&mut self, size: PageSize) {
         self.change(None, |state| state.worksheet.set_page_size(size));
     }
 
-    /// How many pages are shown: one more once regions come near the last one's end, and as
-    /// many as the insertion point and page breaks need.
+    /// How many pages are shown: one more once the last one has no room for another line
+    /// below its regions as they were last drawn, and as many as the insertion point and page
+    /// breaks need.
     pub(super) fn count_pages(&self) -> usize {
         let worksheet = &self.state.worksheet;
-        let near = self.page_size().length() / 4.0;
-        let bottom = worksheet.regions.iter().map(|r| r.y).fold(0.0, f32::max);
+        // Where Return goes on on the next page (`room_below`).
+        let near = START + LINE;
+        let reached = self.drawn.iter().map(|drawn| drawn.extent.bottom());
+        let begun = worksheet.regions.iter().map(|r| r.y);
+        let bottom = begun.chain(reached).fold(0.0, f32::max);
         let point = self.point.map_or(0.0, |p| p.y);
         let last = worksheet.last_page();
         last.max(worksheet.page_of(bottom + near))

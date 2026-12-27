@@ -175,6 +175,52 @@ fn what_fits_on_the_page_before_goes_there_as_the_page_break_goes() {
 }
 
 #[test]
+fn a_page_is_added_once_the_last_one_is_full() {
+    let pages = |content: Content, y: f32| {
+        let sheet = Worksheet {
+            regions: vec![Region {
+                x: 72.0,
+                y,
+                content,
+            }],
+            ..Worksheet::default()
+        };
+        let dir = scratch("full-page");
+        let path = dir.join("sheet.mgw");
+        std::fs::write(&path, sheet.write()).expect("written");
+        let mut harness = window();
+        harness.state_mut().open(&path);
+        harness.run_steps(3);
+        let _ = std::fs::remove_dir_all(dir);
+        harness.state().sheet().pages()
+    };
+    let line = || Content::Text("x".into());
+    assert_eq!(pages(line(), PAGE - 160.0), 1);
+    assert_eq!(pages(line(), PAGE - 72.0), 2);
+    // One that begins further up, but reaches down to the end.
+    let picture = |height| {
+        Content::Picture(Picture {
+            width: 100.0,
+            height,
+            format: Format::Png,
+            data: png(20, 20).into(),
+        })
+    };
+    assert_eq!(pages(picture(400.0), 200.0), 1);
+    assert_eq!(pages(picture(850.0), 200.0), 2);
+}
+
+#[test]
+fn the_tour_shows_no_page_after_its_last() {
+    let mut harness = window();
+    perform(&mut harness, Action::Tour);
+    perform(&mut harness, Action::Zoom(50));
+    calculate(&mut harness);
+    let sheet = harness.state().sheet();
+    assert_eq!(sheet.pages(), sheet.worksheet().last_page() + 1);
+}
+
+#[test]
 fn return_goes_on_on_the_next_page_when_one_is_full() {
     let mut harness = window_with(&[(72.0, 1040.0, "a := 1")]);
     harness.key_press_modifiers(command(), Key::A);
