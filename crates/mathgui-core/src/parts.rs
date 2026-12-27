@@ -15,7 +15,7 @@
 use std::collections::HashMap;
 use std::ops::Range;
 
-use crate::commands::ANGLE;
+use crate::commands::{ANGLE, EACH_OVER, EACH_TIMES, TRANSPOSE};
 use crate::editor::Selection;
 use crate::rows::{Caret, CaseRows, Node, OTHERWISE, Row, Step};
 use crate::typeset::DEFINE;
@@ -91,6 +91,15 @@ pub(crate) fn word(c: char) -> bool {
     c.is_alphanumeric() || c == '.' || c == '_'
 }
 
+/// Whether `node` belongs to the operand before it: a script, an index, the sign of the
+/// transpose.
+pub(crate) fn follows_operand(node: &Node) -> bool {
+    matches!(
+        node,
+        Node::Sup(_) | Node::Sub(_) | Node::Index(_) | Node::Char(TRANSPOSE)
+    )
+}
+
 /// The level of the operator `c` between two operands; `None` for a character that is no
 /// operator.
 fn level(c: char) -> Option<Kind> {
@@ -99,7 +108,9 @@ fn level(c: char) -> Option<Kind> {
         '=' | '<' | '>' | '\u{2260}' | '\u{2264}' | '\u{2265}' => Some(Kind::Equation),
         ',' => Some(Kind::List),
         '+' | '-' | '\u{2212}' => Some(Kind::Sum),
-        '*' | '/' | '\u{B7}' | '\u{D7}' | '\u{F7}' | '\u{22C5}' => Some(Kind::Product),
+        '*' | '/' | '\u{B7}' | '\u{D7}' | '\u{F7}' | '\u{22C5}' | EACH_TIMES | EACH_OVER => {
+            Some(Kind::Product)
+        }
         ANGLE => Some(Kind::Polar),
         _ => None,
     }
@@ -113,7 +124,7 @@ fn tokens(row: &Row, condition: bool) -> Vec<Token> {
     let roles = unit_roles_in(row, condition);
     let units: Vec<bool> = roles.iter().map(Option::is_some).collect();
     let scripts = |mut i: usize| {
-        while i < nodes.len() && !units[i] && matches!(nodes[i], Node::Sup(_) | Node::Sub(_)) {
+        while i < nodes.len() && !units[i] && follows_operand(&nodes[i]) {
             i += 1;
         }
         i
@@ -159,12 +170,16 @@ fn tokens(row: &Row, condition: bool) -> Vec<Token> {
                 i += 1;
                 continue;
             }
-            Node::Char(_) => i += 1,
-            Node::Paren(_) | Node::Frac { .. } | Node::Sqrt(_) | Node::Cases(_) => {
+            Node::Char(_) => i = scripts(i + 1),
+            Node::Paren(_)
+            | Node::Frac { .. }
+            | Node::Sqrt(_)
+            | Node::Matrix(_)
+            | Node::Cases(_) => {
                 i = scripts(i + 1);
             }
             // Scripts with nothing before them to belong to are an operand of their own.
-            Node::Sup(_) | Node::Sub(_) => i = scripts(i).max(i + 1),
+            Node::Sup(_) | Node::Sub(_) | Node::Index(_) => i = scripts(i).max(i + 1),
         }
         tokens.push(Token::Operand(start, i));
     }
@@ -439,8 +454,9 @@ struct Read {
 struct Chars {
     /// The range of characters of each node of a row.
     nodes: HashMap<Vec<Step>, Vec<Range<usize>>>,
-    /// The range of characters of a case's rows, which say which of them holds the caret.
-    cases: HashMap<Vec<Step>, Range<usize>>,
+    /// The range of characters of the rows of cases and matrices, which say which of them
+    /// holds the caret.
+    several: HashMap<Vec<Step>, Range<usize>>,
 }
 
 /// Where a row read from text ends, besides the text's end.
@@ -454,11 +470,16 @@ enum End {
     Value,
     /// A case's condition: at `;` or `}`.
     Condition,
+    /// An index: at `]`.
+    Index,
+    /// An element of a matrix: at `,`, `;` or `]`.
+    Element,
 }
 
 impl Read {
     /// `text` as a tree: parentheses as [`Node::Paren`], a power as [`Node::Sup`] (`^2`,
-    /// `^-1`, `^(a+b)`), braces as [`Node::Cases`], `:=` as `≔`, `@` as `∠`, `<=` as `≤`,
+    /// `^-1`, `^(a+b)`), braces as [`Node::Cases`], brackets as [`Node::Matrix`] and
+    /// [`Node::Index`], `:=` as `≔`, `@` as `∠`, `<=` as `≤`,
     /// spaces left out but between words.
     fn new(text: &str) -> Read {
         let text: Vec<char> = text.chars().collect();
@@ -483,13 +504,13 @@ impl Read {
             });
             match inside {
                 Some((node, _)) => {
-                    // Of a case's rows, the last that begins before the caret.
+                    // Of several rows, the last that begins before the caret.
                     path.push(Step { node, child: 0 });
                     let last = path.len() - 1;
                     for child in 1.. {
                         let mut next = path.clone();
                         next[last].child = child;
-                        match self.chars.cases.get(&next) {
+                        match self.chars.several.get(&next) {
                             Some(range) if range.start <= at => path = next,
                             _ => break,
                         }
@@ -527,7 +548,7 @@ fn read_cases(text: &[char], at: &mut usize, path: &[Step], chars: &mut Chars) -
             path[last].child = child;
             let start = *at;
             let row = read_row(text, at, &path, end, chars);
-            chars.cases.insert(path.clone(), start..*at);
+            chars.several.insert(path.clone(), start..*at);
             row
         };
         let value = row(2 * cases.len(), End::Value, at);
@@ -542,6 +563,32 @@ fn read_cases(text: &[char], at: &mut usize, path: &[Step], chars: &mut Chars) -
         }
         if !more {
             return Node::Cases(cases);
+        }
+    }
+}
+
+/// The elements after the `[` before `text[*at]`, and their `]` if there is one.
+fn read_matrix(text: &[char], at: &mut usize, path: &[Step], chars: &mut Chars) -> Node {
+    let mut rows = vec![Vec::new()];
+    let mut path = path.to_vec();
+    let last = path.len() - 1;
+    loop {
+        let start = *at;
+        let element = read_row(text, at, &path, End::Element, chars);
+        chars.several.insert(path.clone(), start..*at);
+        path[last].child += 1;
+        if let Some(row) = rows.last_mut() {
+            row.push(element);
+        }
+        let sign = text.get(*at);
+        if sign == Some(&';') {
+            rows.push(Vec::new());
+        }
+        if *at < text.len() {
+            *at += 1;
+        }
+        if !matches!(sign, Some(',' | ';')) {
+            return Node::Matrix(rows);
         }
     }
 }
@@ -573,6 +620,8 @@ fn read_row(text: &[char], at: &mut usize, path: &[Step], end: End, chars: &mut 
             End::Text => false,
             End::Paren => c == ')',
             End::Value | End::Condition => matches!(c, ';' | '}'),
+            End::Index => c == ']',
+            End::Element => matches!(c, ',' | ';' | ']'),
         };
         let word_before = start > 0 && word(text[start - 1]);
         if ends
@@ -592,6 +641,22 @@ fn read_row(text: &[char], at: &mut usize, path: &[Step], end: End, chars: &mut 
             '{' => {
                 *at += 1;
                 read_cases(text, at, &child(&nodes), chars)
+            }
+            '[' if nodes.last().is_some_and(takes_index) => {
+                *at += 1;
+                let inner = read_row(text, at, &child(&nodes), End::Index, chars);
+                if text.get(*at) == Some(&']') {
+                    *at += 1;
+                }
+                Node::Index(inner)
+            }
+            '[' => {
+                *at += 1;
+                read_matrix(text, at, &child(&nodes), chars)
+            }
+            '.' if let Some(sign) = each_sign(text.get(*at + 1)) => {
+                *at += 2;
+                Node::Char(sign)
             }
             '<' | '>' | '!' if text.get(*at + 1) == Some(&'=') => {
                 *at += 2;
@@ -675,6 +740,24 @@ fn read_row(text: &[char], at: &mut usize, path: &[Step], end: End, chars: &mut 
     Row::new(nodes)
 }
 
+/// The one character for the operator that `c` makes after a `.`: `⊙` for `.*`, `⊘` for `./`.
+pub(crate) fn each_sign(c: Option<&char>) -> Option<char> {
+    match c? {
+        '*' | '\u{B7}' | '\u{D7}' | '\u{22C5}' => Some(EACH_TIMES),
+        '/' | '\u{F7}' => Some(EACH_OVER),
+        _ => None,
+    }
+}
+
+/// Whether brackets after `node` are an index, not a matrix.
+pub(crate) fn takes_index(node: &Node) -> bool {
+    match node {
+        Node::Char(c) => word(*c) || *c == TRANSPOSE,
+        Node::Sup(_) | Node::Cases(_) => false,
+        _ => true,
+    }
+}
+
 /// Where the number that starts at `text[start]` ends, as the parser reads it.
 fn number_end(text: &[char], start: usize) -> usize {
     let digits = |mut i: usize| {
@@ -684,7 +767,10 @@ fn number_end(text: &[char], start: usize) -> usize {
         i
     };
     let mut end = digits(start);
-    if text.get(end) == Some(&'.') {
+    if text.get(end) == Some(&'.')
+        && !matches!(text.get(end + 1), Some('^' | '('))
+        && each_sign(text.get(end + 1)).is_none()
+    {
         end = digits(end + 1);
     }
     if matches!(text.get(end), Some('e' | 'E')) {

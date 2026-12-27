@@ -17,7 +17,7 @@ fn last(lines: &[&str]) -> String {
     for line in lines {
         let statement = parse(line).unwrap_or_else(|e| panic!("{line}: {e}"));
         shown = match scope.run(&statement) {
-            Ok(Some(value)) => format(value, None),
+            Ok(Some(value)) => format(&value, None),
             Ok(None) => String::new(),
             Err(error) => error.to_string(),
         };

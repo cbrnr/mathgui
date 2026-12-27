@@ -21,7 +21,7 @@
 //!   at the caret, then the product, sum, equation or definition it is part of, by the
 //!   operators' precedence, then its whole row, then the structure around the row, and so on
 //!   up to the whole formula (see [`crate::parts`]). Shift with Down goes back.
-//! - Typing replaces the selection, but for `/`, `^`, `(`, `√` and `{`, which take it in.
+//! - Typing replaces the selection, but for `/`, `^`, `(`, `[`, `√` and `{`, which take it in.
 //! - `=` goes at the end of the formula, which it evaluates; after `≔` it is part of it.
 //! - `{` starts a piecewise definition: a case with its value and condition, and a last one
 //!   that holds otherwise; `;` goes to the next case, making one where there is none to
@@ -30,6 +30,10 @@
 //!   makes its case the last, and `and`, `or` and `not` join conditions. A word ends with
 //!   a Space or an operator. In a condition `=` compares, `<=`, `>=`
 //!   and `!=` become `≤`, `≥` and `≠`, and all of them leave fractions, roots and scripts.
+//! - `[` after an operand is the index of an element (`v[1]`), and elsewhere a matrix: `,`
+//!   goes to the next element of the row, making a column where there is none to fill, `;`
+//!   to the next row, and `]` leaves the brackets, dropping the rows and columns left empty
+//!   at the end. `.` before `*` and `/` makes them ⊙ and ⊘, for each element.
 //! - Backspace removes the character before the caret; at the start of a structure's row,
 //!   it takes the structure apart, keeping what it held (a fraction just made of `x` goes
 //!   back to `x`). Delete removes the character after the caret.
@@ -38,7 +42,7 @@
 //! drag selects from where it began to the pointer, in the row both are in or around; a
 //! double-click the operand under the pointer ([`Editor::select_operand`]).
 
-use crate::commands::{ANGLE, command};
+use crate::commands::{ANGLE, EACH_OVER, EACH_TIMES, command};
 use crate::parts::{self, Kind, Levels, word};
 use crate::rows::{CONDITION_WORDS, Caret, CaseRows, Node, OTHERWISE, Row, Step};
 use crate::typeset::DEFINE;
@@ -68,7 +72,7 @@ pub struct Selection {
 /// less tightly than a power, and Space.
 const LEAVES_SUP: &[char] = &[
     ' ', '+', '-', '\u{2212}', '*', '\u{B7}', '\u{D7}', '/', '\u{F7}', '=', ',', ':', DEFINE,
-    ANGLE, '@', '<', '>', '!', '\u{2260}', '\u{2264}', '\u{2265}',
+    ANGLE, '@', '<', '>', '!', '\u{2260}', '\u{2264}', '\u{2265}', EACH_TIMES, EACH_OVER,
 ];
 
 impl Editor {
@@ -210,7 +214,13 @@ impl Editor {
             return;
         }
         self.join(c);
+        if self.each_operator(c) {
+            return;
+        }
         match c {
+            ',' | ';' if self.element().is_some() => self.next_element(c == ';'),
+            '[' => self.brackets(),
+            ']' => self.close_brackets(),
             '{' => self.cases(),
             ';' if self.case().is_some() => self.next_case(),
             '}' => self.close_cases(),
@@ -268,6 +278,157 @@ impl Editor {
         c == ' '
     }
 
+    /// Makes the `.` before the caret and `c` the operator for each element they spell, ⊙ or
+    /// ⊘; whether they do.
+    fn each_operator(&mut self, c: char) -> bool {
+        let Some(sign) = parts::each_sign(Some(&c)) else {
+            return false;
+        };
+        let Some(at) = self.caret.offset.checked_sub(1) else {
+            return false;
+        };
+        if self.selection().is_some() || self.row().nodes[at] != Node::Char('.') {
+            return false;
+        }
+        if let Some(row) = self.row_mut() {
+            row.nodes.remove(at);
+        }
+        self.caret.offset = at;
+        self.insert(sign);
+        true
+    }
+
+    /// The matrix whose element the caret is in, perhaps in a fraction or a script of it:
+    /// how many steps of its path lead to the row that holds it.
+    fn element(&self) -> Option<usize> {
+        let path = &self.caret.path;
+        for depth in (0..path.len()).rev() {
+            match self
+                .root
+                .row_at(&path[..depth])?
+                .nodes
+                .get(path[depth].node)?
+            {
+                Node::Matrix(_) => return Some(depth),
+                Node::Frac { .. } | Node::Sup(_) | Node::Sub(_) => {}
+                _ => return None,
+            }
+        }
+        None
+    }
+
+    /// The rows of the matrix `depth` steps down the caret's path, to change.
+    fn matrix_mut(&mut self, depth: usize) -> Option<&mut Vec<Vec<Row>>> {
+        let node = self.caret.path[depth].node;
+        let row = self.root.row_at_mut(&self.caret.path[..depth])?;
+        match row.nodes.get_mut(node)? {
+            Node::Matrix(rows) => Some(rows),
+            _ => None,
+        }
+    }
+
+    /// The index of an element after an operand, else a matrix, whose first element takes
+    /// the selection.
+    fn brackets(&mut self) {
+        let selected = self.selection().is_some();
+        if !selected {
+            self.leave_scripts('[');
+        }
+        let before = self.caret.offset.checked_sub(1);
+        let index = !selected && before.is_some_and(|i| parts::takes_index(&self.row().nodes[i]));
+        self.around(if index {
+            Node::Index
+        } else {
+            |element| Node::Matrix(vec![vec![element]])
+        });
+    }
+
+    /// Goes to the next element of the matrix: in the row, or the first of the next row if
+    /// `down`. Where that is filled already, or there is none, a new column or row is made.
+    fn next_element(&mut self, down: bool) {
+        let Some(depth) = self.element() else {
+            return;
+        };
+        let child = self.caret.path[depth].child;
+        let Some(rows) = self.matrix_mut(depth) else {
+            return;
+        };
+        let columns = rows[0].len();
+        let (row, column) = (child / columns, child % columns);
+        let next = if down {
+            if rows
+                .get(row + 1)
+                .is_none_or(|next| next.iter().any(|e| !e.is_empty()))
+            {
+                rows.insert(row + 1, vec![Row::default(); columns]);
+            }
+            (row + 1) * columns
+        } else {
+            if rows[row].get(column + 1).is_none_or(|e| !e.is_empty()) {
+                for row in rows.iter_mut() {
+                    row.insert(column + 1, Row::default());
+                }
+            }
+            row * rows[0].len() + column + 1
+        };
+        self.enter_child(depth, next, false);
+    }
+
+    /// Leaves the innermost brackets the caret is in, the caret after them; a matrix without
+    /// the rows and columns at its end that nothing was typed into.
+    fn close_brackets(&mut self) {
+        let path = &self.caret.path;
+        let Some(depth) = (0..path.len()).rev().find(|&depth| {
+            let row = self.root.row_at(&path[..depth]);
+            matches!(
+                row.and_then(|r| r.nodes.get(path[depth].node)),
+                Some(Node::Matrix(_) | Node::Index(_))
+            )
+        }) else {
+            return;
+        };
+        if let Some(rows) = self.matrix_mut(depth) {
+            while rows.len() > 1 && rows.last().is_some_and(|r| r.iter().all(Row::is_empty)) {
+                rows.pop();
+            }
+            while rows[0].len() > 1 && rows.iter().all(|r| r.last().is_some_and(Row::is_empty)) {
+                rows.iter_mut().for_each(|r| {
+                    r.pop();
+                });
+            }
+        }
+        self.anchor = None;
+        self.caret.offset = self.caret.path[depth].node + 1;
+        self.caret.path.truncate(depth);
+    }
+
+    /// Takes out the column or the row of the matrix `depth` steps down the caret's path
+    /// whose first element the caret is in, if nothing was typed into it; whether it did.
+    fn remove_blank_elements(&mut self, depth: usize) -> bool {
+        let child = self.caret.path[depth].child;
+        let Some(rows) = self.matrix_mut(depth) else {
+            return false;
+        };
+        if rows.iter().flatten().all(Row::is_empty) {
+            return false;
+        }
+        let columns = rows[0].len();
+        let (row, column) = (child / columns, child % columns);
+        let before = if columns > 1 && rows.iter().all(|r| r[column].is_empty()) {
+            for row in rows.iter_mut() {
+                row.remove(column);
+            }
+            (row * (columns - 1) + column).checked_sub(1)
+        } else if rows.len() > 1 && column == 0 && rows[row].iter().all(Row::is_empty) {
+            rows.remove(row);
+            (row * columns).checked_sub(1)
+        } else {
+            return false;
+        };
+        self.enter_child(depth, before.unwrap_or(0), before.is_some());
+        true
+    }
+
     /// The innermost piecewise definition the caret is in: how many steps of its path lead
     /// to the row that holds it.
     fn case(&self) -> Option<usize> {
@@ -297,9 +458,9 @@ impl Editor {
         }
     }
 
-    /// Puts the caret into row `child` of the piecewise definition `depth` steps down its
+    /// Puts the caret into row `child` of the structure `depth` steps down its
     /// path: at the row's end if `end`, else at its start.
-    fn enter_case(&mut self, depth: usize, child: usize, end: bool) {
+    fn enter_child(&mut self, depth: usize, child: usize, end: bool) {
         self.anchor = None;
         self.caret.path.truncate(depth + 1);
         self.caret.path[depth].child = child;
@@ -379,7 +540,7 @@ impl Editor {
                     case.condition = Row::default();
                 }
             }
-            self.enter_case(depth, child, written == OTHERWISE);
+            self.enter_child(depth, child, written == OTHERWISE);
         } else {
             self.put(Row::chars(&format!(" {written} ")).nodes);
         }
@@ -433,8 +594,8 @@ impl Editor {
     /// Takes out the space before the caret where `c` goes on with the operand before it: an
     /// operator, or the end of a structure. After a word that joins conditions it stays.
     fn join(&mut self, c: char) {
-        let goes_on =
-            LEAVES_SUP.contains(&c) && c != ' ' || matches!(c, '^' | '_' | ')' | ';' | '}');
+        let goes_on = LEAVES_SUP.contains(&c) && c != ' '
+            || matches!(c, '^' | '_' | ')' | '[' | ']' | ';' | '}');
         let Some(at) = self.caret.offset.checked_sub(1) else {
             return;
         };
@@ -527,7 +688,7 @@ impl Editor {
         if next == index || cases.get(next).is_none_or(|case| !case.value.is_empty()) {
             cases.insert(next, CaseRows::default());
         }
-        self.enter_case(depth, 2 * next, false);
+        self.enter_child(depth, 2 * next, false);
     }
 
     /// Leaves the innermost piecewise definition the caret is in, the caret after it, and
@@ -872,6 +1033,9 @@ impl Editor {
             return;
         };
         let parent = self.caret.path[..self.caret.path.len() - 1].to_vec();
+        if self.remove_blank_elements(parent.len()) {
+            return;
+        }
         let Some(node) = self
             .root
             .row_at(&parent)
@@ -888,8 +1052,8 @@ impl Editor {
                     cases.remove(index);
                 }
                 match (2 * index).checked_sub(1) {
-                    Some(before) => self.enter_case(depth, before, true),
-                    None => self.enter_case(depth, 0, false),
+                    Some(before) => self.enter_child(depth, before, true),
+                    None => self.enter_child(depth, 0, false),
                 }
                 return;
             }
@@ -910,9 +1074,16 @@ impl Editor {
                 }
                 _ => None,
             },
-            Node::Sup(row) | Node::Sub(row) | Node::Sqrt(row) | Node::Paren(row) => {
-                Some((row.nodes.clone(), 0))
-            }
+            Node::Sup(row)
+            | Node::Sub(row)
+            | Node::Sqrt(row)
+            | Node::Paren(row)
+            | Node::Index(row) => Some((row.nodes.clone(), 0)),
+            Node::Matrix(_) if all_empty(node) => Some((Vec::new(), 0)),
+            Node::Matrix(rows) => match &rows[..] {
+                [row] if row.len() == 1 => Some((row[0].nodes.clone(), 0)),
+                _ => None,
+            },
         };
         match kept {
             Some((nodes, caret)) => {
@@ -995,7 +1166,7 @@ fn polar_start(row: &Row, end: usize) -> Option<usize> {
 fn operand_start(row: &Row, end: usize) -> usize {
     let nodes = &row.nodes;
     let mut i = end;
-    while i > 0 && matches!(nodes[i - 1], Node::Sup(_) | Node::Sub(_)) {
+    while i > 0 && parts::follows_operand(&nodes[i - 1]) {
         i -= 1;
     }
     match i.checked_sub(1).map(|j| &nodes[j]) {
@@ -1010,7 +1181,7 @@ fn operand_start(row: &Row, end: usize) -> usize {
                 i -= 1;
             }
         }
-        Some(Node::Frac { .. } | Node::Sqrt(_) | Node::Cases(_)) => i -= 1,
+        Some(Node::Frac { .. } | Node::Sqrt(_) | Node::Matrix(_) | Node::Cases(_)) => i -= 1,
         _ => {}
     }
     // A unit after its number is an operand of its own: `5m/s` is 5 m/s.

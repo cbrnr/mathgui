@@ -1291,6 +1291,41 @@ fn a_piecewise_definition_is_typed_as_a_tree() {
 }
 
 #[test]
+fn a_matrix_is_typed_in_both_modes_and_its_product_shown() {
+    for mode in [FormulaMode::Text, FormulaMode::Graphical] {
+        let mut harness = window_in(mode);
+        click_page(&mut harness, pos2(72.0, 72.0));
+        for key in "A := [1, 2; 3, 4]".chars() {
+            type_text(&mut harness, &key.to_string());
+        }
+        press(&mut harness, Key::Enter);
+        type_text(&mut harness, "A*[1;1]=");
+        press(&mut harness, Key::Escape);
+        calculate(&mut harness);
+        let region = &regions(&harness)[0];
+        assert_eq!(region.content, Content::Math("A := [1, 2; 3, 4]".into()));
+        assert_eq!(
+            harness.state().sheet().shown(1),
+            Shown::Value("[3; 7]".into())
+        );
+    }
+}
+
+#[test]
+fn the_palette_makes_a_matrix_and_its_transpose() {
+    let mut harness = window_with_palette(FormulaMode::Graphical);
+    click_page(&mut harness, pos2(72.0, 72.0));
+    click_button(
+        &mut harness,
+        "Vector or matrix (, across, ; down), or an index",
+    );
+    type_text(&mut harness, "1,2]");
+    click_button(&mut harness, "Transpose");
+    type_text(&mut harness, "=");
+    assert_eq!(regions(&harness), [math(72.0, 72.0, "transpose([1, 2]) =")]);
+}
+
+#[test]
 fn the_palette_inserts_cases_into_a_formula_edited_as_text() {
     let mut harness = window_with_palette(FormulaMode::Text);
     click_page(&mut harness, pos2(72.0, 72.0));

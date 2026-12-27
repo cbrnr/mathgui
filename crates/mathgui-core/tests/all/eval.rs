@@ -13,8 +13,8 @@ fn run(lines: &[&str]) -> Vec<String> {
             let statement = parse(line).unwrap_or_else(|e| panic!("{line}: {e}"));
             match scope.run(&statement) {
                 Ok(Some(value)) => match statement.form() {
-                    Some(form) => format_as(value, form),
-                    None => format(value, None),
+                    Some(form) => format_as(&value, form),
+                    None => format(&value, None),
                 },
                 Ok(None) => "ok".into(),
                 Err(error) => format!("error: {error}"),

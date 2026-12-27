@@ -1,32 +1,76 @@
 //! Values: complex numbers, exactly real where everything that made them was, with a
-//! dimension, and their text in results.
+//! dimension, and matrices of them; and their text in results.
 
 use num_complex::Complex64;
 
 use crate::ast::{Form, Unit};
 use crate::commands::ANGLE;
+use crate::matrix::Matrix;
 use crate::units::{self, Dim};
 
-/// A value: a number, real or complex, in SI units of its dimension (5 km is 5000 with
-/// the dimension of a length).
+/// A number, real or complex, in SI units of its dimension (5 km is 5000 with the dimension
+/// of a length).
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Value {
+pub struct Scalar {
     pub number: Complex64,
     pub dim: Dim,
 }
 
-impl Value {
+impl Scalar {
     /// A number without dimension.
-    pub fn number(number: Complex64) -> Value {
-        Value {
+    pub fn number(number: Complex64) -> Scalar {
+        Scalar {
             number,
             dim: Dim::NONE,
         }
     }
 
     /// A real number without dimension.
-    pub fn real(x: f64) -> Value {
-        Value::number(Complex64::from(x))
+    pub fn real(x: f64) -> Scalar {
+        Scalar::number(Complex64::from(x))
+    }
+
+    /// Whether it is 0 without a unit, which fits any unit in a matrix.
+    pub fn is_plain_zero(self) -> bool {
+        self.number == Complex64::from(0.0) && self.dim.is_none()
+    }
+}
+
+/// A value: a number, or a matrix of more than one.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Value {
+    Scalar(Scalar),
+    Matrix(Matrix),
+}
+
+impl Value {
+    /// Its elements: a number is its only one.
+    pub fn elements(&self) -> &[Scalar] {
+        match self {
+            Value::Scalar(scalar) => std::slice::from_ref(scalar),
+            Value::Matrix(matrix) => matrix.elements(),
+        }
+    }
+
+    /// The dimension all its elements have but plain zeros, if they have one.
+    pub fn dim(&self) -> Option<Dim> {
+        let mut dims = self.elements().iter().filter(|e| !e.is_plain_zero());
+        let dim = dims.next().map_or(Dim::NONE, |e| e.dim);
+        dims.all(|e| e.dim == dim).then_some(dim)
+    }
+
+    /// What messages call it: "a number", "a column vector of 3".
+    pub fn describe(&self) -> String {
+        match self {
+            Value::Scalar(_) => "a number".into(),
+            Value::Matrix(matrix) => matrix.describe(),
+        }
+    }
+}
+
+impl From<Scalar> for Value {
+    fn from(scalar: Scalar) -> Value {
+        Value::Scalar(scalar)
     }
 }
 
@@ -35,14 +79,16 @@ const DIGITS: i32 = 6;
 
 /// `value` as a result shows it: its number in `unit`, or else in the unit
 /// [`units::default_unit`] gives, then the unit (`9.81 m/s^2`, `(3 - 4i) Ω`). A `unit`
-/// whose dimension isn't `value`'s is left out. See [`format_number`].
-pub fn format(value: Value, unit: Option<&Unit>) -> String {
+/// whose dimension isn't `value`'s is left out. A matrix has its elements in brackets, the
+/// unit after them if they share it (`[1, 2; 3, 4] N`), else each its own. See
+/// [`format_number`].
+pub fn format(value: &Value, unit: Option<&Unit>) -> String {
     format_with(value, unit, format_number)
 }
 
 /// `value` as a statement that asks for `form` shows it: as [`format`] does, or in polar
 /// form (`138.838∠-43.927° Ω`, see [`format_polar`]).
-pub fn format_as(value: Value, form: &Form) -> String {
+pub fn format_as(value: &Value, form: &Form) -> String {
     let number = if form.polar {
         format_polar
     } else {
@@ -51,34 +97,54 @@ pub fn format_as(value: Value, form: &Form) -> String {
     format_with(value, form.unit.as_ref(), number)
 }
 
-/// `value` in `unit` as [`format`] shows it, its number written by `write`.
-fn format_with(value: Value, unit: Option<&Unit>, write: fn(Complex64) -> String) -> String {
-    let unit = match unit {
-        Some(unit) => units::scale(unit)
-            .filter(|s| s.dim == value.dim)
-            .map(|scale| (unit.clone(), scale)),
-        None => None,
-    }
-    .or_else(|| {
-        let unit = units::default_unit(value.dim)?;
-        let scale = units::scale(&unit)?;
-        Some((unit, scale))
-    });
-    let Some((unit, scale)) = unit else {
-        return write(value.number);
+/// `value` in `unit` as [`format`] shows it, its numbers written by `write`.
+fn format_with(value: &Value, unit: Option<&Unit>, write: fn(Complex64) -> String) -> String {
+    let Some(dim) = value.dim() else {
+        // Elements of different units.
+        return elements(value, |e| format_with(&e.into(), None, write));
     };
-    let number = value.number / scale.factor - scale.offset;
-    let text = write(number);
+    let scaled = |unit: Unit| units::scale(&unit).map(|scale| (unit, scale));
+    let unit = unit
+        .cloned()
+        .and_then(scaled)
+        .filter(|(_, scale)| scale.dim == dim)
+        .or_else(|| units::default_unit(dim).and_then(scaled));
+    let Some((unit, scale)) = unit else {
+        return elements(value, |e| write(e.number));
+    };
+    let text = elements(value, |e| {
+        // A plain 0 fits the others' unit as it is.
+        if e.is_plain_zero() && !dim.is_none() {
+            write(e.number)
+        } else {
+            write(e.number / scale.factor - scale.offset)
+        }
+    });
     // A unit that is only a degree sign follows its number without a space: 30°.
     let space = if unit.to_string() == "\u{B0}" {
         ""
     } else {
         " "
     };
-    if text.contains(' ') {
+    if text.contains(' ') && matches!(value, Value::Scalar(_)) {
         format!("({text}){space}{unit}")
     } else {
         format!("{text}{space}{unit}")
+    }
+}
+
+/// The text `write` gives for a number; for a matrix, that of each element, in brackets.
+fn elements(value: &Value, write: impl Fn(Scalar) -> String) -> String {
+    match value {
+        Value::Scalar(scalar) => write(*scalar),
+        Value::Matrix(matrix) => {
+            let rows: Vec<String> = matrix
+                .elements()
+                .chunks(matrix.columns())
+                .map(|row| row.iter().map(|&e| write(e)).collect::<Vec<_>>().join(", "))
+                .collect();
+            format!("[{}]", rows.join("; "))
+        }
     }
 }
 

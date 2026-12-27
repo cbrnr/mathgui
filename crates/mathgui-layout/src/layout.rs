@@ -5,11 +5,12 @@
 //! set in math italic, a longer one (`sin`, `max`) upright; a unit after a number is
 //! upright, a thin space after its number (`5 m`, see [`unit_roles_in`]); a sign with nothing
 //! before it to operate on (`-x`, `x ≔ -1`) has no space around it. The cases of a piecewise
-//! definition go one below the other after a brace, their values and conditions in columns.
+//! definition go one below the other after a brace, their values and conditions in columns; the
+//! elements of a matrix in rows and columns between brackets.
 //!
 //! Coordinates are in points: x from the formula's left edge, y downward from its baseline.
 
-use mathgui_core::commands::ANGLE;
+use mathgui_core::commands::{ANGLE, EACH_OVER, EACH_TIMES, TRANSPOSE};
 use mathgui_core::rows::{CONDITION_WORDS, Caret, Node, Row, Step};
 use mathgui_core::units::unit_roles_in;
 
@@ -146,7 +147,7 @@ impl Formula {
     /// Where the caret goes from `caret` with the up arrow (`up`) or the down arrow, in the
     /// formula laid out from `root`: from a denominator to its numerator and back, at the
     /// place nearest across; from a case's value or condition to that of the case above or
-    /// below; out of a superscript down and out of a subscript up, after it.
+    /// below, and an element of a matrix likewise; out of a superscript down and out of a subscript up, after it.
     /// `None` where it stays.
     pub fn vertical(&self, root: &Row, caret: &Caret, up: bool) -> Option<Caret> {
         let x = self.stop(caret)?.x;
@@ -159,6 +160,14 @@ impl Formula {
                 (Node::Frac { .. }, false, 0) => 1,
                 (Node::Cases(_), true, child) if child >= 2 => child - 2,
                 (Node::Cases(cases), false, child) if child + 2 < 2 * cases.len() => child + 2,
+                (Node::Matrix(rows), true, child) if child >= rows[0].len() => {
+                    child - rows[0].len()
+                }
+                (Node::Matrix(rows), false, child)
+                    if child + rows[0].len() < node.child_count() =>
+                {
+                    child + rows[0].len()
+                }
                 (Node::Sup(_), false, _) | (Node::Sub(_), true, _) => {
                     return Some(Caret {
                         path: parent.to_vec(),
@@ -286,7 +295,7 @@ fn shown(c: char, italic: bool) -> (char, Class) {
         'A'..='Z' if italic => (offset(0x1D434, 'A'), Class::Ordinary),
         '-' | '\u{2212}' => (Some('\u{2212}'), Class::Binary),
         '*' | '\u{B7}' | '\u{22C5}' => (Some('\u{22C5}'), Class::Binary),
-        '+' | '/' | '\u{D7}' | '\u{F7}' => (Some(c), Class::Binary),
+        '+' | '/' | '\u{D7}' | '\u{F7}' | EACH_TIMES | EACH_OVER => (Some(c), Class::Binary),
         '=' | '<' | '>' | '\u{2264}' | '\u{2265}' | '\u{2260}' | '\u{2254}' => {
             (Some(c), Class::Relation)
         }
@@ -493,6 +502,10 @@ impl Layout<'_, '_> {
                 Node::Char(' ') if !unit && units.get(index + 1) == Some(&true) => {
                     (Formula::default(), x)
                 }
+                Node::Char(TRANSPOSE) => {
+                    let sign = self.char('T', Class::Ordinary, script);
+                    (self.sup(sign, before, size), x)
+                }
                 Node::Char(c) => {
                     let (shown, class) = styles[index].unwrap_or((*c, Class::Ordinary));
                     (self.char(shown, class, size), x)
@@ -513,6 +526,22 @@ impl Layout<'_, '_> {
                 }
                 Node::Sqrt(_) => (self.sqrt(child(0, size, path), size), x),
                 Node::Paren(_) => (self.paren(child(0, size, path), size), x),
+                Node::Index(_) => (self.brackets(child(0, size, path), size), x),
+                Node::Matrix(rows) => {
+                    let mut next = 0;
+                    let rows = rows
+                        .iter()
+                        .map(|row| {
+                            row.iter()
+                                .map(|_| {
+                                    next += 1;
+                                    child(next - 1, size, path)
+                                })
+                                .collect()
+                        })
+                        .collect();
+                    (self.matrix(rows, size), x)
+                }
                 Node::Cases(cases) => {
                     let rows = cases
                         .iter()
@@ -701,28 +730,94 @@ impl Layout<'_, '_> {
         laid
     }
 
-    /// `cases` one below the other after a brace, centered on the math axis: each its value
-    /// and its condition, after an `if` where the third says so.
-    fn cases(&self, cases: Vec<(Formula, Formula, bool)>, size: f32) -> Formula {
-        let axis = self.constant(|c| c.axis_height, size);
-        let brace = 0.5 * size;
+    /// Lines of these ascents and descents one below the other, centered on the math axis:
+    /// their baselines, and the top and the bottom of them all.
+    fn stack(&self, lines: impl Iterator<Item = (f32, f32)>, size: f32) -> (Vec<f32>, f32, f32) {
         let gap = 0.3 * size;
-        // Each case's baseline below the first's, and where the last one ends.
-        let mut baselines = Vec::with_capacity(cases.len());
+        let mut baselines: Vec<f32> = Vec::new();
         let (mut top, mut bottom) = (0.0, 0.0);
-        for (i, (value, condition, _)) in cases.iter().enumerate() {
-            let ascent = value.ascent.max(condition.ascent);
-            let baseline = if i == 0 {
+        for (ascent, descent) in lines {
+            let baseline = if baselines.is_empty() {
                 top = -ascent;
                 0.0
             } else {
                 bottom + gap + ascent
             };
             baselines.push(baseline);
-            bottom = baseline + value.descent.max(condition.descent);
+            bottom = baseline + descent;
         }
-        let shift = -axis - (top + bottom) / 2.0;
-        let (top, bottom) = (top + shift, bottom + shift);
+        let shift = -self.constant(|c| c.axis_height, size) - (top + bottom) / 2.0;
+        baselines.iter_mut().for_each(|b| *b += shift);
+        (baselines, top + shift, bottom + shift)
+    }
+
+    /// The elements of `rows` in columns, each centered in its own, between brackets.
+    fn matrix(&self, rows: Vec<Vec<Formula>>, size: f32) -> Formula {
+        let lines = rows.iter().map(|row| {
+            row.iter().fold((0.0, 0.0), |(up, down): (f32, f32), e| {
+                (up.max(e.ascent), down.max(e.descent))
+            })
+        });
+        let (baselines, top, bottom) = self.stack(lines, size);
+        let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
+        let widths: Vec<f32> = (0..columns)
+            .map(|column| {
+                rows.iter()
+                    .filter_map(|row| row.get(column))
+                    .fold(0.0, |w: f32, e| w.max(e.width))
+            })
+            .collect();
+        let gap = 0.8 * size;
+        let mut body = Formula {
+            width: widths.iter().sum::<f32>() + gap * (columns.max(1) - 1) as f32,
+            ascent: -top,
+            descent: bottom,
+            ..Formula::default()
+        };
+        for (row, y) in rows.into_iter().zip(baselines) {
+            let mut x = 0.0;
+            for (element, width) in row.into_iter().zip(&widths) {
+                let at = x + (width - element.width) / 2.0;
+                body.place(element, at, y);
+                x += width + gap;
+            }
+        }
+        self.brackets(body, size)
+    }
+
+    /// `body` in square brackets as tall as it is, drawn as lines.
+    fn brackets(&self, body: Formula, size: f32) -> Formula {
+        let margin = 0.04 * size;
+        let (top, bottom) = (-(body.ascent + margin), body.descent + margin);
+        let (edge, foot) = (0.1 * size, 0.18 * size);
+        let left = edge + 0.2 * size;
+        let end = left + body.width + 0.2 * size;
+        let bracket = |stem: f32, foot: f32| Item::Path {
+            points: vec![[foot, top], [stem, top], [stem, bottom], [foot, bottom]],
+            width: 0.05 * size,
+        };
+        let mut laid = Formula {
+            width: end + edge,
+            ascent: -top,
+            descent: bottom,
+            items: vec![bracket(edge, edge + foot), bracket(end, end - foot)],
+            ..Formula::default()
+        };
+        laid.place(body, left, 0.0);
+        laid
+    }
+
+    /// `cases` one below the other after a brace, centered on the math axis: each its value
+    /// and its condition, after an `if` where the third says so.
+    fn cases(&self, cases: Vec<(Formula, Formula, bool)>, size: f32) -> Formula {
+        let brace = 0.5 * size;
+        let lines = cases.iter().map(|(value, condition, _)| {
+            (
+                value.ascent.max(condition.ascent),
+                value.descent.max(condition.descent),
+            )
+        });
+        let (baselines, top, bottom) = self.stack(lines, size);
         let widest = cases.iter().fold(0.0, |w: f32, c| w.max(c.0.width));
         let left = brace + 0.12 * size;
         let column = left + widest + size;
@@ -735,8 +830,7 @@ impl Layout<'_, '_> {
             }],
             ..Formula::default()
         };
-        for ((value, condition, has_if), baseline) in cases.into_iter().zip(baselines) {
-            let y = baseline + shift;
+        for ((value, condition, has_if), y) in cases.into_iter().zip(baselines) {
             laid.place(value, left, y);
             let mut x = column;
             if has_if {

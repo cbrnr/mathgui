@@ -35,6 +35,9 @@ impl Display for Expr {
                     Op::Sub => (SUM, SUM + 1, " - "),
                     Op::Mul => (PRODUCT, PRODUCT + 1, "*"),
                     Op::Div => (PRODUCT, PRODUCT + 1, "/"),
+                    Op::EachMul => (PRODUCT, PRODUCT + 1, " .* "),
+                    Op::EachDiv => (PRODUCT, PRODUCT + 1, " ./ "),
+                    Op::EachPow => (ATOM, POWER - 1, ".^"),
                     Op::Pow | Op::Polar => (ATOM, POWER - 1, "^"),
                 };
                 // `(5 m)*s`: `5 m*s` would be a quantity in m·s.
@@ -49,12 +52,19 @@ impl Display for Expr {
                 }
                 f.write_str(text)?;
                 // `2^-1` reads well; `a - -b` and `a*-b` don't.
-                operand_of(f, right, right_min, *op == Op::Pow && !negated_polar(right))
+                let power = matches!(op, Op::Pow | Op::EachPow);
+                // `2^((a + b)[1])`: parentheses right after `^` are the exponent.
+                if power && starts_with_indexed_group(right) {
+                    return write!(f, "({right})");
+                }
+                operand_of(f, right, right_min, power && !negated_polar(right))
             }
             // `30°`: the degree sign, alone, follows its number without a space.
             Expr::Quantity(number, unit) => {
                 match **number {
-                    Expr::Number(_) | Expr::Imaginary(_) => write!(f, "{number}")?,
+                    Expr::Number(_) | Expr::Imaginary(_) | Expr::Matrix(_) => {
+                        write!(f, "{number}")?;
+                    }
                     _ if polar_quantity(number, unit) => write!(f, "{number}")?,
                     _ => write!(f, "({number})")?,
                 }
@@ -65,13 +75,32 @@ impl Display for Expr {
             }
             Expr::Call(name, args) => {
                 write!(f, "{name}(")?;
-                for (i, arg) in args.iter().enumerate() {
-                    if i > 0 {
-                        f.write_str(", ")?;
-                    }
-                    write!(f, "{arg}")?;
-                }
+                list(f, args)?;
                 f.write_char(')')
+            }
+            Expr::CallEach(name, args) => {
+                write!(f, "{name}.(")?;
+                list(f, args)?;
+                f.write_char(')')
+            }
+            Expr::Matrix(rows) => {
+                f.write_char('[')?;
+                for (i, row) in rows.iter().enumerate() {
+                    if i > 0 {
+                        f.write_str("; ")?;
+                    }
+                    list(f, row)?;
+                }
+                f.write_char(']')
+            }
+            Expr::Index(value, indexes) => {
+                if takes_index(value) {
+                    write!(f, "{value}[")?;
+                } else {
+                    write!(f, "({value})[")?;
+                }
+                list(f, indexes)?;
+                f.write_char(']')
             }
             Expr::Piecewise { cases, otherwise } => {
                 f.write_char('{')?;
@@ -87,6 +116,34 @@ impl Display for Expr {
                 f.write_char('}')
             }
         }
+    }
+}
+
+/// `exprs` with commas between them.
+fn list(f: &mut Formatter<'_>, exprs: &[Expr]) -> fmt::Result {
+    for (i, expr) in exprs.iter().enumerate() {
+        if i > 0 {
+            f.write_str(", ")?;
+        }
+        write!(f, "{expr}")?;
+    }
+    Ok(())
+}
+
+/// Whether an index can follow `value` without parentheses around it.
+pub(crate) fn takes_index(value: &Expr) -> bool {
+    matches!(
+        value,
+        Expr::Name(_) | Expr::Call(..) | Expr::CallEach(..) | Expr::Matrix(_) | Expr::Index(..)
+    )
+}
+
+/// Whether `expr` starts with parentheses that an index follows: `(a + b)[1]`.
+fn starts_with_indexed_group(expr: &Expr) -> bool {
+    match expr {
+        Expr::Index(value, _) => !takes_index(value) || starts_with_indexed_group(value),
+        Expr::Binary(Op::Pow | Op::EachPow, base, _) => starts_with_indexed_group(base),
+        _ => false,
     }
 }
 
@@ -195,12 +252,16 @@ fn bare_angle(angle: &Expr) -> bool {
         angle => angle,
     };
     match inner {
-        Expr::Quantity(_, unit) => units::is_angle(unit),
+        // A matrix takes its unit whole: `[1; 2] rad*s`.
+        Expr::Quantity(number, unit) => {
+            units::is_angle(unit) && !matches!(**number, Expr::Matrix(_))
+        }
         Expr::Number(_)
         | Expr::Imaginary(_)
         | Expr::Name(_)
         | Expr::Call(..)
-        | Expr::Binary(Op::Pow, ..) => true,
+        | Expr::CallEach(..)
+        | Expr::Binary(Op::Pow | Op::EachPow, ..) => true,
         _ => false,
     }
 }
@@ -245,16 +306,19 @@ const ATOM: u8 = 10;
 fn tightness(expr: &Expr) -> u8 {
     match expr {
         Expr::Binary(Op::Add | Op::Sub, ..) => SUM,
-        Expr::Binary(Op::Mul | Op::Div, ..) => PRODUCT,
+        Expr::Binary(Op::Mul | Op::Div | Op::EachMul | Op::EachDiv, ..) => PRODUCT,
         Expr::Neg(_) => NEG,
         Expr::Binary(Op::Polar, ..) => POLAR,
         Expr::Quantity(number, unit) if polar_quantity(number, unit) => POLAR,
         Expr::Quantity(..) => QUANTITY,
-        Expr::Binary(Op::Pow, ..) => POWER,
+        Expr::Binary(Op::Pow | Op::EachPow, ..) => POWER,
         Expr::Number(_)
         | Expr::Imaginary(_)
         | Expr::Name(_)
         | Expr::Call(..)
+        | Expr::CallEach(..)
+        | Expr::Matrix(_)
+        | Expr::Index(..)
         | Expr::Piecewise { .. } => ATOM,
     }
 }
@@ -286,9 +350,9 @@ fn ends_with_quantity(operand: &Expr, min: u8, neg: bool) -> bool {
         Expr::Neg(inner) => ends_with_quantity(inner, POLAR, false),
         // The angle's unit doesn't go on: `5∠30°*s` multiplies by a variable.
         Expr::Binary(Op::Polar, _, angle) => match &**angle {
-            Expr::Binary(Op::Pow, ..) => ends_with_quantity(angle, POWER, false),
+            Expr::Binary(Op::Pow | Op::EachPow, ..) => ends_with_quantity(angle, POWER, false),
             Expr::Neg(inner) => {
-                matches!(**inner, Expr::Binary(Op::Pow, ..))
+                matches!(**inner, Expr::Binary(Op::Pow | Op::EachPow, ..))
                     && ends_with_quantity(inner, POWER, false)
             }
             _ => false,
@@ -296,10 +360,12 @@ fn ends_with_quantity(operand: &Expr, min: u8, neg: bool) -> bool {
         Expr::Binary(op, _, right) => {
             let right_min = match op {
                 Op::Add | Op::Sub => SUM + 1,
-                Op::Mul | Op::Div => PRODUCT + 1,
-                Op::Pow | Op::Polar => POWER - 1,
+                Op::Mul | Op::Div | Op::EachMul | Op::EachDiv => PRODUCT + 1,
+                Op::Pow | Op::EachPow | Op::Polar => POWER - 1,
             };
-            ends_with_quantity(right, right_min, *op == Op::Pow)
+            let power = matches!(op, Op::Pow | Op::EachPow);
+            !(power && starts_with_indexed_group(right))
+                && ends_with_quantity(right, right_min, power)
         }
         _ => false,
     }
@@ -315,6 +381,7 @@ fn starts_with_unit(operand: &Expr, min: u8) -> bool {
     match operand {
         Expr::Name(name) => units::is_unit(name),
         Expr::Binary(_, left, _) => starts_with_unit(left, 0),
+        Expr::Index(value, _) => !takes_index(value) && only_units(value),
         Expr::Quantity(inner, unit) if polar_quantity(inner, unit) => starts_with_unit(inner, 0),
         // `(in) °C`: its parentheses come first.
         Expr::Quantity(inner, _) => {

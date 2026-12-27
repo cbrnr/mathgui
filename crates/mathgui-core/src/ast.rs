@@ -12,6 +12,12 @@ pub enum Op {
     Pow,
     /// `5∠30°`: a complex number by its magnitude and its angle.
     Polar,
+    /// `v .* w`: each element of one by that of the other.
+    EachMul,
+    /// `v ./ w`.
+    EachDiv,
+    /// `v.^2`.
+    EachPow,
 }
 
 /// An expression.
@@ -27,10 +33,16 @@ pub enum Expr {
     Binary(Op, Box<Expr>, Box<Expr>),
     /// A number with its unit: `5 m`, `9.81 m/s^2`, `4i Ω`; or an expression in parentheses
     /// with one, `(3 + 4i) Ω`. The parentheses aren't kept: any other expression than an
-    /// [`Expr::Number`] or an [`Expr::Imaginary`] had them.
+    /// [`Expr::Number`], an [`Expr::Imaginary`] or an [`Expr::Matrix`] had them.
     Quantity(Box<Expr>, Unit),
     /// A function applied to arguments: `sin(x)`, `f(a, b)`.
     Call(String, Vec<Expr>),
+    /// A function applied to each element of its arguments: `sin.(v)`.
+    CallEach(String, Vec<Expr>),
+    /// `[1, 2; 3, 4]`: the elements of each row, as many in each (at least one).
+    Matrix(Vec<Vec<Expr>>),
+    /// An element: `v[1]`, or `A[1, 2]` by its row and column, from 1.
+    Index(Box<Expr>, Vec<Expr>),
     /// `{0 if x < 0; x otherwise}`: the value of the first case whose condition holds (at
     /// least one case), or the one `otherwise`.
     Piecewise {

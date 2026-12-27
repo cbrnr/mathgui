@@ -8,7 +8,7 @@
 //! a group's labels share one baseline, the group's ink centered up and down.
 
 use eframe::egui::{self, Rect, RichText, Sense, StrokeKind, Ui, pos2, vec2};
-use mathgui_core::commands::ANGLE;
+use mathgui_core::commands::{ANGLE, EACH_TIMES, TRANSPOSE};
 use mathgui_core::rows::{Node, Row};
 use mathgui_core::typeset::DEFINE;
 use mathgui_layout::{Formula, Item, MathFont, layout};
@@ -107,6 +107,27 @@ fn structures() -> Vec<Entry> {
             "{ if ; otherwise}",
             16,
             "Piecewise definition",
+        ),
+        entry(
+            vec![Node::Matrix(vec![vec![x()]])],
+            "[",
+            "[]",
+            1,
+            "Vector or matrix (, across, ; down), or an index",
+        ),
+        entry(
+            vec![Node::Char('A'), Node::Char(TRANSPOSE)],
+            "⊤",
+            "transpose()",
+            1,
+            "Transpose",
+        ),
+        entry(
+            vec![Node::Char(EACH_TIMES)],
+            "⊙",
+            " .* ",
+            0,
+            "Multiply each element (.*)",
         ),
         entry(vec![Node::Char(DEFINE)], ":", " := ", 0, "Define"),
         entry(vec![Node::Char('=')], "=", " =", 0, "Evaluate"),

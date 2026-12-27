@@ -93,6 +93,12 @@ fn tree() -> impl Strategy<Value = Row> {
                 inner.clone().prop_map(Node::Sup),
                 inner.clone().prop_map(Node::Sqrt),
                 inner.clone().prop_map(Node::Paren),
+                inner.clone().prop_map(Node::Index),
+                (1..3usize, prop::collection::vec(inner.clone(), 4)).prop_map(
+                    |(columns, elements)| {
+                        Node::Matrix(elements.chunks(columns).map(<[_]>::to_vec).collect())
+                    }
+                ),
                 prop::collection::vec((inner.clone(), inner), 1..3).prop_map(|cases| {
                     Node::Cases(
                         cases

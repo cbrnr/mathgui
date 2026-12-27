@@ -1,0 +1,41 @@
+# mathgui 1
+@math 72,72
+A := [3, 1; 1, 2]
+@math 72,96
+b := [9; 8]
+@math 72,120
+x := A^-1*b =
+@math 72,144
+A[1, 2] =
+@math 72,168
+transpose(b)*b =
+@math 72,192
+b*b =
+@math 72,216
+F := [3 kN; 400 N]
+@math 72,240
+F = kN
+@math 72,264
+norm(F) = N
+@math 72,288
+F ./ norm(F) =
+@math 72,312
+sqrt.(b) =
+@math 72,336
+sqrt(b) =
+@math 72,360
+K := [12 N/m, 6 N; 6 N, 4 N*m] =
+@math 72,384
+K*[1 mm; 0] =
+@math 72,408
+V := [230∠0° V; 230∠-120° V]
+@math 72,432
+V = ∠ V
+@math 72,456
+V =
+@math 72,480
+[1, 2; 3]
+@math 72,504
+A + 1 =
+@math 72,528
+A[3, 1] =

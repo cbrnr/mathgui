@@ -12,6 +12,7 @@ pub mod editor;
 pub mod eval;
 pub mod history;
 pub mod markdown;
+pub mod matrix;
 pub mod pages;
 pub mod parse;
 pub mod parts;

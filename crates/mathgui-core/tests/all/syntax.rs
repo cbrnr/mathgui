@@ -531,7 +531,17 @@ pub fn exprs() -> impl Strategy<Value = Expr> {
         (number, units()).prop_map(|(number, unit)| Expr::quantity(number, unit)),
     ];
     leaf.prop_recursive(5, 48, 3, |inner| {
-        let op = prop::sample::select(vec![Op::Add, Op::Sub, Op::Mul, Op::Div, Op::Pow, Op::Polar]);
+        let op = prop::sample::select(vec![
+            Op::Add,
+            Op::Sub,
+            Op::Mul,
+            Op::Div,
+            Op::Pow,
+            Op::Polar,
+            Op::EachMul,
+            Op::EachDiv,
+            Op::EachPow,
+        ]);
         prop_oneof![
             inner.clone().prop_map(|e| -e),
             (op, inner.clone(), inner.clone()).prop_map(|(op, a, b)| Expr::binary(op, a, b)),
@@ -548,6 +558,17 @@ pub fn exprs() -> impl Strategy<Value = Expr> {
                         .collect(),
                     otherwise: otherwise.map(Box::new),
                 }),
+            (names(), prop::collection::vec(inner.clone(), 1..3))
+                .prop_map(|(f, args)| Expr::CallEach(f.into(), args)),
+            inner
+                .clone()
+                .prop_map(|a| Expr::Call("transpose".into(), vec![a])),
+            (1..3usize, prop::collection::vec(inner.clone(), 4)).prop_map(|(columns, mut all)| {
+                all.truncate(2 * columns);
+                Expr::Matrix(all.chunks(columns).map(<[_]>::to_vec).collect())
+            }),
+            (inner.clone(), prop::collection::vec(inner.clone(), 1..3))
+                .prop_map(|(value, indexes)| Expr::Index(Box::new(value), indexes)),
             // A unit after parentheses.
             (inner, units()).prop_map(|(inner, unit)| Expr::quantity(inner, unit)),
         ]

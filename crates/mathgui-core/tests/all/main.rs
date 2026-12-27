@@ -5,6 +5,7 @@ mod editor;
 mod eval;
 mod history;
 mod markdown;
+mod matrices;
 mod pages;
 mod parts;
 mod piecewise;

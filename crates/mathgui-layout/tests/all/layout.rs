@@ -297,6 +297,12 @@ fn tree() -> impl Strategy<Value = Row> {
                 inner.clone().prop_map(Node::Sub),
                 inner.clone().prop_map(Node::Sqrt),
                 inner.clone().prop_map(Node::Paren),
+                inner.clone().prop_map(Node::Index),
+                (1..3usize, prop::collection::vec(inner.clone(), 4)).prop_map(
+                    |(columns, elements)| {
+                        Node::Matrix(elements.chunks(columns).map(<[_]>::to_vec).collect())
+                    }
+                ),
                 prop::collection::vec((inner.clone(), inner), 1..3).prop_map(|cases| {
                     Node::Cases(
                         cases
@@ -456,4 +462,45 @@ fn cases_go_one_below_the_other_with_their_conditions_in_a_column() {
     assert_eq!(goes(1, false), Some(3));
     assert_eq!(goes(2, false), None);
     assert_eq!(goes(3, true), Some(1));
+}
+
+#[test]
+fn a_matrix_has_its_elements_in_rows_and_columns() {
+    let font = MathFont::stix();
+    let root = typeset::formula("[1, 200; 30, a/b]", ImaginaryUnit::I);
+    let formula = layout(&font, &root, SIZE);
+    let at = |child: usize| {
+        formula
+            .row_box(&[Step { node: 0, child }])
+            .expect("the element")
+    };
+    let middle = |child: usize| (at(child).left + at(child).right) / 2.0;
+    // Columns share their middle, rows are below one another.
+    assert!((middle(0) - middle(2)).abs() < 1e-3);
+    assert!((middle(1) - middle(3)).abs() < 1e-3);
+    assert!(at(1).left > at(2).right);
+    assert!(at(2).top >= at(0).bottom && at(3).top >= at(1).bottom);
+    let caret = |child: usize| Caret {
+        path: vec![Step { node: 0, child }],
+        offset: 0,
+    };
+    let goes = |child: usize, up: bool| {
+        let caret = formula.vertical(&root, &caret(child), up)?;
+        caret.path.last().map(|step| step.child)
+    };
+    assert_eq!(goes(0, false), Some(2));
+    assert_eq!(goes(3, true), Some(1));
+    assert_eq!(goes(1, true), None);
+}
+
+#[test]
+fn a_transpose_is_a_raised_t() {
+    let font = MathFont::stix();
+    let formula = layout(
+        &font,
+        &typeset::formula("transpose(A)", ImaginaryUnit::I),
+        SIZE,
+    );
+    let (_, baseline, size) = glyph(&formula.items, 'T');
+    assert!(baseline < 0.0 && size < SIZE);
 }

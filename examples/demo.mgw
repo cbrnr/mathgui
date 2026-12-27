@@ -307,5 +307,30 @@ arg(Z(1 kHz)) = deg
 I(1 kHz) = mA
 @math 616,3704
 I(f_0) = mA
-@text 72,3744
+@text 72,3768
+## 13  Vectors and matrices
+@text 72,3800
+Type `[`. Then `,` goes across and `;` goes down:
+`[1; 2]` is a column, `[1, 2]` a row. `v[1]` is the
+first element of $v$.
+
+`*` is the matrix product. A dot means for each
+element: `v .* w`, `v.^2`, `sqrt.(v)`.
+
+On the right, $s$ solves the equations $A*s = b$.
+@math 456,3816
+A := [3, 1; 1, 2]
+@math 616,3816
+b := [9; 8]
+@math 456,3872
+s := A^-1*b =
+@math 616,3872
+det(A) =
+@math 456,3928
+F := [3; 4] kN
+@math 616,3928
+norm(F) = kN
+@math 456,3984
+F ./ norm(F) =
+@text 72,4040
 **Your turn:** press ⌘N for an empty worksheet. ⌘/ lists all keys, clicks, and gestures.

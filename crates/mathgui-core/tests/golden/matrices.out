@@ -1,0 +1,20 @@
+A := [3, 1; 1, 2]
+b := [9; 8]
+x := A^-1*b = [2; 3]
+A[1, 2] = 1
+transpose(b)*b = 145
+b*b =  error: a column vector of 2 times a column vector of 2 has no meaning: write dot(…), cross(…), or .* for each element
+F := [3 kN; 400 N]
+F = [3; 0.4] kN
+norm(F) = 3026.55 N
+F ./ norm(F) = [0.991228; 0.132164]
+sqrt.(b) = [3; 2.82843]
+sqrt(b) =  error: sqrt takes a number, not a column vector of 2; sqrt.(…) takes each element
+K := [12 N/m, 6 N; 6 N, 4 N*m] = [12 kg/s^2, 6 N; 6 N, 4 J]
+K*[1 mm; 0] = [0.012 N; 0.006 J]
+V := [230∠0° V; 230∠-120° V]
+V = [230∠0°; 230∠-120°] V
+V = [230; -115 - 199.186i] V
+[1, 2; 3]  error: row 2 has fewer elements than the first: each has 2 (column 8)
+A + 1 =  error: a 2×2 matrix and a number can't be added
+A[3, 1] =  error: a 2×2 matrix has no element [3, 1]

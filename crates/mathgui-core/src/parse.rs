@@ -29,6 +29,12 @@
 //!   `<=`, `>` and `>=` (`≠`, `≤` and `≥` are read too), in a chain if it goes one way
 //!   (`0 <= x < 1`), and joins comparisons with `not`, `and` and `or`, binding in this
 //!   order. These words, `if` and `otherwise` are no names.
+//! - `[1, 2; 3, 4]` is a matrix: `,` goes across, `;` down, so `[1, 2]` is a row and
+//!   `[1; 2]` a column. A unit may follow it: `[1; 2] m`. `v[1]` and `A[1, 2]` are elements,
+//!   counted from 1, of a name, a call, a matrix or what is in parentheses.
+//! - A dot means for each element: `v .* w`, `v ./ w`, `v.^2`, `sin.(v)`. A point before
+//!   such an operator is no number's: `2.*v` is `2 .* v`.
+//! - `A⊤` is read as `transpose(A)`, `⊙` as `.*` and `⊘` as `./`.
 //! - `·` and `×` are read as `*`, `÷` as `/`, `−` as `-`, `≔` as `:=`.
 
 use std::fmt;
@@ -36,7 +42,7 @@ use std::ops::Range;
 
 use crate::ast::{Case, Comparison, Condition, Expr, Form, Op, Statement, Unit};
 use crate::builtins;
-use crate::commands::{ANGLE, command};
+use crate::commands::{ANGLE, EACH_OVER, EACH_TIMES, TRANSPOSE, command};
 use crate::units;
 
 /// Why text doesn't parse, and where: `span` is a range of bytes in the text.
@@ -58,6 +64,12 @@ pub fn parse(text: &str) -> Result<Statement, ParseError> {
     let lhs_span = start..parser.last_end;
     let statement = match parser.peek() {
         Token::Define => {
+            if matches!(expr, Expr::Index(..)) {
+                return Err(ParseError {
+                    message: "a vector is defined as a whole, such as v := [1; 2; 3]".into(),
+                    span: lhs_span,
+                });
+            }
             let (name, params) = definable(expr).ok_or_else(|| ParseError {
                 message: "only a name, or a function such as f(x, y), can be defined".into(),
                 span: lhs_span.clone(),
@@ -159,7 +171,15 @@ enum Token {
     Star,
     Slash,
     Caret,
+    EachStar,
+    EachSlash,
+    EachCaret,
+    /// `.(`, which applies the function before it to each element.
+    EachOpen,
     Angle,
+    Transpose,
+    OpenBracket,
+    CloseBracket,
     Open,
     Close,
     Comma,
@@ -211,7 +231,14 @@ impl fmt::Display for Token {
             Token::Star => "*",
             Token::Slash => "/",
             Token::Caret => "^",
+            Token::EachStar => ".*",
+            Token::EachSlash => "./",
+            Token::EachCaret => ".^",
+            Token::EachOpen => ".(",
             Token::Angle => "∠",
+            Token::Transpose => "⊤",
+            Token::OpenBracket => "[",
+            Token::CloseBracket => "]",
             Token::Open => "(",
             Token::Close => ")",
             Token::Comma => ",",
@@ -244,6 +271,11 @@ fn tokens(text: &str) -> Result<Vec<(Token, Range<usize>)>, ParseError> {
             '/' | '\u{00F7}' => Some(Token::Slash),
             '^' => Some(Token::Caret),
             ANGLE | '@' => Some(Token::Angle),
+            EACH_TIMES => Some(Token::EachStar),
+            EACH_OVER => Some(Token::EachSlash),
+            TRANSPOSE => Some(Token::Transpose),
+            '[' => Some(Token::OpenBracket),
+            ']' => Some(Token::CloseBracket),
             '(' => Some(Token::Open),
             ')' => Some(Token::Close),
             ',' => Some(Token::Comma),
@@ -259,6 +291,9 @@ fn tokens(text: &str) -> Result<Vec<(Token, Range<usize>)>, ParseError> {
         };
         let token = if let Some(token) = single {
             token
+        } else if let ('.', Some(each)) = (c, each_operator(&text[start..])) {
+            chars.next();
+            each
         } else if c.is_whitespace() {
             continue;
         } else if c == crate::rows::PLACEHOLDER {
@@ -392,6 +427,21 @@ fn command_at(text: &str, start: usize) -> (&str, usize) {
     (&text[from..end], end)
 }
 
+/// The operator for each element that `text` starts with: `.*`, `./`, `.^`, `.(`.
+fn each_operator(text: &str) -> Option<Token> {
+    let mut chars = text.chars();
+    if chars.next() != Some('.') {
+        return None;
+    }
+    Some(match chars.next()? {
+        '*' | '\u{00B7}' | '\u{22C5}' | '\u{00D7}' => Token::EachStar,
+        '/' | '\u{00F7}' => Token::EachSlash,
+        '^' => Token::EachCaret,
+        '(' => Token::EachOpen,
+        _ => return None,
+    })
+}
+
 /// Where the number starting at `start` ends: digits, a point and digits, and an exponent
 /// (`e`, a sign and digits) if digits follow the `e`, so `2e` is 2 times `e`.
 fn number_end(text: &str, start: usize) -> usize {
@@ -403,7 +453,7 @@ fn number_end(text: &str, start: usize) -> usize {
         i
     };
     let mut end = digits(start);
-    if bytes.get(end) == Some(&b'.') {
+    if bytes.get(end) == Some(&b'.') && each_operator(&text[end..]).is_none() {
         end = digits(end + 1);
     }
     if matches!(bytes.get(end), Some(b'e' | b'E')) {
@@ -426,6 +476,9 @@ fn binding(token: &Token) -> Option<(Op, u8, u8)> {
         Token::Minus => Some((Op::Sub, 1, 2)),
         Token::Star => Some((Op::Mul, 3, 4)),
         Token::Slash => Some((Op::Div, 3, 4)),
+        Token::EachStar => Some((Op::EachMul, 3, 4)),
+        Token::EachSlash => Some((Op::EachDiv, 3, 4)),
+        Token::EachCaret => Some((Op::EachPow, 8, 7)),
         Token::Angle => Some((Op::Polar, 6, 7)),
         Token::Caret => Some((Op::Pow, 8, 7)),
         _ => None,
@@ -528,8 +581,15 @@ impl Parser {
             Token::Define => Err(self.error(":= comes only once, after the name defined")),
             Token::Close => Err(self.error(") has no ( before it")),
             Token::CloseBrace => Err(self.error("} has no { before it")),
+            Token::CloseBracket => Err(self.error("] has no [ before it")),
+            Token::Semicolon => {
+                Err(self.error("; belongs in a matrix, such as [1; 2], or a piecewise definition"))
+            }
+            Token::OpenBracket | Token::Transpose | Token::EachOpen => Err(self.error(format!(
+                "{} follows a name, a matrix or parentheses; put what is before it in some",
+                self.peek()
+            ))),
             token @ (Token::Compare(_)
-            | Token::Semicolon
             | Token::If
             | Token::Otherwise
             | Token::And
@@ -581,7 +641,13 @@ impl Parser {
                 continue;
             }
             let right_at = self.span().start;
-            let right = self.prefix_after(&after, right_power)?;
+            // `A^(2)[1]`: the exponent is all in the parentheses.
+            let right = if matches!(op, Op::Pow | Op::EachPow) && self.peek() == &Token::Open {
+                let inner = self.group()?;
+                self.quantity(inner, right_at)?
+            } else {
+                self.prefix_after(&after, right_power)?
+            };
             let right = self.with(right, right_at, right_power)?;
             left = Expr::binary(op, left, right);
         }
@@ -636,7 +702,11 @@ impl Parser {
                 self.next();
                 Expr::Imaginary(value)
             }
-            Token::Open => self.group()?,
+            Token::Open => {
+                let inner = self.group()?;
+                takes_unit = !self.postfix_follows();
+                self.postfix(inner)?
+            }
             _ => {
                 takes_unit = false;
                 self.prefix_after(after, ANGLE_MIN)?
@@ -714,6 +784,7 @@ impl Parser {
             | Token::Imaginary(_)
             | Token::Name(_)
             | Token::Open
+            | Token::OpenBracket
             | Token::OpenBrace
             | Token::Minus
             | Token::Plus => self.prefix(min),
@@ -744,18 +815,32 @@ impl Parser {
             }
             Token::Name(name) => {
                 self.next();
-                if self.peek() == &Token::Open {
-                    self.next();
-                    Expr::Call(name, self.args()?)
-                } else {
-                    Expr::Name(name)
-                }
+                let value = match self.peek() {
+                    Token::Open => {
+                        self.next();
+                        Expr::Call(name, self.args()?)
+                    }
+                    Token::EachOpen => {
+                        self.next();
+                        Expr::CallEach(name, self.args()?)
+                    }
+                    _ => Expr::Name(name),
+                };
+                self.postfix(value)?
             }
-            Token::Open => {
+            // `(3 + 4i) Ω`, `[1; 2] m`: a unit after parentheses, as after a number.
+            Token::Open | Token::OpenBracket => {
                 let start = self.span().start;
-                let inner = self.group()?;
-                // `(3 + 4i) Ω`: a unit after parentheses, as after a number.
-                self.quantity(inner, start)?
+                let inner = if token == Token::Open {
+                    self.group()?
+                } else {
+                    self.matrix()?
+                };
+                if self.postfix_follows() {
+                    self.postfix(inner)?
+                } else {
+                    self.quantity(inner, start)?
+                }
             }
             Token::OpenBrace => self.piecewise()?,
             Token::Minus | Token::Plus => {
@@ -779,6 +864,92 @@ impl Parser {
         };
         self.leave();
         Ok(value)
+    }
+
+    /// Whether an index or the sign of the transpose comes next.
+    fn postfix_follows(&self) -> bool {
+        matches!(self.peek(), Token::OpenBracket | Token::Transpose)
+    }
+
+    /// `value` with the indexes and transposes after it: `A[1, 2]`, `A⊤`.
+    fn postfix(&mut self, value: Expr) -> Result<Expr, ParseError> {
+        let mut value = value;
+        while self.postfix_follows() {
+            if self.next() == Token::Transpose {
+                value = Expr::Call("transpose".into(), vec![value]);
+                continue;
+            }
+            if self.peek() == &Token::CloseBracket {
+                return Err(self.error("an index is missing, such as v[1]"));
+            }
+            let mut indexes = vec![self.expr(0)?];
+            while self.peek() == &Token::Comma {
+                if indexes.len() == 2 {
+                    return Err(self.error("an element has a row and a column, no more"));
+                }
+                self.next();
+                indexes.push(self.expr(0)?);
+            }
+            self.close_bracket()?;
+            value = Expr::Index(Box::new(value), indexes);
+        }
+        Ok(value)
+    }
+
+    /// The matrix whose `[` comes next, and its `]`.
+    fn matrix(&mut self) -> Result<Expr, ParseError> {
+        let mut after = self.next();
+        if self.peek() == &Token::CloseBracket {
+            return Err(
+                self.error("the matrix is empty; write [1, 2] for a row, [1; 2] for a column")
+            );
+        }
+        let mut rows: Vec<Vec<Expr>> = vec![Vec::new()];
+        loop {
+            let at = self.span().start;
+            let element = self.prefix_after(&after, 0)?;
+            let element = self.with(element, at, 0)?;
+            let number = rows.len();
+            if let Some(row) = rows.last_mut() {
+                row.push(element);
+            }
+            let (first, last) = (rows[0].len(), rows[number - 1].len());
+            let ends = self.peek() != &Token::Comma;
+            if last > first || ends && last < first {
+                return Err(ParseError {
+                    message: format!(
+                        "row {number} has {} than the first: each has {first}",
+                        if last > first {
+                            "more elements"
+                        } else {
+                            "fewer elements"
+                        },
+                    ),
+                    span: at..self.last_end,
+                });
+            }
+            match self.peek() {
+                Token::Comma => {}
+                Token::Semicolon => rows.push(Vec::new()),
+                _ => {
+                    self.close_bracket()?;
+                    return Ok(Expr::Matrix(rows));
+                }
+            }
+            after = self.next();
+        }
+    }
+
+    /// Takes the `]` that ends a matrix or an index.
+    fn close_bracket(&mut self) -> Result<(), ParseError> {
+        match self.peek() {
+            Token::CloseBracket => {
+                self.next();
+                Ok(())
+            }
+            Token::End => Err(self.error("a ] is missing")),
+            token => Err(self.error(format!("a , or ] is missing before {token}"))),
+        }
     }
 
     /// The piecewise definition whose `{` comes next, and its `}`.
@@ -891,7 +1062,7 @@ impl Parser {
         let (mut parens, mut braces) = (0, 0);
         for (token, _) in &self.tokens[self.at..] {
             match token {
-                Token::Open => parens += 1,
+                Token::Open | Token::EachOpen => parens += 1,
                 Token::Close => parens -= 1,
                 Token::OpenBrace => braces += 1,
                 Token::CloseBrace => braces -= 1,
@@ -1005,7 +1176,10 @@ impl Parser {
             self.next();
             let next = match self.peek().clone() {
                 Token::Name(name) => {
-                    let called = self.tokens.get(self.at + 1).map(|t| &t.0) == Some(&Token::Open);
+                    let called = matches!(
+                        self.tokens.get(self.at + 1).map(|t| &t.0),
+                        Some(Token::Open | Token::EachOpen | Token::OpenBracket | Token::Transpose)
+                    );
                     if !units::is_unit(&name) || called {
                         None
                     } else if self.params.contains(&name) {
@@ -1019,7 +1193,11 @@ impl Parser {
                         Some(self.unit_factor(Some(start))?)
                     }
                 }
-                Token::Open => self.unit_factor(Some(start)).ok(),
+                // `(s)[1]` is an element, not a unit.
+                Token::Open => self
+                    .unit_factor(Some(start))
+                    .ok()
+                    .filter(|_| !self.postfix_follows()),
                 _ => None,
             };
             let Some(next) = next else {

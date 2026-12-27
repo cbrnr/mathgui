@@ -10,7 +10,7 @@
 use std::f64::consts::PI;
 
 use crate::ast::Unit;
-use crate::commands::ANGLE;
+use crate::commands::{ANGLE, TRANSPOSE};
 use crate::rows::{Node, Row};
 
 /// The powers of the seven SI base units a quantity has: m, kg, s, A, K, mol and cd.
@@ -397,8 +397,8 @@ pub fn unit_roles_in(row: &Row, condition: bool) -> Vec<Option<Role>> {
             && crate::parse::parse_unit(&Row::new(vec![nodes[i].clone()]).linear()).is_ok()
     };
     // Whether the `e` at `i` begins a number's exponent.
+    let digit = |i: usize| char_at(i).is_some_and(|c| c.is_ascii_digit());
     let exponent = |i: usize| {
-        let digit = |i: usize| char_at(i).is_some_and(|c| c.is_ascii_digit());
         matches!(char_at(i), Some('e' | 'E'))
             && (digit(i + 1) || matches!(char_at(i + 1), Some('+' | '-')) && digit(i + 2))
     };
@@ -424,13 +424,21 @@ pub fn unit_roles_in(row: &Row, condition: bool) -> Vec<Option<Role>> {
                 let next = i + 1;
                 if letter(next) {
                     let end = name_end(next);
-                    let called = matches!(nodes.get(end), Some(Node::Paren(_)));
+                    let called = matches!(
+                        nodes.get(end),
+                        Some(Node::Paren(_) | Node::Index(_) | Node::Char('.' | TRANSPOSE))
+                    );
                     if !called && !goes_on(end) && crate::units::is_unit(&name(next..end)) {
                         units[i..end].iter_mut().for_each(|u| *u = role);
                         i = end;
                         continue;
                     }
-                } else if group(next) {
+                } else if group(next)
+                    && !matches!(
+                        nodes.get(next + 1),
+                        Some(Node::Index(_) | Node::Char(TRANSPOSE))
+                    )
+                {
                     units[i] = role;
                     units[next] = role;
                     i = next + 1;
@@ -518,6 +526,8 @@ pub fn unit_roles_in(row: &Row, condition: bool) -> Vec<Option<Role>> {
                 }
                 after_number = false;
             }
+            // The point of `sin.(v)` and `v.^2` is no number's.
+            Node::Char('.') if !digit(i + 1) && !(i > 0 && digit(i - 1)) => after_number = false,
             Node::Char(c) => {
                 after_number = c.is_ascii_digit() || matches!(c, '.' | ')');
                 // An angle goes on through its sign and its number, no further.
@@ -535,7 +545,7 @@ pub fn unit_roles_in(row: &Row, condition: bool) -> Vec<Option<Role>> {
                     && char_at(i - 2) == Some('1')
                     && char_at(i - 3) == Some('\u{D7}');
             }
-            Node::Paren(_) => after_number = true,
+            Node::Paren(_) | Node::Matrix(_) => after_number = true,
             _ => after_number = false,
         }
         i += 1;

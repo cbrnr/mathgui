@@ -37,6 +37,11 @@ pub enum Node {
     Sqrt(Row),
     /// Parentheses around a row, as tall as it is.
     Paren(Row),
+    /// Brackets around the index of an element, after what it is an element of: `v[1]`.
+    Index(Row),
+    /// The elements of a matrix in brackets, row by row; as many in each, but for text still
+    /// being typed.
+    Matrix(Vec<Vec<Row>>),
     /// The cases of a piecewise definition, one below the other after a brace. The `if`
     /// before a condition is drawn, but no part of its row.
     Cases(Vec<CaseRows>),
@@ -120,7 +125,7 @@ impl Row {
     /// The row as text mode's syntax: a fraction and its parts in parentheses, a superscript
     /// after `^` in parentheses, a subscript after `_`, a root as `sqrt(…)`, a power of ten
     /// after a cross (`1.5×10⁹`, as formulas are typeset) as an exponent (`1.5e9`), `≔` as
-    /// `:=`, cases in braces (`{0 if x<0; x otherwise}`), and an empty row as [`PLACEHOLDER`]. Read by the parser, it means what the tree
+    /// `:=`, cases in braces (`{0 if x<0; x otherwise}`), a matrix and an index in brackets, and an empty row as [`PLACEHOLDER`]. Read by the parser, it means what the tree
     /// shows.
     pub fn linear(&self) -> String {
         let mut text = String::new();
@@ -186,6 +191,25 @@ impl Row {
                     row.write_linear(text);
                     text.push(')');
                 }
+                Node::Index(row) => {
+                    text.push('[');
+                    row.write_linear(text);
+                    text.push(']');
+                }
+                Node::Matrix(rows) => {
+                    text.push('[');
+                    for (i, row) in rows.iter().enumerate() {
+                        for (j, element) in row.iter().enumerate() {
+                            text.push_str(match (i, j) {
+                                (0, 0) => "",
+                                (_, 0) => "; ",
+                                _ => ", ",
+                            });
+                            element.write_linear(text);
+                        }
+                    }
+                    text.push(']');
+                }
                 Node::Cases(cases) => {
                     text.push('{');
                     for (i, case) in cases.iter().enumerate() {
@@ -222,7 +246,8 @@ impl Node {
         match self {
             Node::Char(_) => 0,
             Node::Frac { .. } => 2,
-            Node::Sup(_) | Node::Sub(_) | Node::Sqrt(_) | Node::Paren(_) => 1,
+            Node::Sup(_) | Node::Sub(_) | Node::Sqrt(_) | Node::Paren(_) | Node::Index(_) => 1,
+            Node::Matrix(rows) => rows.iter().map(Vec::len).sum(),
             Node::Cases(cases) => 2 * cases.len(),
         }
     }
@@ -237,7 +262,15 @@ impl Node {
         match (self, index) {
             (Node::Frac { num, .. }, 0) => Some(num),
             (Node::Frac { den, .. }, 1) => Some(den),
-            (Node::Sup(row) | Node::Sub(row) | Node::Sqrt(row) | Node::Paren(row), 0) => Some(row),
+            (
+                Node::Sup(row)
+                | Node::Sub(row)
+                | Node::Sqrt(row)
+                | Node::Paren(row)
+                | Node::Index(row),
+                0,
+            ) => Some(row),
+            (Node::Matrix(rows), index) => rows.iter().flatten().nth(index),
             (Node::Cases(cases), index) => cases.get(index / 2).map(|case| match index % 2 {
                 0 => &case.value,
                 _ => &case.condition,
@@ -250,7 +283,15 @@ impl Node {
         match (self, index) {
             (Node::Frac { num, .. }, 0) => Some(num),
             (Node::Frac { den, .. }, 1) => Some(den),
-            (Node::Sup(row) | Node::Sub(row) | Node::Sqrt(row) | Node::Paren(row), 0) => Some(row),
+            (
+                Node::Sup(row)
+                | Node::Sub(row)
+                | Node::Sqrt(row)
+                | Node::Paren(row)
+                | Node::Index(row),
+                0,
+            ) => Some(row),
+            (Node::Matrix(rows), index) => rows.iter_mut().flatten().nth(index),
             (Node::Cases(cases), index) => cases.get_mut(index / 2).map(|case| match index % 2 {
                 0 => &mut case.value,
                 _ => &mut case.condition,

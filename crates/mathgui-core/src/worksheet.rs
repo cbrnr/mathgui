@@ -329,9 +329,9 @@ impl Worksheet {
                     let written = written
                         .strip_suffix(&format!(" = {form}"))
                         .unwrap_or(&written);
-                    writeln!(report, "{written} = {}", format_as(*value, form))
+                    writeln!(report, "{written} = {}", format_as(value, form))
                 }
-                (_, Ok(Some(value))) => writeln!(report, "{written} {}", format(*value, None)),
+                (_, Ok(Some(value))) => writeln!(report, "{written} {}", format(value, None)),
                 (_, Ok(None)) => writeln!(report, "{written}"),
                 (_, Err(message)) => writeln!(report, "{written}  error: {message}"),
             };
@@ -348,7 +348,7 @@ impl Outcome {
             return None;
         };
         let form = self.statement.as_ref().and_then(Statement::form);
-        Some(form.map_or_else(|| format(*value, None), |form| format_as(*value, form)))
+        Some(form.map_or_else(|| format(value, None), |form| format_as(value, form)))
     }
 }
 

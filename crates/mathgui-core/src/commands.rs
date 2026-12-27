@@ -49,6 +49,16 @@ const GREEK: &[(&str, char)] = &[
 /// The angle sign, between a magnitude and an angle: `5∠30°`. `@` types it.
 pub const ANGLE: char = '\u{2220}';
 
+/// The transpose of the matrix before it, `A⊤`, drawn as a raised T; text mode prints
+/// `transpose(A)`.
+pub const TRANSPOSE: char = '\u{22A4}';
+
+/// `.*` as one character: each element times the other's.
+pub const EACH_TIMES: char = '\u{2299}';
+
+/// `./` as one character: each element divided by the other's.
+pub const EACH_OVER: char = '\u{2298}';
+
 /// The character the command `name` (written after a backslash) stands for, if any.
 pub fn command(name: &str) -> Option<char> {
     if name == "angle" {

@@ -5,13 +5,14 @@
 //! dot of a product). A unit follows its number (`5m`; the layout sets it apart and
 //! upright), the units with powers below 0 under a fraction bar. Parentheses go only where
 //! the tree needs them, fewer than in text mode, as a fraction and a superscript already
-//! group their parts. The imaginary unit after a number is `i` or `j`, as
+//! group their parts. A matrix has its elements in rows and columns, `.*` is ⊙, `./` is ⊘,
+//! and `transpose(A)` a raised T after `A`. The imaginary unit after a number is `i` or `j`, as
 //! [`ImaginaryUnit`] says: text mode reads both, so the tree's text reads back either way.
 
 use crate::ast::{Condition, Expr, Form, Op, Statement, Unit};
-use crate::commands::ANGLE;
+use crate::commands::{ANGLE, EACH_OVER, EACH_TIMES, TRANSPOSE};
 use crate::parse::{parse, parse_expr, parse_unit};
-use crate::print::{condition_tightness, polar_quantity};
+use crate::print::{condition_tightness, polar_quantity, takes_index};
 use crate::rows::{CaseRows, Node, OTHERWISE, Row};
 use crate::units;
 
@@ -137,6 +138,13 @@ pub fn result(text: &str, imaginary: ImaginaryUnit) -> Row {
 /// between `=` and the unit (`50` of `50 km/h`).
 pub fn result_value(text: &str, imaginary: ImaginaryUnit) -> Row {
     let number = split_result(text).0;
+    if let Some(elements) = number.strip_prefix('[').and_then(|t| t.strip_suffix(']')) {
+        let rows = elements
+            .split("; ")
+            .map(|row| row.split(", ").map(|e| result(e, imaginary)).collect())
+            .collect();
+        return Row::new(vec![Node::Matrix(rows)]);
+    }
     match number
         .strip_prefix('(')
         .and_then(|inner| inner.strip_suffix(')'))
@@ -147,8 +155,12 @@ pub fn result_value(text: &str, imaginary: ImaginaryUnit) -> Row {
 }
 
 /// A result in polar form typeset in its parts, for a formula that has the `∠` between them:
-/// `138.8∠-43.9° Ω` as its magnitude, its angle in degrees, and its unit if it has one.
+/// `138.8∠-43.9° Ω` as its magnitude, its angle in degrees, and its unit if it has one. `None`
+/// for a matrix, whose elements each have a `∠`.
 pub fn polar_result(text: &str, imaginary: ImaginaryUnit) -> Option<(Row, Row, Option<Row>)> {
+    if text.starts_with('[') {
+        return None;
+    }
     let (magnitude, rest) = text.split_once(ANGLE)?;
     let (angle, unit) = rest.split_once('\u{B0}')?;
     let mut angle = result_number(angle, imaginary);
@@ -238,7 +250,7 @@ fn tightness(expr: &Expr) -> u8 {
         // Nothing marks where the cases end but the parentheses around them.
         Expr::Piecewise { .. } => 0,
         Expr::Binary(Op::Add | Op::Sub, ..) => SUM,
-        Expr::Binary(Op::Mul, ..) => PRODUCT,
+        Expr::Binary(Op::Mul | Op::EachMul | Op::EachDiv, ..) => PRODUCT,
         Expr::Neg(_) => NEG,
         Expr::Binary(Op::Polar, ..) => POLAR,
         Expr::Quantity(number, unit) if polar_quantity(number, unit) => POLAR,
@@ -246,12 +258,15 @@ fn tightness(expr: &Expr) -> u8 {
         Expr::Number(value) | Expr::Imaginary(value) if shown_number(*value).contains('e') => {
             QUANTITY
         }
-        Expr::Binary(Op::Pow, ..) => POWER,
+        Expr::Binary(Op::Pow | Op::EachPow, ..) => POWER,
         Expr::Binary(Op::Div, ..)
         | Expr::Number(_)
         | Expr::Imaginary(_)
         | Expr::Name(_)
-        | Expr::Call(..) => ATOM,
+        | Expr::Call(..)
+        | Expr::CallEach(..)
+        | Expr::Matrix(_)
+        | Expr::Index(..) => ATOM,
     }
 }
 
@@ -271,16 +286,21 @@ fn push_expr(out: &mut Vec<Node>, expr: &Expr, imaginary: ImaginaryUnit) {
             num: self::expr(num, imaginary),
             den: self::expr(den, imaginary),
         }),
-        Expr::Binary(Op::Pow, base, exponent) => {
+        Expr::Binary(op @ (Op::Pow | Op::EachPow), base, exponent) => {
             // A fraction or a power raised again needs parentheses to say what is raised.
             let bare = match &**base {
-                Expr::Binary(Op::Div | Op::Pow, ..) => false,
+                Expr::Binary(Op::Div, ..) => false,
+                // Two scripts side by side.
+                base if is_transpose(base) => false,
                 base => tightness(base) == ATOM,
             };
             if bare {
                 push_expr(out, base, imaginary);
             } else {
                 out.push(Node::Paren(self::expr(base, imaginary)));
+            }
+            if *op == Op::EachPow {
+                out.push(Node::Char('.'));
             }
             out.push(Node::Sup(self::expr(exponent, imaginary)));
         }
@@ -293,7 +313,9 @@ fn push_expr(out: &mut Vec<Node>, expr: &Expr, imaginary: ImaginaryUnit) {
             };
             // A unit but an angle's would be read as the whole number's.
             let bare = match inner {
-                Expr::Quantity(_, unit) => units::is_angle(unit),
+                Expr::Quantity(number, unit) => {
+                    units::is_angle(unit) && !matches!(**number, Expr::Matrix(_))
+                }
                 Expr::Neg(_) => false,
                 inner => tightness(inner) >= QUANTITY,
             };
@@ -307,6 +329,8 @@ fn push_expr(out: &mut Vec<Node>, expr: &Expr, imaginary: ImaginaryUnit) {
             let (left_min, right_min, sign) = match op {
                 Op::Add => (SUM, SUM + 1, '+'),
                 Op::Sub => (SUM, SUM + 1, '-'),
+                Op::EachMul => (PRODUCT, PRODUCT + 1, EACH_TIMES),
+                Op::EachDiv => (PRODUCT, PRODUCT + 1, EACH_OVER),
                 _ => (PRODUCT, PRODUCT + 1, '*'),
             };
             // `(5m)·s`: `5m·s` would be a quantity in m·s.
@@ -320,7 +344,9 @@ fn push_expr(out: &mut Vec<Node>, expr: &Expr, imaginary: ImaginaryUnit) {
         }
         Expr::Quantity(number, unit) => {
             match &**number {
-                Expr::Number(_) | Expr::Imaginary(_) => push_expr(out, number, imaginary),
+                Expr::Number(_) | Expr::Imaginary(_) | Expr::Matrix(_) => {
+                    push_expr(out, number, imaginary);
+                }
                 inner if polar_quantity(inner, unit) => push_expr(out, inner, imaginary),
                 inner => out.push(Node::Paren(self::expr(inner, imaginary))),
             }
@@ -329,16 +355,27 @@ fn push_expr(out: &mut Vec<Node>, expr: &Expr, imaginary: ImaginaryUnit) {
         Expr::Call(name, args) if name == "sqrt" && args.len() == 1 => {
             out.push(Node::Sqrt(self::expr(&args[0], imaginary)));
         }
+        Expr::Call(_, args) if is_transpose(expr) => {
+            push_indexed(out, &args[0], imaginary);
+            out.push(Node::Char(TRANSPOSE));
+        }
         Expr::Call(name, args) => {
             push_name(out, name);
-            let mut inner = Vec::new();
-            for (i, arg) in args.iter().enumerate() {
-                if i > 0 {
-                    inner.push(Node::Char(','));
-                }
-                push_expr(&mut inner, arg, imaginary);
-            }
-            out.push(Node::Paren(Row::new(inner)));
+            out.push(Node::Paren(list(args, imaginary)));
+        }
+        Expr::CallEach(name, args) => {
+            push_name(out, name);
+            out.push(Node::Char('.'));
+            out.push(Node::Paren(list(args, imaginary)));
+        }
+        Expr::Matrix(rows) => out.push(Node::Matrix(
+            rows.iter()
+                .map(|row| row.iter().map(|e| self::expr(e, imaginary)).collect())
+                .collect(),
+        )),
+        Expr::Index(value, indexes) => {
+            push_indexed(out, value, imaginary);
+            out.push(Node::Index(list(indexes, imaginary)));
         }
         Expr::Piecewise { cases, otherwise } => {
             let mut rows: Vec<CaseRows> = cases
@@ -361,6 +398,32 @@ fn push_expr(out: &mut Vec<Node>, expr: &Expr, imaginary: ImaginaryUnit) {
             out.push(Node::Cases(rows));
         }
     }
+}
+
+/// Whether `expr` is a transpose, which is drawn as a sign after the matrix.
+fn is_transpose(expr: &Expr) -> bool {
+    matches!(expr, Expr::Call(name, args) if name == "transpose" && args.len() == 1)
+}
+
+/// `value` before an index or the sign of the transpose, in parentheses if it needs them.
+fn push_indexed(out: &mut Vec<Node>, value: &Expr, imaginary: ImaginaryUnit) {
+    if takes_index(value) {
+        push_expr(out, value, imaginary);
+    } else {
+        out.push(Node::Paren(self::expr(value, imaginary)));
+    }
+}
+
+/// `exprs` typeset with commas between them.
+fn list(exprs: &[Expr], imaginary: ImaginaryUnit) -> Row {
+    let mut out = Vec::new();
+    for (i, expr) in exprs.iter().enumerate() {
+        if i > 0 {
+            out.push(Node::Char(','));
+        }
+        push_expr(&mut out, expr, imaginary);
+    }
+    Row::new(out)
 }
 
 /// A condition typeset, in parentheses unless it holds together at least `min` tightly: its
@@ -416,7 +479,9 @@ fn push_operand(out: &mut Vec<Node>, operand: &Expr, min: u8, neg: bool, imagina
 fn ends_with_quantity(expr: &Expr) -> bool {
     match expr {
         Expr::Quantity(..) => true,
-        Expr::Neg(inner) | Expr::Binary(Op::Mul, _, inner) => ends_with_quantity(inner),
+        Expr::Neg(inner) | Expr::Binary(Op::Mul | Op::EachMul | Op::EachDiv, _, inner) => {
+            ends_with_quantity(inner)
+        }
         _ => false,
     }
 }
@@ -426,7 +491,9 @@ fn ends_with_quantity(expr: &Expr) -> bool {
 fn starts_with_unit(expr: &Expr) -> bool {
     match expr {
         Expr::Name(name) => units::is_unit(name),
-        Expr::Binary(_, left, _) | Expr::Quantity(left, _) => starts_with_unit(left),
+        Expr::Binary(_, left, _) | Expr::Quantity(left, _) | Expr::Index(left, _) => {
+            starts_with_unit(left)
+        }
         _ => false,
     }
 }

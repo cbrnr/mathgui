@@ -1970,8 +1970,10 @@ impl Typeset {
                     &typeset::result_value(value, imaginary),
                     FONT_SIZE,
                 );
+                // A matrix in polar form goes after the `∠`, before the unit.
+                let after = equals + usize::from(form.polar);
                 Typeset::Math {
-                    formula: layout_with_insets(&fonts.math, rows, FONT_SIZE, &[(equals, number)]),
+                    formula: layout_with_insets(&fonts.math, rows, FONT_SIZE, &[(after, number)]),
                     result: None,
                 }
             }
