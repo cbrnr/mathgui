@@ -8,7 +8,7 @@
 
 use mathgui_core::ast::{Graph, Shape};
 use mathgui_core::markdown::{Block, inlines};
-use mathgui_core::plot::{COLORS, Curve, Drawing, Line, Name, Plot, Scale, Trace, Traced};
+use mathgui_core::plot::{Drawing, Line, Name, Plot, Scale, Trace, Traced};
 use mathgui_core::rows::{Node, Row};
 use mathgui_core::typeset::{self, ImaginaryUnit};
 
@@ -24,6 +24,9 @@ pub struct Graphic {
     pub inks: Vec<Ink>,
     /// The frame the curves are in.
     pub frame: Rect,
+    /// The x and the y axis as they are drawn: with one scale for both, one of them goes on
+    /// further than what is shown needs.
+    pub axes: Option<Box<[Scale; 2]>>,
 }
 
 /// What an item of a plot is.
@@ -254,6 +257,7 @@ pub fn layout_plot(
         }
     }
     graphic.frame = frame;
+    graphic.axes = Some(Box::new([x.clone(), y.clone()]));
     let across = |place: f64| frame.left + place as f32 * (frame.right - frame.left);
     let down = |place: f64| frame.bottom - place as f32 * (frame.bottom - frame.top);
 
@@ -287,7 +291,7 @@ pub fn layout_plot(
     };
     for (index, (curve, trace)) in plot.curves.iter().zip(&traced.traces).enumerate() {
         if let Some(Ok(trace)) = trace {
-            let ink = Ink::Curve(color(curve, index));
+            let ink = Ink::Curve(plot.color(index));
             draw(&mut graphic, trace, curve.line, ink, frame, to_page);
         }
     }
@@ -358,13 +362,6 @@ impl Piece {
             .collect();
         self
     }
-}
-
-/// The color of the curve `index`: the one it chose, or the next in order.
-fn color(curve: &Curve, index: usize) -> u8 {
-    curve
-        .color
-        .unwrap_or((index % usize::from(COLORS)) as u8 + 1)
 }
 
 /// An axis's name with its unit: `t (ms)`; the unit alone without a name.
@@ -485,7 +482,7 @@ fn legend(
                 };
                 Entry {
                     piece,
-                    looks: Some((looks, Ink::Curve(color(curve, index)))),
+                    looks: Some((looks, Ink::Curve(plot.color(index)))),
                 }
             }
             Some(Err(_)) => Entry {

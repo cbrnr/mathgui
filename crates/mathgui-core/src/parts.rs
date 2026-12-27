@@ -15,7 +15,7 @@
 use std::collections::HashMap;
 use std::ops::Range;
 
-use crate::commands::{ANGLE, EACH_OVER, EACH_TIMES, ELEMENT_OF, RANGE, TRANSPOSE};
+use crate::commands::{ANGLE, ARROW, EACH_OVER, EACH_TIMES, ELEMENT_OF, RANGE, TRANSPOSE};
 use crate::editor::Selection;
 use crate::rows::{Caret, CaseRows, LOOP_WORDS, Node, OTHERWISE, Row, Step};
 use crate::typeset::DEFINE;
@@ -26,6 +26,8 @@ use crate::units::{Role, unit_roles_in};
 pub enum Kind {
     /// `t^2 for t in 0..10`.
     Loops,
+    /// `0 → Z_R → Z`, a plot's.
+    Arrows,
     /// `x < 0 or x > 1`.
     Or,
     /// `x > 0 and x < 1`.
@@ -112,6 +114,7 @@ fn level(c: char) -> Option<Kind> {
         '=' | '<' | '>' | '\u{2260}' | '\u{2264}' | '\u{2265}' => Some(Kind::Equation),
         ',' => Some(Kind::List),
         RANGE => Some(Kind::Range),
+        ARROW => Some(Kind::Arrows),
         ELEMENT_OF => Some(Kind::Loops),
         '+' | '-' | '\u{2212}' => Some(Kind::Sum),
         '*' | '/' | '\u{B7}' | '\u{D7}' | '\u{F7}' | '\u{22C5}' | EACH_TIMES | EACH_OVER => {
@@ -230,7 +233,8 @@ pub fn parts(row: &Row, condition: bool) -> Vec<Part> {
 /// The kind that comes after `kind`, binding more.
 fn next(kind: Kind) -> Kind {
     match kind {
-        Kind::Loops => Kind::Or,
+        Kind::Loops => Kind::Arrows,
+        Kind::Arrows => Kind::Or,
         Kind::Or => Kind::And,
         Kind::And => Kind::Not,
         Kind::Not => Kind::Equation,
@@ -692,6 +696,10 @@ fn read_row(text: &[char], at: &mut usize, path: &[Step], end: End, chars: &mut 
                     '>' => '\u{2265}',
                     _ => '\u{2260}',
                 })
+            }
+            '-' if text.get(*at + 1) == Some(&'>') => {
+                *at += 2;
+                Node::Char(ARROW)
             }
             '(' => {
                 *at += 1;

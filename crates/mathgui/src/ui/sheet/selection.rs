@@ -17,7 +17,7 @@ use crate::menu::ContextMenu;
 
 use super::headers::slot_id;
 use super::pages::right;
-use super::{Colors, GRID, Sheet, State, editor_id, snap, text};
+use super::{Colors, GRID, Sheet, State, snap};
 
 /// The arrow keys, and the step of the grid each goes.
 const ARROWS: [(Key, Vec2); 4] = [
@@ -132,13 +132,14 @@ impl Sheet {
             let Some(index) = self.index(id) else {
                 return;
             };
-            let chars = text(&self.state.worksheet.regions[index]).chars().count();
-            let mut state = TextEditState::load(ctx, editor_id(id)).unwrap_or_default();
+            let chars = self.edited_text(index).chars().count();
+            let text_id = self.text_id(id);
+            let mut state = TextEditState::load(ctx, text_id).unwrap_or_default();
             state.cursor.set_char_range(Some(CCursorRange::two(
                 CCursor::new(0),
                 CCursor::new(chars),
             )));
-            state.store(ctx, editor_id(id));
+            state.store(ctx, text_id);
         } else if let Some(slot) = self.header_edited() {
             let chars = self.header_text(slot).chars().count();
             let mut state = TextEditState::load(ctx, slot_id(slot)).unwrap_or_default();
@@ -192,7 +193,10 @@ impl Sheet {
             self.select_next(next);
         } else if edit {
             if let [index] = self.selected()[..]
-                && self.state.worksheet.regions[index].content.size().is_none()
+                && !matches!(
+                    self.state.worksheet.regions[index].content,
+                    Content::Picture(_)
+                )
             {
                 self.clicked = Some((self.state.ids[index], None));
             }

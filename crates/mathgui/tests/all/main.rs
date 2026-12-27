@@ -4,5 +4,6 @@ mod arrange;
 mod cli;
 mod headers;
 mod pages;
+mod plots;
 mod space;
 mod ui;

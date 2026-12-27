@@ -104,7 +104,10 @@ fn editing(platform: Platform) -> Vec<Row> {
         row("Select Less of a Formula", "Shift+↓"),
         row("Break a Line in a Text Region", "Shift+Return"),
         row("End a Region and Select It", "Esc"),
-        row("Select a Region", "Click on its edge, or on a picture"),
+        row(
+            "Select a Region",
+            "Click on its edge, or on a picture or plot",
+        ),
         row("Select More Regions", "Shift+click"),
         row("Select Regions in a Rectangle", "Drag on the page"),
         row("Select from the Insertion Point", "Shift+arrow keys"),
@@ -113,7 +116,9 @@ fn editing(platform: Platform) -> Vec<Row> {
         row("Move the Regions Selected", "Drag an edge, or arrow keys"),
         row("Delete the Regions Selected", "Delete"),
         row("Arrange the Regions Selected", "Right-click"),
-        row("Scale a Picture", "Drag its corner"),
+        row("Edit a Plot", "Double-click it, or Return when selected"),
+        row("Go Through a Plot's Texts", "Tab, Shift+Tab"),
+        row("Scale a Picture or Plot", "Drag its corner"),
         row("Zoom", &format!("{command}scroll, or pinch")),
         row("Pan", "Scroll, or drag with the middle button"),
     ]

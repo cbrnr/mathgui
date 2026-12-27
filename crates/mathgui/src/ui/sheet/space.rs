@@ -103,7 +103,8 @@ impl Sheet {
         let (Some(index), Some(own)) = (self.index(id), self.drawn(id)) else {
             return;
         };
-        if self.dragging.is_some() || !self.history.in_group(group) {
+        // A plot's typing changes nothing of its height.
+        if self.dragging.is_some() || !self.history.in_group(group) || self.is_plot(id) {
             return;
         }
         let extent = own.extent;

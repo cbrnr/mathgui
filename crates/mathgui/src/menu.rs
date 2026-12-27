@@ -170,6 +170,7 @@ impl ContextMenu {
                 action(platform, Action::InsertSpace),
                 action(platform, Action::RemoveSpace),
                 Item::Separator,
+                action(platform, Action::InsertPlot),
                 action(platform, Action::InsertPicture),
                 Item::Separator,
                 action(platform, Action::InsertPageBreak),
@@ -280,6 +281,7 @@ pub fn menu_bar(platform: Platform) -> Vec<Menu> {
         title: "Insert",
         role: Role::Plain,
         items: vec![
+            a(Action::InsertPlot),
             a(Action::InsertPicture),
             a(Action::InsertPageBreak),
             Item::Separator,

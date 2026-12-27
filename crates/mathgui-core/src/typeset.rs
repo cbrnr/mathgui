@@ -9,9 +9,9 @@
 //! and `transpose(A)` a raised T after `A`. The imaginary unit after a number is `i` or `j`, as
 //! [`ImaginaryUnit`] says: text mode reads both, so the tree's text reads back either way.
 
-use crate::ast::{Condition, Expr, Form, Graph, Index, Op, Point, Shape, Statement, Unit};
+use crate::ast::{Condition, Expr, Form, Graph, Index, Loop, Op, Point, Shape, Statement, Unit};
 use crate::commands::{ANGLE, ARROW, EACH_OVER, EACH_TIMES, ELEMENT_OF, RANGE, TRANSPOSE};
-use crate::parse::{parse, parse_expr, parse_unit};
+use crate::parse::{parse, parse_expr, parse_graph, parse_unit};
 use crate::print::{condition_tightness, polar_quantity, takes_index};
 use crate::rows::{CaseRows, Node, OTHERWISE, Row};
 use crate::units;
@@ -149,6 +149,27 @@ pub fn graph(graph: &Graph, imaginary: ImaginaryUnit) -> Row {
         }
     }
     Row::new(out)
+}
+
+/// A plot's formula typeset whole, with its `for`, as it is edited; its characters as they were
+/// typed if it doesn't parse.
+pub fn graph_formula(text: &str, imaginary: ImaginaryUnit) -> Row {
+    let Ok(graph) = parse_graph(text) else {
+        return Row::chars(text.trim());
+    };
+    let mut row = self::graph(&graph, imaginary);
+    if let Some(each) = &graph.each {
+        push_loop(&mut row.nodes, each, imaginary);
+    }
+    row
+}
+
+/// ` for x in v`.
+fn push_loop(out: &mut Vec<Node>, each: &Loop, imaginary: ImaginaryUnit) {
+    out.extend(Row::chars(" for ").nodes);
+    push_name(out, &each.name);
+    out.extend(Row::chars(" in ").nodes);
+    push_expr(out, &each.values, imaginary);
 }
 
 /// A unit typeset, as it is after a number.
@@ -421,10 +442,7 @@ fn push_expr(out: &mut Vec<Node>, expr: &Expr, imaginary: ImaginaryUnit) {
         Expr::Loops(element, loops) => {
             let mut inner = self::expr(element, imaginary).nodes;
             for each in loops {
-                inner.extend(Row::chars(" for ").nodes);
-                push_name(&mut inner, &each.name);
-                inner.extend(Row::chars(" in ").nodes);
-                push_expr(&mut inner, &each.values, imaginary);
+                push_loop(&mut inner, each, imaginary);
             }
             out.push(Node::Matrix(vec![vec![Row::new(inner)]]));
         }

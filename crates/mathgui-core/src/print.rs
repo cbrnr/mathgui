@@ -542,12 +542,21 @@ pub fn number(value: f64) -> String {
 /// printing it would change more than its spaces (`x·2`, `(a)`, `1.50`), so nothing
 /// typed is ever taken away. `@`, which types `∠`, becomes it.
 pub fn tidy(text: &str) -> Option<String> {
-    let printed = crate::parse::parse(text).ok()?.to_string();
+    spaced_as(text, &crate::parse::parse(text).ok()?.to_string())
+}
+
+/// As [`tidy`], for a plot's formula.
+pub fn tidy_graph(text: &str) -> Option<String> {
+    spaced_as(text, &crate::parse::parse_graph(text).ok()?.to_string())
+}
+
+/// `printed`, if only its spaces tell it apart from `text`.
+fn spaced_as(text: &str, printed: &str) -> Option<String> {
     let bare = |s: &str| {
         s.chars()
             .filter(|c| !c.is_whitespace())
             .map(|c| if c == '@' { ANGLE } else { c })
             .collect::<String>()
     };
-    (bare(&printed) == bare(text)).then_some(printed)
+    (bare(printed) == bare(text)).then(|| printed.to_owned())
 }

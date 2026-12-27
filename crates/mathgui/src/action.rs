@@ -69,6 +69,8 @@ pub enum Action {
     TogglePalette,
     /// Shows or hides the grid on the page.
     ToggleGrid,
+    /// Puts an empty plot on the page, to edit its first formula.
+    InsertPlot,
     /// Puts a picture file on the page, chosen in a file dialog.
     InsertPicture,
     /// Begins a new page at the insertion point's line, or that of the region edited or
@@ -124,6 +126,7 @@ impl Action {
             Action::EditAsText => "Edit as Text",
             Action::TogglePalette => "Show Palette",
             Action::ToggleGrid => "Show Grid",
+            Action::InsertPlot => "Plot",
             Action::InsertPicture => "Picture…",
             Action::InsertPageBreak => "Page Break",
             Action::RemovePageBreak => "Remove Page Break",

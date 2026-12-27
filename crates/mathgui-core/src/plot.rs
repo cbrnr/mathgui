@@ -102,7 +102,88 @@ pub struct Axis {
     pub log: bool,
 }
 
+/// A text of a plot that can be edited.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Field {
+    /// The formula of the curve at an index; the index after the last one is that of a curve
+    /// yet to come.
+    Curve(usize),
+    /// What is said about the x axis, and about the y axis.
+    X(Said),
+    Y(Said),
+}
+
+/// What can be said about an axis in a text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Said {
+    From,
+    To,
+    Unit,
+    Name,
+}
+
+impl Said {
+    pub const ALL: [Said; 4] = [Said::From, Said::To, Said::Unit, Said::Name];
+}
+
 impl Plot {
+    /// The text in `field`, empty where nothing is said.
+    pub fn text(&self, field: Field) -> &str {
+        let said = match field {
+            Field::Curve(index) => return self.curves.get(index).map_or("", |c| &c.formula),
+            Field::X(said) => self.x.said(said),
+            Field::Y(said) => self.y.said(said),
+        };
+        said.as_deref().unwrap_or("")
+    }
+
+    /// Puts `text` into `field`; an empty one leaves an axis automatic. Text for the curve
+    /// after the last one makes it.
+    pub fn set_text(&mut self, field: Field, text: &str) {
+        let said = match field {
+            Field::Curve(index) => {
+                if let Some(curve) = self.curves.get_mut(index) {
+                    text.clone_into(&mut curve.formula);
+                } else if !text.is_empty() {
+                    self.curves.push(Curve {
+                        formula: text.to_owned(),
+                        ..Curve::default()
+                    });
+                }
+                return;
+            }
+            Field::X(said) => self.x.said_mut(said),
+            Field::Y(said) => self.y.said_mut(said),
+        };
+        *said = Some(text.to_owned()).filter(|text| !text.trim().is_empty());
+    }
+
+    /// The color of the curve `index`, one of the [`COLORS`] from 1: the one it chose, or the
+    /// next in order.
+    pub fn color(&self, index: usize) -> u8 {
+        let chosen = self.curves.get(index).and_then(|curve| curve.color);
+        chosen.unwrap_or((index % usize::from(COLORS)) as u8 + 1)
+    }
+
+    /// All its fields in order: the curves, the one yet to come, and the axes.
+    pub fn fields(&self) -> Vec<Field> {
+        let curves = (0..=self.curves.len()).map(Field::Curve);
+        curves
+            .chain(Said::ALL.map(Field::X))
+            .chain(Said::ALL.map(Field::Y))
+            .collect()
+    }
+
+    /// Whether nothing is said in it: it shows nothing, and has no looks of its own.
+    pub fn is_blank(&self) -> bool {
+        let curves = self.curves.iter();
+        curves.map(|c| c.formula.trim()).all(str::is_empty)
+            && Plot {
+                curves: Vec::new(),
+                ..self.clone()
+            } == Plot::new(self.width, self.height)
+    }
+
     /// An empty plot of a size in points.
     pub fn new(width: f32, height: f32) -> Plot {
         Plot {
@@ -214,6 +295,24 @@ impl Curve {
 }
 
 impl Axis {
+    fn said(&self, what: Said) -> &Option<String> {
+        match what {
+            Said::From => &self.from,
+            Said::To => &self.to,
+            Said::Unit => &self.unit,
+            Said::Name => &self.name,
+        }
+    }
+
+    fn said_mut(&mut self, what: Said) -> &mut Option<String> {
+        match what {
+            Said::From => &mut self.from,
+            Said::To => &mut self.to,
+            Said::Unit => &mut self.unit,
+            Said::Name => &mut self.name,
+        }
+    }
+
     /// Reads what a line says about the axis after its name: `to 40 Ω`.
     fn read(&mut self, text: &str) -> Result<(), String> {
         let (word, rest) = first_word(text);

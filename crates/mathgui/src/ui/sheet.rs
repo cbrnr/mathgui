@@ -21,6 +21,8 @@
 //! on the grid to the next, and the others selected with it. A formula's or text's place is where its baseline begins,
 //! typeset or edited; a picture's is its left top corner. Every change can be undone.
 //!
+//! A plot is edited in a panel below it (see [`plots`]).
+//!
 //! A picture comes from Insert → Picture…, a file dropped on the page or a picture pasted;
 //! it goes at the insertion point (a file dropped where it is dropped), at most as wide as
 //! the page. A click anywhere on it selects it, a drag moves it, and dragging its corner scales it, keeping its proportions.
@@ -29,6 +31,7 @@ mod clipboard;
 mod export;
 mod headers;
 mod pages;
+mod plots;
 mod selection;
 mod space;
 
@@ -45,9 +48,9 @@ use eframe::egui::{
 };
 use mathgui_core::editor::Editor;
 use mathgui_core::history::History;
-use mathgui_core::parse::parse;
+use mathgui_core::parse::{parse, parse_graph};
 use mathgui_core::parts::{self, Levels};
-use mathgui_core::plot::{COLORS, Plot, Traced};
+use mathgui_core::plot::{COLORS, Field};
 use mathgui_core::print::tidy;
 use mathgui_core::rows::{Caret, Node, Row};
 use mathgui_core::typeset::ImaginaryUnit;
@@ -182,6 +185,15 @@ pub struct Sheet {
     /// The region whose text has the keyboard (its id), and the group its typing is undone
     /// in.
     editing: Option<(u64, u64)>,
+    /// In a plot, which of its texts that is; none in any other region.
+    field: Option<Field>,
+    /// The plot edited, as it was last drawn without an error in that text.
+    sound: Option<plots::Sound>,
+    /// Whether to scroll to the panel the plot is edited in, as a text of it began to be.
+    reveal_panel: bool,
+    /// A text of a plot clicked this frame (the plot's id), and in a formula in graphical mode
+    /// the caret's place there.
+    field_clicked: Option<(u64, Field, Option<Caret>)>,
     /// The header or footer whose text has the keyboard.
     header: Option<headers::Edited>,
     /// Whether to scroll to it, as its editing began.
@@ -268,6 +280,10 @@ impl Sheet {
             reveal_point: false,
             caret: None,
             editing: None,
+            field: None,
+            sound: None,
+            reveal_panel: false,
+            field_clicked: None,
             header: None,
             reveal_header: false,
             title: String::new(),
@@ -326,6 +342,8 @@ impl Sheet {
         self.history.clear();
         self.point = None;
         self.editing = None;
+        self.field = None;
+        self.sound = None;
         self.header = None;
         self.editor = None;
         self.modes.clear();
@@ -461,23 +479,67 @@ impl Sheet {
     /// Whether the formula edited is in text mode; `None` while no formula is edited.
     pub fn text_mode(&self) -> Option<bool> {
         let index = self.editing()?;
-        matches!(
-            self.state.worksheet.regions[index].content,
-            Content::Math(_)
-        )
-        .then_some(self.editor.is_none())
+        let math = match self.state.worksheet.regions[index].content {
+            Content::Math(_) => true,
+            _ => matches!(self.field, Some(Field::Curve(_))),
+        };
+        math.then_some(self.editor.is_none())
     }
 
-    /// The tree formula `id` is shown and edited as: its statement typeset if its text
+    /// Whether region `id` is a plot, whose formulas have a syntax of their own.
+    fn is_plot(&self, id: u64) -> bool {
+        self.index(id).is_some_and(|index| {
+            let content = &self.state.worksheet.regions[index].content;
+            matches!(content, Content::Plot(_))
+        })
+    }
+
+    /// The text of region `index` that is edited: a formula's or text region's whole, in a
+    /// plot the field's.
+    fn edited_text(&self, index: usize) -> &str {
+        let region = &self.state.worksheet.regions[index];
+        match (&region.content, self.field) {
+            (Content::Plot(plot), Some(field)) => plot.text(field),
+            _ => text(region),
+        }
+    }
+
+    /// The id of the text field that text of region `id` is edited in.
+    fn text_id(&self, id: u64) -> Id {
+        match self.field {
+            Some(field) => plots::field_id(id, field),
+            None => editor_id(id),
+        }
+    }
+
+    /// Puts `text` in place of the text of region `index` that is edited, as part of the
+    /// typing of `group`.
+    fn put_text(&mut self, group: Option<u64>, index: usize, text: String) {
+        let field = self.field;
+        self.change(group, |state| {
+            match &mut state.worksheet.regions[index].content {
+                Content::Math(old) | Content::Text(old) => *old = text,
+                Content::Plot(plot) => {
+                    if let Some(field) = field {
+                        plot.set_text(field, &text);
+                    }
+                }
+                Content::Picture(_) => {}
+            }
+        });
+    }
+
+    /// The tree formula `id`, or a formula of plot `id`, is shown and edited as: its statement typeset if its text
     /// parses; otherwise the tree graphical mode made for the text, or its characters.
     fn rows_for(&self, id: u64, text: &str) -> Row {
-        if parse(text).is_ok() {
-            return typeset::formula(text, self.imaginary);
-        }
-        self.trees
-            .get(&(id, text.to_owned()))
-            .cloned()
-            .unwrap_or_else(|| typeset::formula(text, self.imaginary))
+        let (parses, typeset): (_, fn(&str, ImaginaryUnit) -> Row) = if self.is_plot(id) {
+            (parse_graph(text).is_ok(), typeset::graph_formula)
+        } else {
+            (parse(text).is_ok(), typeset::formula)
+        };
+        let made = self.trees.get(&(id, text.to_owned())).filter(|_| !parses);
+        made.cloned()
+            .unwrap_or_else(|| typeset(text, self.imaginary))
     }
 
     /// Switches the formula edited between graphical mode and text mode, the caret at its
@@ -489,17 +551,28 @@ impl Sheet {
         let Some(index) = self.index(id) else {
             return;
         };
-        let Content::Math(text) = &self.state.worksheet.regions[index].content else {
+        if self.text_mode().is_none() {
             return;
-        };
+        }
+        let text_id = self.text_id(id);
         if self.editor.take().is_some() {
             self.modes.insert(id, FormulaMode::Text);
-            ctx.memory_mut(|m| m.request_focus(editor_id(id)));
-            caret_to(ctx, editor_id(id), text.chars().count());
+            ctx.memory_mut(|m| m.request_focus(text_id));
+            caret_to(ctx, text_id, self.edited_text(index).chars().count());
         } else {
             self.modes.insert(id, FormulaMode::Graphical);
-            ctx.memory_mut(|m| m.surrender_focus(editor_id(id)));
-            self.editor = Some(Editor::new(self.rows_for(id, text)));
+            ctx.memory_mut(|m| m.surrender_focus(text_id));
+            self.editor = Some(self.editor_for(id, index));
+        }
+    }
+
+    /// The structural editor for the text of region `index` (`id`) that is edited.
+    fn editor_for(&self, id: u64, index: usize) -> Editor {
+        let rows = self.rows_for(id, self.edited_text(index));
+        if self.field.is_some() {
+            Editor::for_plot(rows)
+        } else {
+            Editor::new(rows)
         }
     }
 
@@ -508,7 +581,7 @@ impl Sheet {
         let Some(index) = self.index(id) else {
             return;
         };
-        let mut editor = Editor::new(self.rows_for(id, text(&self.state.worksheet.regions[index])));
+        let mut editor = self.editor_for(id, index);
         if let Some(caret) = caret {
             editor.set_caret(caret);
         }
@@ -520,9 +593,14 @@ impl Sheet {
         self.point = None;
     }
 
-    /// Ends the graphical editing of a formula: its id and the undo group of its typing.
+    /// Ends the graphical editing of a formula, and any editing of a plot: the region's id and
+    /// the undo group of its typing. A text field ends by itself.
     fn end_graphical(&mut self) -> Option<(u64, u64)> {
-        self.editor.take()?;
+        let plot = self.end_field();
+        let graphical = self.editor.take().is_some();
+        if !graphical && !plot {
+            return None;
+        }
         self.editing.take()
     }
 
@@ -535,13 +613,11 @@ impl Sheet {
             return;
         };
         let root = editor.root().clone();
-        let text = formula_text(&root);
+        let text = formula_text(&root, editor.is_plots());
         self.trees.insert((id, text.clone()), root);
         // The same text may stand for another tree now.
         self.laid.remove(&id);
-        self.change(Some(group), |state| {
-            state.worksheet.regions[index].content = Content::Math(text);
-        });
+        self.put_text(Some(group), index, text);
     }
 
     /// What has the keyboard, for the palette.
@@ -551,6 +627,13 @@ impl Sheet {
         }
         if self.header.is_some() {
             return Target::Text;
+        }
+        if let Some(field) = self.field {
+            return if plots::is_formula(field) {
+                Target::FormulaText
+            } else {
+                Target::Text
+            };
         }
         match self
             .editing()
@@ -599,34 +682,29 @@ impl Sheet {
             return;
         };
         let region = &self.state.worksheet.regions[index];
-        let math = matches!(region.content, Content::Math(_));
+        let statement = matches!(region.content, Content::Math(_));
+        let math = statement || self.field.is_some_and(plots::is_formula);
         if !math && insert.structure {
             return;
         }
-        let old = text(region);
+        let text_id = self.text_id(id);
+        let old = self.edited_text(index);
         let chars = old.chars().count();
         // Evaluating is the whole formula's: `=` goes at its end, as in graphical mode.
-        let evaluate = math && insert.keys == "=";
+        let evaluate = statement && insert.keys == "=";
         if evaluate && old.trim_end().ends_with('=') {
             return;
         }
         let selected = if evaluate {
             chars..chars
         } else {
-            selected_chars(ctx, editor_id(id), old)
+            selected_chars(ctx, text_id, old)
         };
         let caret = selected.start + insert.text.chars().count() - insert.back;
         let new = replaced(old, selected, insert.text);
-        let content = if math {
-            Content::Math(new)
-        } else {
-            Content::Text(new)
-        };
-        self.change(Some(group), |state| {
-            state.worksheet.regions[index].content = content;
-        });
-        ctx.memory_mut(|m| m.request_focus(editor_id(id)));
-        caret_to(ctx, editor_id(id), caret);
+        self.put_text(Some(group), index, new);
+        ctx.memory_mut(|m| m.request_focus(text_id));
+        caret_to(ctx, text_id, caret);
     }
 
     fn new_id(&mut self) -> u64 {
@@ -660,13 +738,13 @@ impl Sheet {
         self.point = None;
         self.clear_selection();
         self.end_header(ctx);
+        if let Some((id, _)) = self.editing {
+            ctx.memory_mut(|m| m.surrender_focus(self.text_id(id)));
+        }
         if let Some((id, group)) = self.end_graphical() {
             self.remove_if_empty(id, group);
             // Room above it is made as it is drawn next.
             self.ended.push((id, group));
-        }
-        if let Some((id, _)) = self.editing {
-            ctx.memory_mut(|m| m.surrender_focus(editor_id(id)));
         }
     }
 
@@ -753,18 +831,23 @@ impl Sheet {
             caret_to(ctx, headers::slot_id(edited.slot), chars);
         }
         if let Some((id, _)) = self.editing {
-            match self.index(id) {
+            let index = self.index(id);
+            if let Some(index) = index {
+                self.keep_field(index);
+            }
+            match index {
                 Some(index) if self.editor.is_some() => {
-                    let rows = self.rows_for(id, text(&self.state.worksheet.regions[index]));
-                    self.editor = Some(Editor::new(rows));
+                    self.editor = Some(self.editor_for(id, index));
                 }
                 Some(index) => {
-                    let chars = text(&self.state.worksheet.regions[index]).chars().count();
-                    caret_to(ctx, editor_id(id), chars);
+                    let chars = self.edited_text(index).chars().count();
+                    caret_to(ctx, self.text_id(id), chars);
                 }
                 None => {
-                    ctx.memory_mut(|m| m.surrender_focus(editor_id(id)));
+                    ctx.memory_mut(|m| m.surrender_focus(self.text_id(id)));
                     self.editing = None;
+                    self.field = None;
+                    self.sound = None;
                     self.editor = None;
                 }
             }
@@ -824,6 +907,9 @@ impl Sheet {
         self.area = ui.max_rect();
         if keys && (self.editing.is_some() || self.header.is_some()) {
             self.paste_into_region(ui.ctx());
+        }
+        if keys {
+            self.plot_keys(ui.ctx());
         }
         if keys && !ui.ctx().text_edit_focused() {
             if self.editor.is_some() {
@@ -906,6 +992,8 @@ impl Sheet {
                     self.reveal = None;
                 }
             }
+            // Over the regions, wherever they are.
+            self.plot_panel(ui, keys, &colors);
             // The pages, and their count in headers and footers, go by where the regions were.
             let counted = self.last_drawn() == last || self.state.worksheet.headers.is_empty();
             if !counted || self.count_pages() != self.pages {
@@ -918,6 +1006,9 @@ impl Sheet {
             }
             if let Some((id, caret)) = self.clicked.take() {
                 self.edit(ui.ctx(), id, caret);
+            }
+            if let Some((id, field, caret)) = self.field_clicked.take() {
+                self.edit_field(ui.ctx(), id, field, caret);
             }
             let ended = std::mem::take(&mut self.ended);
             for (id, group) in left.into_iter().chain(ended) {
@@ -1068,6 +1159,9 @@ impl Sheet {
     /// Starts editing region `id`, clicked: in graphical mode at `caret`, otherwise its text,
     /// the caret at its end. A formula edited graphically before ends.
     fn edit(&mut self, ctx: &egui::Context, id: u64, caret: Option<Caret>) {
+        if self.is_plot(id) {
+            return self.edit_field(ctx, id, Field::Curve(0), None);
+        }
         self.clear_selection();
         if self.editing.is_some_and(|(i, _)| i != id) {
             let ended = self.end_graphical();
@@ -1393,30 +1487,11 @@ impl Sheet {
             .max_rect(rect)
             .layout(egui::Layout::left_to_right(egui::Align::Min));
         let output = ui.scope_builder(place, |ui| editor.show(ui)).inner;
-        let response = output.response.response;
+        let response = &output.response.response;
         // In a formula, a double-click selects the operand under the pointer and a
         // triple-click all of it, in place of egui's word and line.
-        if math && (response.double_clicked() || response.triple_clicked()) {
-            let galley = &output.galley;
-            let selected = if response.triple_clicked() {
-                Some(0..edited.chars().count())
-            } else {
-                response.interact_pointer_pos().and_then(|p| {
-                    let p = p - output.galley_pos;
-                    let at = galley.cursor_from_pos(p);
-                    let after = p.x > galley.pos_from_cursor(at).min.x;
-                    parts::operand_at_text(&edited, at.index.into(), after)
-                })
-            };
-            if let Some(range) = selected {
-                let mut state = TextEditState::load(&ctx, editor_id(id)).unwrap_or_default();
-                state.cursor.set_char_range(Some(CCursorRange::two(
-                    CCursor::new(range.start),
-                    CCursor::new(range.end),
-                )));
-                state.store(&ctx, editor_id(id));
-                ctx.request_repaint();
-            }
+        if math {
+            select_clicked_operand(&ctx, &output, &edited);
         }
         // egui takes the keyboard from the field at a press elsewhere; at one outside the
         // worksheet (the toolbar, the palette, a menu), it stays, for the button or menu
@@ -1475,7 +1550,7 @@ impl Sheet {
         }
 
         if math && response.changed() {
-            tidy_text(&ctx, editor_id(id), &mut edited);
+            tidy_text(&ctx, editor_id(id), &mut edited, tidy);
         }
         if response.changed() {
             let group = self.editing.filter(|(i, _)| *i == id).map(|(_, g)| g);
@@ -1489,6 +1564,8 @@ impl Sheet {
             });
         }
         if focused && self.editing.is_none_or(|(i, _)| i != id) {
+            let ended = self.end_graphical();
+            self.ended.extend(ended);
             self.group += 1;
             self.editing = Some((id, self.group));
             self.point = None;
@@ -1567,60 +1644,6 @@ impl Sheet {
         self.scale(&corner, id, index);
     }
 
-    /// What plot `index` shows, from the newest results: also while only its size changed
-    /// since. None before they are there.
-    fn traced(&self, index: usize) -> Option<&Traced> {
-        let results = self.calculator.latest()?;
-        let content = |worksheet: &Worksheet| match &worksheet.regions.get(index)?.content {
-            Content::Plot(plot) => Some(Plot {
-                width: 0.0,
-                height: 0.0,
-                ..(**plot).clone()
-            }),
-            _ => None,
-        };
-        if content(&results.worksheet) != content(&self.state.worksheet) {
-            return None;
-        }
-        let mut plots = results.results.plots.iter();
-        plots.find(|(i, _)| *i == index).map(|(_, traced)| traced)
-    }
-
-    /// Plot `index`, and its outline and corner as a picture's (see
-    /// [`Sheet::picture_region`]), but that its corner gives it any size on the grid. Why
-    /// something of it can't be drawn is in a tooltip.
-    fn plot_region(&mut self, ui: &mut Ui, index: usize, colors: &Colors) {
-        let zoom = self.zoom;
-        let id = self.state.ids[index];
-        let region = &self.state.worksheet.regions[index];
-        let Content::Plot(plot) = &region.content else {
-            return;
-        };
-        let size = vec2(plot.width, plot.height);
-        let formulas: Vec<&str> = plot.curves.iter().map(|c| c.formula.trim()).collect();
-        let label = format!("Plot: {}", formulas.join("; "));
-        let rect = Rect::from_min_size(self.on_screen(pos2(region.x, region.y)), size * zoom);
-        self.drawn.push(self.drawn_at(index, rect, rect));
-        if ui.is_rect_visible(rect) {
-            let laid = self.laid(index);
-            let inks = self.inks(&Shown::Nothing, colors);
-            laid.typeset.paint(ui.painter(), rect.min, zoom, &inks);
-        }
-        let errors: Vec<String> = self.traced(index).map(Traced::errors).unwrap_or_default();
-        let (handle, corner) = self.box_edges(ui, id, rect, &label, !errors.is_empty(), colors);
-        if !errors.is_empty() && handle.hovered() {
-            egui::Tooltip::always_open(
-                ui.ctx().clone(),
-                ui.layer_id(),
-                Id::unique(("mathgui error", id)),
-                egui::PopupAnchor::Pointer,
-            )
-            .show(|ui| ui.label(errors.join("\n")));
-        }
-        self.drag(&handle, id);
-        self.scale(&corner, id, index);
-    }
-
     /// The edge of region `id`, a box at `rect` on the screen called `label`: its outline when
     /// it is selected, under the mouse or `failed`, and its corner. A click selects it.
     fn box_edges(
@@ -1670,7 +1693,8 @@ impl Sheet {
         }
         self.right_click(id, &[&handle, &corner]);
         let shift = ctx.input(|i| i.modifiers.shift);
-        if handle.clicked() || handle.drag_started() && !selected {
+        let edited = self.editing.is_some_and(|(i, _)| i == id);
+        if handle.clicked() && !edited || handle.drag_started() && !selected {
             self.select_clicked(id, shift);
         } else if corner.drag_started() {
             self.select(id);
@@ -1768,7 +1792,42 @@ impl Sheet {
             StrokeKind::Inside,
         );
         let inks = self.inks(&shown, colors);
-        let Typeset::Math { formula, result } = &laid else {
+        self.formula_edited(ui, id, &body, at, &laid, &inks, colors.active);
+        if let Shown::Error(message) = &shown {
+            ui.painter().text(
+                pos2(rect.left(), outer.bottom() + 2.0 * zoom),
+                egui::Align2::LEFT_TOP,
+                message,
+                FontId::proportional(12.0 * zoom),
+                colors.error,
+            );
+        }
+        self.drawn.push(self.drawn_at(index, rect, rect));
+        if handle.clicked() {
+            self.select(id);
+        }
+        self.drag(&handle, id);
+    }
+
+    /// The formula edited in graphical mode, `laid` out at `at` on the screen in `inks`, with
+    /// its caret and its selection in the color `active`, and what the mouse does on `body`.
+    #[expect(clippy::too_many_arguments, reason = "where and how it is drawn")]
+    fn formula_edited(
+        &mut self,
+        ui: &Ui,
+        id: u64,
+        body: &egui::Response,
+        at: Pos2,
+        laid: &Typeset,
+        inks: &Inks,
+        active: Color32,
+    ) {
+        let Some(editor) = &self.editor else {
+            return;
+        };
+        let ctx = ui.ctx();
+        let zoom = self.zoom;
+        let Typeset::Math { formula, result } = laid else {
             return;
         };
         let baseline = at + vec2(0.0, Typeset::ascent(formula, result.as_deref()) * zoom);
@@ -1788,24 +1847,15 @@ impl Sheet {
                 ui.painter().rect_filled(
                     Rect::from_min_max(point(start.x, row.top), point(end.x, row.bottom)),
                     0.0,
-                    colors.active.gamma_multiply(0.3),
+                    active.gamma_multiply(0.3),
                 );
             }
         }
-        laid.paint(ui.painter(), at, zoom, &inks);
+        laid.paint(ui.painter(), at, zoom, inks);
         if let Some(stop) = formula.stop(editor.caret()) {
             let rect = Rect::from_min_max(point(stop.x, stop.top), point(stop.x, stop.bottom));
             let place = CaretPlace::Formula(id, editor.caret().clone());
             self.draw_caret(ui, rect, place);
-        }
-        if let Shown::Error(message) = &shown {
-            ui.painter().text(
-                pos2(rect.left(), outer.bottom() + 2.0 * zoom),
-                egui::Align2::LEFT_TOP,
-                message,
-                FontId::proportional(12.0 * zoom),
-                colors.error,
-            );
         }
         let caret_at = |p: Pos2| {
             let p = (p - baseline) / zoom;
@@ -1841,7 +1891,6 @@ impl Sheet {
             .flatten()
             .and_then(caret_at);
         let shift = ctx.input(|i| i.modifiers.shift);
-        self.drawn.push(self.drawn_at(index, rect, rect));
         if let Some(editor) = &mut self.editor {
             if let Some(caret) = clicked {
                 if shift {
@@ -1862,10 +1911,6 @@ impl Sheet {
                 editor.select_to(caret);
             }
         }
-        if handle.clicked() {
-            self.select(id);
-        }
-        self.drag(&handle, id);
     }
 
     /// The keys of the formula edited in graphical mode: typing, the arrows, Home and End,
@@ -1891,12 +1936,16 @@ impl Sheet {
                         changed = true;
                     }
                     Event::Paste(text) => {
-                        editor.insert_row(typeset::formula(text, self.imaginary));
+                        editor.insert_row(if editor.is_plots() {
+                            typeset::graph_formula(text, self.imaginary)
+                        } else {
+                            typeset::formula(text, self.imaginary)
+                        });
                         changed = true;
                     }
                     Event::Copy | Event::Cut => {
                         if let Some(selected) = editor.selected() {
-                            copied = Some(formula_text(&selected));
+                            copied = Some(formula_text(&selected, editor.is_plots()));
                             if matches!(event, Event::Cut) {
                                 editor.delete_selection();
                                 changed = true;
@@ -2001,7 +2050,12 @@ impl Sheet {
             return;
         };
         let region = &self.state.worksheet.regions[index];
-        if region.content.size().is_some() || !text(region).trim().is_empty() {
+        let empty = match &region.content {
+            Content::Math(text) | Content::Text(text) => text.trim().is_empty(),
+            Content::Plot(plot) => plot.is_blank(),
+            Content::Picture(_) => false,
+        };
+        if !empty {
             return;
         }
         self.change(Some(group), |state| {
@@ -2099,17 +2153,19 @@ impl Sheet {
     }
 }
 
-/// The text a formula's tree is kept as: as text mode prints its statement, or, where it
-/// doesn't parse, as the tree is written ([`Row::linear`]).
-fn formula_text(root: &Row) -> String {
+/// The text a formula's tree is kept as, one of a `plot` or a statement: as text mode prints
+/// it, or, where it doesn't parse, as the tree is written ([`Row::linear`]).
+fn formula_text(root: &Row, plot: bool) -> String {
     if root.is_empty() {
         return String::new();
     }
     let linear = root.linear();
-    match parse(&linear) {
-        Ok(statement) => statement.to_string(),
-        Err(_) => linear,
-    }
+    let printed = if plot {
+        parse_graph(&linear).map(|graph| graph.to_string())
+    } else {
+        parse(&linear).map(|statement| statement.to_string())
+    };
+    printed.unwrap_or(linear)
 }
 
 /// A region laid out to be shown, at 100 %: a formula and its result after it, text, or a
@@ -2423,10 +2479,48 @@ fn text_mode_levels(
     }
 }
 
-/// Spaces the formula `text`, typed as text in the field `id`, as it is printed, where
-/// only spaces change ([`tidy`]); the caret and selection stay by the same characters. Not
+/// Selects in the formula `text`, shown in a text field as `output`: with a double-click the
+/// operand under the pointer, with a triple-click all of it.
+fn select_clicked_operand(
+    ctx: &egui::Context,
+    output: &egui::text_edit::TextEditOutput,
+    text: &str,
+) {
+    let response = &output.response.response;
+    if !response.double_clicked() && !response.triple_clicked() {
+        return;
+    }
+    let galley = &output.galley;
+    let selected = if response.triple_clicked() {
+        Some(0..text.chars().count())
+    } else {
+        response.interact_pointer_pos().and_then(|p| {
+            let p = p - output.galley_pos;
+            let at = galley.cursor_from_pos(p);
+            let after = p.x > galley.pos_from_cursor(at).min.x;
+            parts::operand_at_text(text, at.index.into(), after)
+        })
+    };
+    if let Some(range) = selected {
+        let mut state = TextEditState::load(ctx, response.id).unwrap_or_default();
+        state.cursor.set_char_range(Some(CCursorRange::two(
+            CCursor::new(range.start),
+            CCursor::new(range.end),
+        )));
+        state.store(ctx, response.id);
+        ctx.request_repaint();
+    }
+}
+
+/// Spaces the formula `text`, typed as text in the field `id`, as `tidy` prints it, where
+/// only spaces change (see [`tidy`]); the caret and selection stay by the same characters. Not
 /// right after a space typed, which what comes next may need.
-fn tidy_text(ctx: &egui::Context, id: Id, text: &mut String) {
+fn tidy_text(
+    ctx: &egui::Context,
+    id: Id,
+    text: &mut String,
+    tidy: impl Fn(&str) -> Option<String>,
+) {
     let Some(tidied) = tidy(text) else {
         return;
     };

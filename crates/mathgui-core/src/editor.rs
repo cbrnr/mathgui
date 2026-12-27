@@ -41,6 +41,8 @@
 //!   `=` brings it back. What is added up goes as far as a product: an operator that binds
 //!   less, typed at its end, leaves it. An operator that binds more, typed after a sum, puts
 //!   the sum in parentheses.
+//! - In a plot's formula ([`Editor::for_plot`]) `->` is an arrow, `→`, which leaves fractions,
+//!   roots and scripts, and a `for` belongs to the whole formula.
 //! - Backspace removes the character before the caret; at the start of a structure's row,
 //!   it takes the structure apart, keeping what it held (a fraction just made of `x` goes
 //!   back to `x`). Delete removes the character after the caret.
@@ -50,7 +52,7 @@
 //! double-click the operand under the pointer ([`Editor::select_operand`]).
 
 use crate::ast::Big;
-use crate::commands::{ANGLE, EACH_OVER, EACH_TIMES, ELEMENT_OF, RANGE, TRANSPOSE, command};
+use crate::commands::{ANGLE, ARROW, EACH_OVER, EACH_TIMES, ELEMENT_OF, RANGE, TRANSPOSE, command};
 use crate::parts::{self, Kind, Levels, word};
 use crate::rows::{CONDITION_WORDS, Caret, CaseRows, LOOP_WORDS, Node, OTHERWISE, Row, Step};
 use crate::typeset::DEFINE;
@@ -66,6 +68,8 @@ pub struct Editor {
     origin: Option<(Caret, Selection)>,
     /// The selections [`Editor::widen`] went through.
     levels: Levels<Selection>,
+    /// Whether it is a plot's formula.
+    plot: bool,
 }
 
 /// A range of nodes in one row: the row's path and the nodes from `start` to `end`.
@@ -81,13 +85,14 @@ pub struct Selection {
 const LEAVES_SUP: &[char] = &[
     ' ', '+', '-', '\u{2212}', '*', '\u{B7}', '\u{D7}', '/', '\u{F7}', '=', ',', ':', DEFINE,
     ANGLE, '@', '<', '>', '!', '\u{2260}', '\u{2264}', '\u{2265}', EACH_TIMES, EACH_OVER, RANGE,
+    ARROW,
 ];
 
 /// Characters that leave what a sum adds up when typed at its end, after an operand: the
 /// operators that bind less tightly than a product.
 const LEAVES_TERMS: &[char] = &[
     '+', '-', '\u{2212}', '=', ',', DEFINE, '<', '>', '!', '\u{2260}', '\u{2264}', '\u{2265}',
-    RANGE,
+    RANGE, ARROW,
 ];
 
 /// Characters after which a sign belongs to an operand: `2*-1`.
@@ -110,7 +115,21 @@ impl Editor {
             anchor: None,
             origin: None,
             levels: Levels::default(),
+            plot: false,
         }
+    }
+
+    /// Editing `root`, a formula of a plot (see [`crate::parse::parse_graph`]).
+    pub fn for_plot(root: Row) -> Editor {
+        Editor {
+            plot: true,
+            ..Editor::new(root)
+        }
+    }
+
+    /// Whether it edits a plot's formula.
+    pub fn is_plots(&self) -> bool {
+        self.plot
     }
 
     pub fn root(&self) -> &Row {
@@ -240,7 +259,7 @@ impl Editor {
         }
         self.join(c);
         self.group_terms(c);
-        if self.dotted_operator(c) {
+        if self.dotted_operator(c) || self.arrow(c) {
             return;
         }
         match c {
@@ -324,6 +343,33 @@ impl Editor {
         }
         self.caret.offset = at;
         self.insert(sign);
+        true
+    }
+
+    /// Puts an arrow into a plot's formula: for `→`, and for `>` in place of the `-` before the
+    /// caret. It goes after the fractions, roots, scripts and sums the caret is at the end of.
+    /// Whether it did.
+    fn arrow(&mut self, c: char) -> bool {
+        if !self.plot || !matches!(c, '>' | ARROW) {
+            return false;
+        }
+        if c == '>' {
+            let minus = self.caret.offset.checked_sub(1);
+            let Some(at) = minus.filter(|&at| self.row().nodes[at] == Node::Char('-')) else {
+                return false;
+            };
+            if self.selection().is_some() {
+                return false;
+            }
+            if let Some(row) = self.row_mut() {
+                row.nodes.remove(at);
+            }
+            self.caret.offset = at;
+        } else {
+            self.take_selection();
+        }
+        self.leave_structures();
+        self.put(vec![Node::Char(ARROW)]);
         true
     }
 
@@ -432,15 +478,15 @@ impl Editor {
         None
     }
 
-    /// The structure whose loop a `for` at the caret begins, a matrix or the parentheses of
-    /// `sum(…)`: how many steps of the caret's path lead to the row that holds it.
+    /// The row whose loop a `for` at the caret begins, in a matrix or the parentheses of
+    /// `sum(…)`, or all of a plot's formula: how many steps of the caret's path lead to it.
     fn loops(&self) -> Option<usize> {
         let path = &self.caret.path;
         for depth in (0..path.len()).rev() {
             let row = self.root.row_at(&path[..depth])?;
             let at = path[depth].node;
             match row.nodes.get(at)? {
-                Node::Matrix(_) => return Some(depth),
+                Node::Matrix(_) => return Some(depth + 1),
                 Node::Paren(_) => {
                     let named = |big: &Big| {
                         let name = Row::chars(big.name()).nodes;
@@ -453,13 +499,13 @@ impl Editor {
                                 )
                         })
                     };
-                    return Big::ALL.iter().any(named).then_some(depth);
+                    return Big::ALL.iter().any(named).then_some(depth + 1);
                 }
                 node if goes_on(node, path[depth].child) => {}
                 _ => return None,
             }
         }
-        None
+        self.plot.then_some(0)
     }
 
     /// The rows of the matrix `depth` steps down the caret's path, to change.
@@ -706,7 +752,7 @@ impl Editor {
             return false;
         }
         let (written, start, keep) = if let Some(start) = self.word_before("for") {
-            ("for", start, self.loops().map(|depth| depth + 1))
+            ("for", start, self.loops())
         } else if let Some(start) = self.word_before("step") {
             ("step", start, self.range())
         } else {
@@ -825,10 +871,8 @@ impl Editor {
         }
     }
 
-    /// Puts the comparison `c` into the condition the caret is in, after the fraction, root
-    /// or script it is at the end of; `=` after `<`, `>` or `!` joins it.
-    fn compare(&mut self, c: char) {
-        self.take_selection();
+    /// Leaves the fractions, roots, scripts and sums the caret is at the end of.
+    fn leave_structures(&mut self) {
         while let Some((step, parent)) = self.caret.path.split_last() {
             let node = self
                 .root
@@ -845,6 +889,13 @@ impl Editor {
             self.caret.path.pop();
             self.caret.offset = offset;
         }
+    }
+
+    /// Puts the comparison `c` into the condition the caret is in, after the fraction, root
+    /// or script it is at the end of; `=` after `<`, `>` or `!` joins it.
+    fn compare(&mut self, c: char) {
+        self.take_selection();
+        self.leave_structures();
         let before = self.caret.offset.checked_sub(1);
         let joined = match before.map(|i| &self.row().nodes[i]) {
             Some(Node::Char('<')) => Some('\u{2264}'),

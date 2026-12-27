@@ -832,6 +832,7 @@ impl App {
                 ..self.options.settings.clone()
             }),
             Action::Arrange(how) => self.sheet.arrange(how),
+            Action::InsertPlot => self.sheet.insert_plot(ctx),
             Action::InsertPicture => {
                 if let Some(path) = self.dialogs.picture() {
                     self.insert_picture(ctx, &path);

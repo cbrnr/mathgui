@@ -55,6 +55,8 @@ pub enum Icon {
     Graphical,
     /// A fraction written with a slash, two boxes beside it: text mode.
     Text,
+    /// `chart.xyaxis.line`: two axes and a curve.
+    Plot,
     /// `minus.magnifyingglass`
     ZoomOut,
     /// No icon: the zoom in percent, [`ZOOM_WIDTH`] wide, which opens a menu of zooms.
@@ -104,7 +106,7 @@ pub fn menu_id() -> Id {
 
 /// The buttons, left to right. At the bar's right end on macOS, as in macOS's own apps; at
 /// its left elsewhere, as toolbars are there. A group begins at each of [`GROUPS`].
-pub const TOOLS: [Tool; 6] = [
+pub const TOOLS: [Tool; 7] = [
     Tool {
         action: Action::Open,
         icon: Icon::Open,
@@ -122,6 +124,12 @@ pub const TOOLS: [Tool; 6] = [
         icon: Icon::Text,
         name: "Edit as Text",
         segment: true,
+    },
+    Tool {
+        action: Action::InsertPlot,
+        icon: Icon::Plot,
+        name: "Insert Plot",
+        segment: false,
     },
     Tool {
         action: Action::ZoomOut,
@@ -144,7 +152,7 @@ pub const TOOLS: [Tool; 6] = [
 ];
 
 /// The indices in [`TOOLS`] where a group of buttons begins, after a gap.
-const GROUPS: [usize; 2] = [1, 3];
+const GROUPS: [usize; 3] = [1, 3, 4];
 
 /// Whether button `i` of [`TOOLS`] is joined to the one before it, both segments.
 fn joined(i: usize) -> bool {
@@ -447,6 +455,26 @@ pub fn draw_icon(painter: &Painter, icon: Icon, c: Pos2, stroke: Stroke) {
                 placeholder(painter, c + vec2(dx, 0.0), stroke);
             }
             painter.line_segment([c + vec2(-1.8, 5.0), c + vec2(1.8, -5.0)], stroke);
+        }
+        Icon::Plot => {
+            // Axes 15 points wide and 13 tall, a wave above them.
+            let (left, bottom) = (
+                pixel_center(pixels_per_point, c.x - 7.5),
+                pixel_center(pixels_per_point, c.y + 6.5),
+            );
+            let corner = [
+                pos2(left, bottom - 13.0),
+                pos2(left, bottom),
+                pos2(left + 15.0, bottom),
+            ];
+            painter.line(corner.to_vec(), stroke);
+            let wave = cubic(
+                c + vec2(-4.5, 2.5),
+                c + vec2(-1.0, -12.5),
+                c + vec2(2.5, 11.5),
+                c + vec2(7.0, -5.0),
+            );
+            painter.line(wave.collect(), stroke);
         }
         Icon::ZoomLevel => {}
         Icon::ZoomOut | Icon::ZoomIn => {

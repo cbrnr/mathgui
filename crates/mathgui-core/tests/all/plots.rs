@@ -2,8 +2,13 @@
 //! the lines a worksheet's file has for them.
 
 use mathgui_core::ast::{Expr, Graph, Loop, Point, Shape};
+use mathgui_core::editor::Editor;
 use mathgui_core::parse::{parse, parse_graph};
-use mathgui_core::plot::{Axis, Curve, Drawing, Line, Name, Plot, Trace, Traced};
+use mathgui_core::parts::widen_text;
+use mathgui_core::plot::{Axis, Curve, Drawing, Field, Line, Name, Plot, Said, Trace, Traced};
+use mathgui_core::print::tidy_graph;
+use mathgui_core::rows::{Node, Row};
+use mathgui_core::typeset::{self, ImaginaryUnit};
 use mathgui_core::worksheet::{Content, Region, Worksheet};
 use proptest::prelude::*;
 
@@ -343,7 +348,99 @@ fn graphs() -> impl Strategy<Value = Graph> {
     (shape, each).prop_map(|(shape, each)| Graph { shape, each })
 }
 
+#[test]
+fn a_plots_formula_typed_graphically_means_the_same() {
+    for text in [
+        "u(t) for t in 0..20 ms",
+        "x^2 for x in v",
+        "1/x for x in 1..10 step 2",
+        "1/sqrt(1 + x^2) for x in 0..1",
+        "0 -> Z_R -> Z_R + Z_L",
+        "0 -> 1/2 -> x^2 -> sqrt(2) for x in v",
+        "(cos(φ), sin(φ)/2) for φ in 0..2*π",
+        "(0, 0) -> (3 N, 4 N)",
+        "sum(k*x for k in 1..3) for x in 0..1",
+        "230∠30° V -> -5 V",
+        "0 -> U for U in [1; 2]",
+    ] {
+        // The root's parentheses are closed by typing them; a fraction's denominator is left
+        // by what comes after.
+        let mut editor = Editor::for_plot(Row::default());
+        editor.type_text(text);
+        let written = editor.root().linear();
+        assert_eq!(
+            parse_graph(&written),
+            parse_graph(text),
+            "{text} typed as {written}"
+        );
+    }
+}
+
+#[test]
+fn an_arrow_is_a_plots_only() {
+    let arrow = Node::Char('→');
+    let mut formula = Editor::default();
+    formula.type_text("a->b");
+    assert!(!formula.root().nodes.contains(&arrow));
+    let mut plot = Editor::for_plot(Row::default());
+    plot.type_text("a/b->");
+    // After the fraction, not in its denominator.
+    assert_eq!(plot.root().nodes.last(), Some(&arrow));
+    plot.backspace();
+    plot.backspace();
+    plot.type_text(">");
+    assert!(!plot.root().nodes.contains(&arrow));
+}
+
+#[test]
+fn widening_in_a_plots_formula_takes_an_arrows_end_before_all_of_them() {
+    let text = "0 -> a + b for a in v";
+    let mut selected = 9..9;
+    let mut levels = Vec::new();
+    while let Some(wider) = widen_text(text, selected.clone()) {
+        levels.push(text[wider.clone()].to_owned());
+        selected = wider;
+    }
+    assert_eq!(levels, ["b", "a + b", "0 -> a + b", text][..]);
+}
+
+#[test]
+fn a_plots_formula_is_spaced_as_it_is_printed() {
+    let tidied = tidy_graph("0->Z->a+b for a in v");
+    assert_eq!(tidied.as_deref(), Some("0 -> Z -> a + b for a in v"));
+    assert_eq!(tidy_graph("0->"), None);
+    // Nothing typed is taken away.
+    assert_eq!(tidy_graph("(a)"), None);
+}
+
+#[test]
+fn a_plots_texts_are_read_and_changed_by_their_fields() {
+    let mut plot = Plot::new(320.0, 200.0);
+    assert!(plot.is_blank());
+    plot.set_text(Field::Curve(0), "");
+    assert!(plot.curves.is_empty());
+    plot.set_text(Field::Curve(0), "x for x in 0..1");
+    assert!(!plot.is_blank());
+    plot.set_text(Field::Curve(0), " ");
+    assert!(plot.is_blank());
+    for (i, field) in plot.fields().into_iter().enumerate() {
+        plot.set_text(field, &format!("t{i}"));
+        assert_eq!(plot.text(field), format!("t{i}"));
+    }
+    assert_eq!(plot.curves.len(), 2);
+    assert_eq!(plot.y.unit.as_deref(), Some("t8"));
+    plot.set_text(Field::Y(Said::Unit), " ");
+    assert_eq!(plot.y.unit, None);
+}
+
 proptest! {
+    #[test]
+    fn a_plots_formula_typeset_reads_as_the_same(graph in graphs()) {
+        let row = typeset::graph_formula(&graph.to_string(), ImaginaryUnit::I);
+        let written = row.linear();
+        prop_assert_eq!(parse_graph(&written), Ok(graph), "{}", written);
+    }
+
     #[test]
     fn printed_formulas_of_plots_read_as_the_same(graph in graphs()) {
         let text = graph.to_string();
