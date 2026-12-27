@@ -1373,6 +1373,40 @@ fn the_palette_makes_a_loop_over_a_range() {
 }
 
 #[test]
+fn the_palette_makes_a_sum() {
+    let name = "Sum (sum(k^2 for k in 1..n))";
+    for mode in [FormulaMode::Text, FormulaMode::Graphical] {
+        let mut harness = window_with_palette(mode);
+        click_page(&mut harness, pos2(72.0, 72.0));
+        click_button(&mut harness, name);
+        if mode == FormulaMode::Text {
+            // Between the parentheses, then at the end of the range.
+            type_text(&mut harness, "k^2");
+            for _ in 0.." for k in 1..".len() {
+                press(&mut harness, Key::ArrowRight);
+            }
+            type_text(&mut harness, "4");
+        } else {
+            // Below the sign, above it, after it.
+            type_text(&mut harness, "k=1");
+            press(&mut harness, Key::ArrowUp);
+            type_text(&mut harness, "4");
+            press(&mut harness, Key::ArrowRight);
+            type_text(&mut harness, "k^2");
+        }
+        click_button(&mut harness, "Evaluate");
+        press(&mut harness, Key::Escape);
+        calculate(&mut harness);
+        assert_eq!(
+            regions(&harness),
+            [math(72.0, 72.0, "sum(k^2 for k in 1..4) =")],
+            "{mode:?}"
+        );
+        assert_eq!(harness.state().sheet().shown(0), Shown::Value("30".into()));
+    }
+}
+
+#[test]
 fn the_palette_inserts_cases_into_a_formula_edited_as_text() {
     let mut harness = window_with_palette(FormulaMode::Text);
     click_page(&mut harness, pos2(72.0, 72.0));

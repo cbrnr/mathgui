@@ -10,7 +10,7 @@
 //! [`ImaginaryUnit`] says: text mode reads both, so the tree's text reads back either way.
 
 use crate::ast::{Condition, Expr, Form, Index, Op, Statement, Unit};
-use crate::commands::{ANGLE, EACH_OVER, EACH_TIMES, RANGE, TRANSPOSE};
+use crate::commands::{ANGLE, EACH_OVER, EACH_TIMES, ELEMENT_OF, RANGE, TRANSPOSE};
 use crate::parse::{parse, parse_expr, parse_unit};
 use crate::print::{condition_tightness, polar_quantity, takes_index};
 use crate::rows::{CaseRows, Node, OTHERWISE, Row};
@@ -251,7 +251,8 @@ fn tightness(expr: &Expr) -> u8 {
         Expr::Piecewise { .. } | Expr::Range(..) => 0,
         Expr::Binary(Op::Add | Op::Sub, ..) => SUM,
         Expr::Binary(Op::Mul | Op::EachMul | Op::EachDiv, ..) => PRODUCT,
-        Expr::Neg(_) => NEG,
+        // It goes on to the end of the product after its sign.
+        Expr::Neg(_) | Expr::Big(..) => NEG,
         Expr::Binary(Op::Polar, ..) => POLAR,
         Expr::Quantity(number, unit) if polar_quantity(number, unit) => POLAR,
         Expr::Quantity(..) => QUANTITY,
@@ -281,7 +282,12 @@ fn push_expr(out: &mut Vec<Node>, expr: &Expr, imaginary: ImaginaryUnit) {
         Expr::Name(name) => push_name(out, name),
         Expr::Neg(operand) => {
             out.push(Node::Char('-'));
-            push_operand(out, operand, POLAR, false, imaginary);
+            let min = if matches!(**operand, Expr::Big(..)) {
+                NEG
+            } else {
+                POLAR
+            };
+            push_operand(out, operand, min, false, imaginary);
         }
         Expr::Binary(Op::Div, num, den) => out.push(Node::Frac {
             num: self::expr(num, imaginary),
@@ -334,8 +340,11 @@ fn push_expr(out: &mut Vec<Node>, expr: &Expr, imaginary: ImaginaryUnit) {
                 Op::EachDiv => (PRODUCT, PRODUCT + 1, EACH_OVER),
                 _ => (PRODUCT, PRODUCT + 1, '*'),
             };
-            // `(5m)·s`: `5m·s` would be a quantity in m·s.
-            if *op == Op::Mul && ends_with_quantity(left) && starts_with_unit(right) {
+            // `(5m)·s`: `5m·s` would be a quantity in m·s. And `(∑k)·s`: `∑k·s` adds up `k·s`.
+            let in_product = !matches!(op, Op::Add | Op::Sub);
+            if *op == Op::Mul && ends_with_quantity(left) && starts_with_unit(right)
+                || in_product && ends_with_big(left)
+            {
                 out.push(Node::Paren(self::expr(left, imaginary)));
             } else {
                 push_operand(out, left, left_min, NEG >= left_min, imaginary);
@@ -383,6 +392,33 @@ fn push_expr(out: &mut Vec<Node>, expr: &Expr, imaginary: ImaginaryUnit) {
                 push_expr(&mut inner, &each.values, imaginary);
             }
             out.push(Node::Matrix(vec![vec![Row::new(inner)]]));
+        }
+        Expr::Big(big, term, each) => {
+            let mut below = Vec::new();
+            push_name(&mut below, &each.name);
+            // `k=1` below the sign and `n` above it, or `k∈v` below it.
+            let to = match &each.values {
+                Expr::Range(from, to, None) => {
+                    below.push(Node::Char('='));
+                    push_operand(&mut below, from, SUM, true, imaginary);
+                    let mut above = Vec::new();
+                    push_operand(&mut above, to, SUM, true, imaginary);
+                    Some(Row::new(above))
+                }
+                values => {
+                    below.push(Node::Char(ELEMENT_OF));
+                    push_expr(&mut below, values, imaginary);
+                    None
+                }
+            };
+            let mut of = Vec::new();
+            push_operand(&mut of, term, PRODUCT, false, imaginary);
+            out.push(Node::Big {
+                big: *big,
+                below: Row::new(below),
+                above: to,
+                of: Row::new(of),
+            });
         }
         Expr::Range(from, to, step) => {
             push_operand(out, from, SUM, true, imaginary);
@@ -437,7 +473,7 @@ fn is_transpose(expr: &Expr) -> bool {
 
 /// `value` before an index or the sign of the transpose, in parentheses if it needs them.
 fn push_indexed(out: &mut Vec<Node>, value: &Expr, imaginary: ImaginaryUnit) {
-    if takes_index(value) {
+    if takes_index(value) && !matches!(value, Expr::Big(..)) {
         push_expr(out, value, imaginary);
     } else {
         out.push(Node::Paren(self::expr(value, imaginary)));
@@ -511,6 +547,18 @@ fn ends_with_quantity(expr: &Expr) -> bool {
         Expr::Quantity(..) => true,
         Expr::Neg(inner) | Expr::Binary(Op::Mul | Op::EachMul | Op::EachDiv, _, inner) => {
             ends_with_quantity(inner)
+        }
+        _ => false,
+    }
+}
+
+/// Whether `expr`, typeset where it needs no parentheses, ends with a sum or a product with a
+/// big sign, which would take in a factor after it.
+fn ends_with_big(expr: &Expr) -> bool {
+    match expr {
+        Expr::Big(..) => true,
+        Expr::Neg(inner) | Expr::Binary(Op::Mul | Op::EachMul | Op::EachDiv, _, inner) => {
+            ends_with_big(inner)
         }
         _ => false,
     }

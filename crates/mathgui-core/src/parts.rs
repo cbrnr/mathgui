@@ -15,7 +15,7 @@
 use std::collections::HashMap;
 use std::ops::Range;
 
-use crate::commands::{ANGLE, EACH_OVER, EACH_TIMES, RANGE, TRANSPOSE};
+use crate::commands::{ANGLE, EACH_OVER, EACH_TIMES, ELEMENT_OF, RANGE, TRANSPOSE};
 use crate::editor::Selection;
 use crate::rows::{Caret, CaseRows, LOOP_WORDS, Node, OTHERWISE, Row, Step};
 use crate::typeset::DEFINE;
@@ -112,6 +112,7 @@ fn level(c: char) -> Option<Kind> {
         '=' | '<' | '>' | '\u{2260}' | '\u{2264}' | '\u{2265}' => Some(Kind::Equation),
         ',' => Some(Kind::List),
         RANGE => Some(Kind::Range),
+        ELEMENT_OF => Some(Kind::Loops),
         '+' | '-' | '\u{2212}' => Some(Kind::Sum),
         '*' | '/' | '\u{B7}' | '\u{D7}' | '\u{F7}' | '\u{22C5}' | EACH_TIMES | EACH_OVER => {
             Some(Kind::Product)
@@ -181,6 +182,7 @@ fn tokens(row: &Row, condition: bool) -> Vec<Token> {
             | Node::Frac { .. }
             | Node::Sqrt(_)
             | Node::Matrix(_)
+            | Node::Big { .. }
             | Node::Cases(_) => {
                 i = scripts(i + 1);
             }
@@ -792,7 +794,7 @@ pub(crate) fn dotted_sign(c: Option<&char>) -> Option<char> {
 pub(crate) fn takes_index(node: &Node) -> bool {
     match node {
         Node::Char(c) => word(*c) || *c == TRANSPOSE,
-        Node::Sup(_) | Node::Cases(_) => false,
+        Node::Sup(_) | Node::Cases(_) | Node::Big { .. } => false,
         _ => true,
     }
 }

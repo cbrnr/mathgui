@@ -35,6 +35,12 @@
 //!   to the next row, and `]` leaves the brackets, dropping the rows and columns left empty
 //!   at the end. `.` before `*` and `/` makes them ⊙ and ⊘, for each element, and `..` is the
 //!   sign of a range. `for` in a matrix and `step` in a range leave the fraction before them.
+//! - `∑` and `∏` (the palette's; `sum(k^2 for k in 1..n)` is typed as text mode writes it)
+//!   make a sum and a product, the caret below the sign, for `k=1`; the selection is what is
+//!   added up. `∈` or the word `in` there takes away the upper limit left empty (`k∈v`), and
+//!   `=` brings it back. What is added up goes as far as a product: an operator that binds
+//!   less, typed at its end, leaves it. An operator that binds more, typed after a sum, puts
+//!   the sum in parentheses.
 //! - Backspace removes the character before the caret; at the start of a structure's row,
 //!   it takes the structure apart, keeping what it held (a fraction just made of `x` goes
 //!   back to `x`). Delete removes the character after the caret.
@@ -43,7 +49,8 @@
 //! drag selects from where it began to the pointer, in the row both are in or around; a
 //! double-click the operand under the pointer ([`Editor::select_operand`]).
 
-use crate::commands::{ANGLE, EACH_OVER, EACH_TIMES, RANGE, command};
+use crate::ast::Big;
+use crate::commands::{ANGLE, EACH_OVER, EACH_TIMES, ELEMENT_OF, RANGE, TRANSPOSE, command};
 use crate::parts::{self, Kind, Levels, word};
 use crate::rows::{CONDITION_WORDS, Caret, CaseRows, LOOP_WORDS, Node, OTHERWISE, Row, Step};
 use crate::typeset::DEFINE;
@@ -74,6 +81,23 @@ pub struct Selection {
 const LEAVES_SUP: &[char] = &[
     ' ', '+', '-', '\u{2212}', '*', '\u{B7}', '\u{D7}', '/', '\u{F7}', '=', ',', ':', DEFINE,
     ANGLE, '@', '<', '>', '!', '\u{2260}', '\u{2264}', '\u{2265}', EACH_TIMES, EACH_OVER, RANGE,
+];
+
+/// Characters that leave what a sum adds up when typed at its end, after an operand: the
+/// operators that bind less tightly than a product.
+const LEAVES_TERMS: &[char] = &[
+    '+', '-', '\u{2212}', '=', ',', DEFINE, '<', '>', '!', '\u{2260}', '\u{2264}', '\u{2265}',
+    RANGE,
+];
+
+/// Characters after which a sign belongs to an operand: `2*-1`.
+const BEFORE_SIGN: &[char] = &[
+    '*', '\u{B7}', '\u{D7}', ANGLE, EACH_TIMES, EACH_OVER, '+', '-', '\u{2212}',
+];
+
+/// Characters that would go on with a sum before them, which they are to follow whole.
+const AFTER_TERMS: &[char] = &[
+    '*', '\u{B7}', '\u{D7}', '^', '[', '@', ANGLE, EACH_TIMES, EACH_OVER, TRANSPOSE, '.',
 ];
 
 impl Editor {
@@ -211,10 +235,11 @@ impl Editor {
         if !c.is_ascii_alphabetic() && self.end_command(c) {
             return;
         }
-        if !word(c) && (self.end_word(c) || self.end_loop_word(c)) {
+        if !word(c) && (self.end_word(c) || self.end_loop_word(c) || self.end_in(c)) {
             return;
         }
         self.join(c);
+        self.group_terms(c);
         if self.dotted_operator(c) {
             return;
         }
@@ -241,6 +266,9 @@ impl Editor {
             ' ' => self.space(),
             ':' => self.insert(DEFINE),
             '@' => self.insert(ANGLE),
+            '\u{2211}' => self.big(Big::Sum),
+            '\u{220F}' => self.big(Big::Product),
+            '=' | ELEMENT_OF if self.limits(c) => {}
             '\n' | '\r' | '\t' => {}
             c => self.insert(c),
         }
@@ -299,19 +327,135 @@ impl Editor {
         true
     }
 
+    /// A sum or product at the caret, the caret below its sign; the selection is what it
+    /// joins.
+    pub fn big(&mut self, big: Big) {
+        let of = Row::new(self.take_selection().unwrap_or_default());
+        self.leave_scripts(' ');
+        let node = Node::Big {
+            big,
+            below: Row::default(),
+            above: Some(Row::default()),
+            of,
+        };
+        self.wrap(node, 0, 0);
+    }
+
+    /// Puts `c`, `=` or `∈`, into the lower limit the caret is in, and gives the sign the
+    /// upper limit that goes with it; whether it did. A second one means something else.
+    fn limits(&mut self, c: char) -> bool {
+        let depth = self.caret.path.len();
+        let is_limit = |depth: usize| {
+            let step = self.caret.path[depth];
+            let row = self.root.row_at(&self.caret.path[..depth]);
+            let node = row.and_then(|row| row.nodes.get(step.node));
+            step.child == 0 && matches!(node, Some(Node::Big { .. }))
+        };
+        // Perhaps from the end of a subscript, `k_1=1`.
+        let Some(depth) = (depth.saturating_sub(2)..depth)
+            .rev()
+            .find(|&d| is_limit(d))
+        else {
+            return false;
+        };
+        let limit = self.root.row_at(&self.caret.path[..=depth]);
+        let signs = [Node::Char('='), Node::Char(ELEMENT_OF)];
+        if limit.is_none_or(|row| row.nodes.iter().any(|n| signs.contains(n))) {
+            return false;
+        }
+        self.take_selection();
+        self.leave_scripts(c);
+        if self.caret.path.len() != depth + 1 {
+            return false;
+        }
+        self.put(vec![Node::Char(c)]);
+        let node = self.caret.path[depth].node;
+        let row = self.root.row_at_mut(&self.caret.path[..depth]);
+        if let Some(Node::Big { above, .. }) = row.and_then(|row| row.nodes.get_mut(node)) {
+            if c == '=' {
+                above.get_or_insert_default();
+            } else if above.as_ref().is_some_and(Row::is_empty) {
+                *above = None;
+            }
+        }
+        true
+    }
+
+    /// Makes the word `in` just before the caret, in a lower limit, the sign `∈`, as `c` is
+    /// typed. Whether that took `c` too, a Space.
+    fn end_in(&mut self, c: char) -> bool {
+        let Some(start) = self.word_before("in").filter(|&start| start > 0) else {
+            return false;
+        };
+        let in_limit = matches!(self.around_caret(), Some(Node::Big { .. }))
+            && self.caret.path.last().is_some_and(|step| step.child == 0);
+        if self.anchor.is_some() || !in_limit {
+            return false;
+        }
+        let depth = self.caret.path.len();
+        self.take_word(start, depth);
+        if !self.limits(ELEMENT_OF) {
+            self.put(Row::chars(" in").nodes);
+            return false;
+        }
+        c == ' '
+    }
+
+    /// Puts the sum or product just before the caret in parentheses where `c`, typed after it,
+    /// would seem to go on with its terms: `(∑k)·2`.
+    fn group_terms(&mut self, c: char) {
+        let Some(at) = self.caret.offset.checked_sub(1) else {
+            return;
+        };
+        if !AFTER_TERMS.contains(&c) || self.selection().is_some() {
+            return;
+        }
+        if let Some(node) = self.row_mut().map(|row| &mut row.nodes[at])
+            && matches!(node, Node::Big { .. })
+        {
+            *node = Node::Paren(Row::new(vec![node.clone()]));
+        }
+    }
+
     /// The matrix whose element the caret is in, perhaps in a fraction or a script of it:
     /// how many steps of its path lead to the row that holds it.
     fn element(&self) -> Option<usize> {
         let path = &self.caret.path;
         for depth in (0..path.len()).rev() {
-            match self
-                .root
-                .row_at(&path[..depth])?
-                .nodes
-                .get(path[depth].node)?
-            {
+            let row = self.root.row_at(&path[..depth])?;
+            match row.nodes.get(path[depth].node)? {
                 Node::Matrix(_) => return Some(depth),
-                Node::Frac { .. } | Node::Sup(_) | Node::Sub(_) => {}
+                node if goes_on(node, path[depth].child) => {}
+                _ => return None,
+            }
+        }
+        None
+    }
+
+    /// The structure whose loop a `for` at the caret begins, a matrix or the parentheses of
+    /// `sum(…)`: how many steps of the caret's path lead to the row that holds it.
+    fn loops(&self) -> Option<usize> {
+        let path = &self.caret.path;
+        for depth in (0..path.len()).rev() {
+            let row = self.root.row_at(&path[..depth])?;
+            let at = path[depth].node;
+            match row.nodes.get(at)? {
+                Node::Matrix(_) => return Some(depth),
+                Node::Paren(_) => {
+                    let named = |big: &Big| {
+                        let name = Row::chars(big.name()).nodes;
+                        let start = at.checked_sub(name.len());
+                        start.is_some_and(|start| {
+                            row.nodes[start..at] == name
+                                && !matches!(
+                                    start.checked_sub(1).map(|i| &row.nodes[i]),
+                                    Some(Node::Char(c)) if word(*c)
+                                )
+                        })
+                    };
+                    return Big::ALL.iter().any(named).then_some(depth);
+                }
+                node if goes_on(node, path[depth].child) => {}
                 _ => return None,
             }
         }
@@ -555,14 +699,14 @@ impl Editor {
     }
 
     /// Ends a `for` or a `step` written just before the caret, at the end of a fraction or a
-    /// script, as `c` is typed: it goes after them, into the element of the matrix or the
-    /// range they are part of. Whether that took `c` too, a Space.
+    /// script, as `c` is typed: it goes after them, into the element of the matrix, the
+    /// terms of the sum or the range they are part of. Whether that took `c` too, a Space.
     fn end_loop_word(&mut self, c: char) -> bool {
         if self.anchor.is_some() {
             return false;
         }
         let (written, start, keep) = if let Some(start) = self.word_before("for") {
-            ("for", start, self.element().map(|depth| depth + 1))
+            ("for", start, self.loops().map(|depth| depth + 1))
         } else if let Some(start) = self.word_before("step") {
             ("step", start, self.range())
         } else {
@@ -599,7 +743,7 @@ impl Editor {
                 .row_at(&path[..around])?
                 .nodes
                 .get(path[around].node)?;
-            if !matches!(node, Node::Frac { .. } | Node::Sup(_) | Node::Sub(_)) {
+            if !goes_on(node, path[around].child) {
                 return None;
             }
         }
@@ -669,7 +813,7 @@ impl Editor {
                         || !matches!(self.row().nodes[start - 1], Node::Char(c) if word(c)))
             })
         };
-        let in_loop = self.element().is_some() || self.range().is_some();
+        let in_loop = self.loops().is_some() || self.range().is_some();
         if self.in_condition() && CONDITION_WORDS.iter().any(joins)
             || in_loop && LOOP_WORDS.iter().any(joins)
         {
@@ -693,7 +837,7 @@ impl Editor {
             let leaves = matches!(
                 node,
                 Some(Node::Frac { .. } | Node::Sqrt(_) | Node::Sup(_) | Node::Sub(_))
-            );
+            ) || node.is_some_and(|node| node.is_terms(step.child));
             if !leaves || self.row().is_empty() || self.caret.offset < self.row().len() {
                 break;
             }
@@ -822,6 +966,12 @@ impl Editor {
             {
                 Some(Node::Sub(_)) => !c.is_alphanumeric(),
                 Some(Node::Sup(_)) => LEAVES_SUP.contains(&c),
+                Some(node) if node.is_terms(step.child) => {
+                    let sign = matches!(c, '+' | '-' | '\u{2212}');
+                    let last = row.nodes.last();
+                    LEAVES_TERMS.contains(&c)
+                        && !(sign && matches!(last, Some(Node::Char(c)) if BEFORE_SIGN.contains(c)))
+                }
                 _ => false,
             };
             if !leaves {
@@ -1142,6 +1292,13 @@ impl Editor {
             | Node::Sqrt(row)
             | Node::Paren(row)
             | Node::Index(row) => Some((row.nodes.clone(), 0)),
+            Node::Big { .. } if all_empty(node) => Some((Vec::new(), 0)),
+            Node::Big {
+                below, above, of, ..
+            } => {
+                let no_limits = below.is_empty() && above.as_ref().is_none_or(Row::is_empty);
+                no_limits.then(|| (of.nodes.clone(), 0))
+            }
             Node::Matrix(_) if all_empty(node) => Some((Vec::new(), 0)),
             Node::Matrix(rows) => match &rows[..] {
                 [row] if row.len() == 1 => Some((row[0].nodes.clone(), 0)),
@@ -1204,6 +1361,12 @@ impl Editor {
     }
 }
 
+/// Whether a word typed at the end of `node`'s row `child` may belong to what `node` is part
+/// of: at the end of a fraction, a script or a sum.
+fn goes_on(node: &Node, child: usize) -> bool {
+    matches!(node, Node::Frac { .. } | Node::Sup(_) | Node::Sub(_)) || node.is_terms(child)
+}
+
 /// Whether `node` is a structure with nothing in its rows.
 fn all_empty(node: &Node) -> bool {
     if let Node::Cases(cases) = node {
@@ -1244,7 +1407,9 @@ fn operand_start(row: &Row, end: usize) -> usize {
                 i -= 1;
             }
         }
-        Some(Node::Frac { .. } | Node::Sqrt(_) | Node::Matrix(_) | Node::Cases(_)) => i -= 1,
+        Some(
+            Node::Frac { .. } | Node::Sqrt(_) | Node::Matrix(_) | Node::Big { .. } | Node::Cases(_),
+        ) => i -= 1,
         _ => {}
     }
     // A unit after its number is an operand of its own: `5m/s` is 5 m/s.

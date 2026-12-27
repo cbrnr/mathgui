@@ -16,7 +16,7 @@ use std::collections::HashMap;
 
 use num_complex::Complex64;
 
-use crate::ast::{Comparison, Condition, Expr, Form, Index, Loop, Op, Statement, Unit};
+use crate::ast::{Big, Comparison, Condition, Expr, Form, Index, Loop, Op, Statement, Unit};
 use crate::builtins::{self, Arity, Function, unit_text};
 use crate::matrix::Matrix;
 use crate::units;
@@ -232,6 +232,7 @@ impl Scope {
                     .collect::<Result<Vec<_>, _>>()?;
                 elements(&value, &indexes)
             }
+            Expr::Big(big, term, each) => self.big(*big, term, each, context),
             Expr::Loops(element, loops) => self.loops(element, loops, context),
             Expr::Range(from, to, step) => {
                 let end = |end: &Expr| match self.eval(end, context)? {
@@ -263,18 +264,10 @@ impl Scope {
     /// What `element` gives for each value of its `loops`: a column, or for two a matrix, the
     /// first going down and the second across.
     fn loops(&self, element: &Expr, loops: &[Loop], context: Context) -> Result<Value, EvalError> {
-        let mut values = Vec::with_capacity(loops.len());
-        for each in loops {
-            let value = self.eval(&each.values, context)?;
-            if matches!(&value, Value::Matrix(m) if !m.is_vector()) {
-                return Err(other(format!(
-                    "{} goes through a vector, not {}",
-                    each.name,
-                    value.describe()
-                )));
-            }
-            values.push(value);
-        }
+        let values = loops
+            .iter()
+            .map(|each| self.loop_values(each, context))
+            .collect::<Result<Vec<_>, _>>()?;
         let one = Value::from(Scalar::real(0.0));
         let rows = values.first().unwrap_or(&one).elements();
         let columns = values.get(1).map(Value::elements);
@@ -308,6 +301,48 @@ impl Scope {
             }
         }
         Ok(Matrix::new(rows.len(), width, elements).into_value())
+    }
+
+    /// The vector, or the number, that `each` goes through.
+    fn loop_values(&self, each: &Loop, context: Context) -> Result<Value, EvalError> {
+        let value = self.eval(&each.values, context)?;
+        if matches!(&value, Value::Matrix(m) if !m.is_vector()) {
+            return Err(other(format!(
+                "{} goes through a vector, not {}",
+                each.name,
+                value.describe()
+            )));
+        }
+        Ok(value)
+    }
+
+    /// What `term` gives for each value of the loop `each`, added up or multiplied from the
+    /// first to the last.
+    fn big(
+        &self,
+        big: Big,
+        term: &Expr,
+        each: &Loop,
+        context: Context,
+    ) -> Result<Value, EvalError> {
+        let values = self.loop_values(each, context)?;
+        let mut params = context.params.to_vec();
+        let at = params.len();
+        params.push((each.name.as_str(), values.clone()));
+        let mut joined: Option<Value> = None;
+        for &value in values.elements() {
+            params[at].1 = value.into();
+            let inner = Context {
+                params: &params,
+                ..context
+            };
+            let next = self.eval(term, inner)?;
+            joined = Some(match joined {
+                Some(joined) => join(big, joined, next)?,
+                None => next,
+            });
+        }
+        joined.ok_or_else(|| other("there is nothing to go through"))
     }
 
     /// Whether `condition` holds.
@@ -618,6 +653,26 @@ fn elements(value: &Value, indexes: &[Vec<usize>]) -> Result<Value, EvalError> {
     }
     let from_0 = |places: &[usize]| places.iter().map(|i| i - 1).collect::<Vec<_>>();
     Ok(matrix.part(&from_0(rows), &from_0(columns)).into_value())
+}
+
+/// `left` and `right` added or multiplied, as a sum's terms or a product's factors: a plain 0
+/// adds to a value of any unit, as it fits any in a matrix.
+fn join(big: Big, left: Value, right: Value) -> Result<Value, EvalError> {
+    let zero = |value: &Value| matches!(value, Value::Scalar(s) if s.is_plain_zero());
+    match (big, &left, &right) {
+        (Big::Sum, _, Value::Scalar(_)) if zero(&left) => Ok(right),
+        (Big::Sum, Value::Scalar(_), _) if zero(&right) => Ok(left),
+        _ => combine(big.op(), left, right),
+    }
+}
+
+/// The elements of `value` added up or multiplied, as `sum(v)` and `product(v)` do.
+pub(crate) fn join_elements(big: Big, value: &Value) -> Result<Value, EvalError> {
+    let mut elements = value.elements().iter().map(|&e| Value::from(e));
+    let first = elements
+        .next()
+        .ok_or_else(|| other("there is no element"))?;
+    elements.try_fold(first, |joined, next| join(big, joined, next))
 }
 
 /// `left op right`: of numbers, matrices, or a number and each element of a matrix.

@@ -1,0 +1,10 @@
+sum(k^2 for k in 1..10) = 385
+product(k for k in 1..5) = 120
+F := [3 kN; 4 kN; 0]
+sum(F) = 7 kN
+sum(x^2 for x in F) = 25 kN^2
+e_n(x, n) := 1 + sum(x^k/product(j for j in 1..k) for k in 1..n)
+e_n(1, 5) = 2.71667
+sum(k for k in 3..1) =  error: the range is empty: it ends before it begins; to count down, give a step below 0
+sum(k for k) =  error: after for k comes in: for k in 0..10 (column 12)
+sum(m for m in F)/product(F) =  error: division by zero

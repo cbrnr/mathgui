@@ -6,11 +6,12 @@
 //! upright, a thin space after its number (`5 m`, see [`unit_roles_in`]); a sign with nothing
 //! before it to operate on (`-x`, `x ≔ -1`) has no space around it. The cases of a piecewise
 //! definition go one below the other after a brace, their values and conditions in columns; the
-//! elements of a matrix in rows and columns between brackets.
+//! elements of a matrix in rows and columns between brackets. A sum has its limits below and
+//! above its sign.
 //!
 //! Coordinates are in points: x from the formula's left edge, y downward from its baseline.
 
-use mathgui_core::commands::{ANGLE, EACH_OVER, EACH_TIMES, RANGE, TRANSPOSE};
+use mathgui_core::commands::{ANGLE, EACH_OVER, EACH_TIMES, ELEMENT_OF, RANGE, TRANSPOSE};
 use mathgui_core::rows::{CONDITION_WORDS, Caret, LOOP_WORDS, Node, Row, Step};
 use mathgui_core::units::unit_roles_in;
 
@@ -146,7 +147,7 @@ impl Formula {
 
     /// Where the caret goes from `caret` with the up arrow (`up`) or the down arrow, in the
     /// formula laid out from `root`: from a denominator to its numerator and back, at the
-    /// place nearest across; from a case's value or condition to that of the case above or
+    /// place nearest across; between the limits of a sum; from a case's value or condition to that of the case above or
     /// below, and an element of a matrix likewise; out of a superscript down and out of a subscript up, after it.
     /// `None` where it stays.
     pub fn vertical(&self, root: &Row, caret: &Caret, up: bool) -> Option<Caret> {
@@ -158,6 +159,8 @@ impl Formula {
             let other = match (node, up, step.child) {
                 (Node::Frac { .. }, true, 1) => 0,
                 (Node::Frac { .. }, false, 0) => 1,
+                (Node::Big { above: Some(_), .. }, true, 0) => 1,
+                (Node::Big { above: Some(_), .. }, false, 1) => 0,
                 (Node::Cases(_), true, child) if child >= 2 => child - 2,
                 (Node::Cases(cases), false, child) if child + 2 < 2 * cases.len() => child + 2,
                 (Node::Matrix(rows), true, child) if child >= rows[0].len() => {
@@ -298,7 +301,7 @@ fn shown(c: char, italic: bool) -> (char, Class) {
         '+' | '/' | '\u{D7}' | '\u{F7}' | EACH_TIMES | EACH_OVER | RANGE => {
             (Some(c), Class::Binary)
         }
-        '=' | '<' | '>' | '\u{2264}' | '\u{2265}' | '\u{2260}' | '\u{2254}' => {
+        '=' | '<' | '>' | '\u{2264}' | '\u{2265}' | '\u{2260}' | '\u{2254}' | ELEMENT_OF => {
             (Some(c), Class::Relation)
         }
         ',' | ';' => (Some(c), Class::Punctuation),
@@ -368,6 +371,9 @@ fn after_word(row: &Row, end: usize) -> bool {
         })
     })
 }
+
+/// How much larger than the text a sum's sign is.
+const BIG_SIGN: f32 = 1.4;
 
 struct Layout<'f, 'a> {
     font: &'f MathFont<'a>,
@@ -547,6 +553,12 @@ impl Layout<'_, '_> {
                         .collect();
                     (self.matrix(rows, size), x)
                 }
+                Node::Big { big, above, .. } => {
+                    let below = child(0, script, path);
+                    let to = above.as_ref().map(|_| child(1, script, path));
+                    let of = child(node.child_count() - 1, size, path);
+                    (self.big(big.sign(), below, to, of, size), x)
+                }
                 Node::Cases(cases) => {
                     let rows = cases
                         .iter()
@@ -663,6 +675,45 @@ impl Layout<'_, '_> {
             ..Formula::default()
         };
         laid.place(sub, 0.0, shift);
+        laid
+    }
+
+    /// The big sign `sign` with its limits centered `below` and `above` it, and what it joins,
+    /// `of`, after it.
+    fn big(
+        &self,
+        sign: char,
+        below: Formula,
+        above: Option<Formula>,
+        of: Formula,
+        size: f32,
+    ) -> Formula {
+        let sign = self.char(sign, Class::Ordinary, BIG_SIGN * size);
+        let gap = 0.12 * size;
+        let above_width = above.as_ref().map_or(0.0, |a| a.width);
+        let wide = sign.width.max(below.width).max(above_width);
+        // The sign's middle on the math axis.
+        let down = (sign.ascent - sign.descent) / 2.0 - self.constant(|c| c.axis_height, size);
+        let (top, bottom) = (sign.ascent - down, sign.descent + down);
+        let start = wide + 3.0 / 18.0 * size;
+        let mut laid = Formula {
+            // A little room, to tell the caret after it from the one at its end.
+            width: start + of.width + 3.0 / 18.0 * size,
+            ascent: top.max(of.ascent),
+            descent: (bottom + gap + below.ascent + below.descent).max(of.descent),
+            ..Formula::default()
+        };
+        let middle = |width: f32| (wide - width) / 2.0;
+        let sign_x = middle(sign.width);
+        laid.place(sign, sign_x, down);
+        let (below_x, below_y) = (middle(below.width), bottom + gap + below.ascent);
+        laid.place(below, below_x, below_y);
+        if let Some(above) = above {
+            laid.ascent = laid.ascent.max(top + gap + above.descent + above.ascent);
+            let (above_x, above_y) = (middle(above.width), -(top + gap + above.descent));
+            laid.place(above, above_x, above_y);
+        }
+        laid.place(of, start, 0.0);
         laid
     }
 

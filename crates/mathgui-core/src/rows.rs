@@ -10,6 +10,8 @@
 //! [`Row::linear`] writes a tree as text mode's syntax, which the parser reads: that is how
 //! graphical mode's formulas get their meaning, and how the file keeps them.
 
+use crate::ast::Big;
+use crate::commands::ELEMENT_OF;
 use crate::typeset::DEFINE;
 
 /// What an empty row is written as in text mode's syntax: a box the parser refuses.
@@ -42,6 +44,16 @@ pub enum Node {
     /// The elements of a matrix in brackets, row by row; as many in each, but for text still
     /// being typed.
     Matrix(Vec<Vec<Row>>),
+    /// A sum or product with a big sign, `sum(k^2 for k in 1..n)`.
+    Big {
+        big: Big,
+        /// The loop's name and first value, `k=1`, or what it goes through, `k∈v`.
+        below: Row,
+        /// The loop's last value; none for `k∈v`.
+        above: Option<Row>,
+        /// What is added up or multiplied.
+        of: Row,
+    },
     /// The cases of a piecewise definition, one below the other after a brace. The `if`
     /// before a condition is drawn, but no part of its row.
     Cases(Vec<CaseRows>),
@@ -101,7 +113,8 @@ impl Row {
         })
     }
 
-    /// Whether the row at the end of `path` is a case's condition, or in its parentheses.
+    /// Whether the row at the end of `path` is a case's condition, or in its parentheses, or a
+    /// lower limit: where `=` shows no value.
     pub fn in_condition(&self, path: &[Step]) -> bool {
         let mut row = self;
         let mut inside = false;
@@ -162,6 +175,7 @@ impl Row {
                     text.push('*');
                 }
                 Node::Char(DEFINE) => text.push_str(":="),
+                Node::Char(ELEMENT_OF) => text.push_str(" in "),
                 Node::Char(c) => text.push(*c),
                 Node::Frac { num, den } => {
                     text.push_str("((");
@@ -213,6 +227,39 @@ impl Row {
                     }
                     text.push(']');
                 }
+                Node::Big {
+                    big,
+                    below,
+                    above,
+                    of,
+                } => {
+                    if text.ends_with(|c: char| c.is_alphanumeric() || c == '_') {
+                        text.push(' ');
+                    }
+                    text.push_str(big.name());
+                    text.push('(');
+                    of.write_linear(text);
+                    text.push_str(" for ");
+                    let equals = below.nodes.iter().position(|n| *n == Node::Char('='));
+                    match (equals, above) {
+                        (Some(at), Some(above)) => {
+                            let part = |nodes: &[Node]| Row::new(nodes.to_vec());
+                            part(&below.nodes[..at]).write_linear(text);
+                            text.push_str(" in ");
+                            part(&below.nodes[at + 1..]).write_linear(text);
+                            text.push_str("..");
+                            above.write_linear(text);
+                        }
+                        // `k∈1` with an upper limit: nothing typed is lost.
+                        (None, Some(above)) if !above.is_empty() => {
+                            below.write_linear(text);
+                            text.push_str("..");
+                            above.write_linear(text);
+                        }
+                        _ => below.write_linear(text),
+                    }
+                    text.push(')');
+                }
                 Node::Cases(cases) => {
                     text.push('{');
                     for (i, case) in cases.iter().enumerate() {
@@ -252,12 +299,23 @@ impl Node {
             Node::Sup(_) | Node::Sub(_) | Node::Sqrt(_) | Node::Paren(_) | Node::Index(_) => 1,
             Node::Matrix(rows) => rows.iter().map(Vec::len).sum(),
             Node::Cases(cases) => 2 * cases.len(),
+            Node::Big { above, .. } => 2 + usize::from(above.is_some()),
         }
     }
 
-    /// Whether the node's row `index` is a case's condition.
+    /// Whether `=` compares or sets a loop's first value in the node's row `index`, and shows
+    /// no value: in a case's condition and in a lower limit.
     pub fn is_condition(&self, index: usize) -> bool {
-        matches!(self, Node::Cases(_)) && index % 2 == 1
+        match self {
+            Node::Cases(_) => index % 2 == 1,
+            Node::Big { .. } => index == 0,
+            _ => false,
+        }
+    }
+
+    /// Whether the node's row `index` is what a big sign adds up or multiplies.
+    pub fn is_terms(&self, index: usize) -> bool {
+        matches!(self, Node::Big { .. }) && index + 1 == self.child_count()
     }
 
     /// The node's row `index`, in the order the caret visits them.
@@ -273,6 +331,25 @@ impl Node {
                 | Node::Index(row),
                 0,
             ) => Some(row),
+            (Node::Big { below, .. }, 0) => Some(below),
+            (
+                Node::Big {
+                    above: Some(above), ..
+                },
+                1,
+            ) => Some(above),
+            (
+                Node::Big {
+                    above: Some(_), of, ..
+                },
+                2,
+            )
+            | (
+                Node::Big {
+                    above: None, of, ..
+                },
+                1,
+            ) => Some(of),
             (Node::Matrix(rows), index) => rows.iter().flatten().nth(index),
             (Node::Cases(cases), index) => cases.get(index / 2).map(|case| match index % 2 {
                 0 => &case.value,
@@ -294,6 +371,25 @@ impl Node {
                 | Node::Index(row),
                 0,
             ) => Some(row),
+            (Node::Big { below, .. }, 0) => Some(below),
+            (
+                Node::Big {
+                    above: Some(above), ..
+                },
+                1,
+            ) => Some(above),
+            (
+                Node::Big {
+                    above: Some(_), of, ..
+                },
+                2,
+            )
+            | (
+                Node::Big {
+                    above: None, of, ..
+                },
+                1,
+            ) => Some(of),
             (Node::Matrix(rows), index) => rows.iter_mut().flatten().nth(index),
             (Node::Cases(cases), index) => cases.get_mut(index / 2).map(|case| match index % 2 {
                 0 => &mut case.value,

@@ -100,6 +100,13 @@ impl Display for Expr {
                 }
                 f.write_char(']')
             }
+            Expr::Big(big, term, each) => write!(
+                f,
+                "{}({term} for {} in {})",
+                big.name(),
+                each.name,
+                each.values
+            ),
             Expr::Range(from, to, step) => {
                 operand_of(f, from, SUM, true)?;
                 f.write_str("..")?;
@@ -167,6 +174,7 @@ pub(crate) fn takes_index(value: &Expr) -> bool {
             | Expr::CallEach(..)
             | Expr::Matrix(_)
             | Expr::Loops(..)
+            | Expr::Big(..)
             | Expr::Index(..)
     )
 }
@@ -353,6 +361,7 @@ fn tightness(expr: &Expr) -> u8 {
         | Expr::CallEach(..)
         | Expr::Matrix(_)
         | Expr::Loops(..)
+        | Expr::Big(..)
         | Expr::Index(..)
         | Expr::Piecewise { .. } => ATOM,
     }

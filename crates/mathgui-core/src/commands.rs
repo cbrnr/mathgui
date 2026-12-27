@@ -59,6 +59,9 @@ pub const EACH_TIMES: char = '\u{2299}';
 /// `..` as one character: the numbers from the one before it to the one after it.
 pub const RANGE: char = '\u{2025}';
 
+/// `in` as one character, in a sum's lower limit: `k∈v`.
+pub const ELEMENT_OF: char = '\u{2208}';
+
 /// `./` as one character: each element divided by the other's.
 pub const EACH_OVER: char = '\u{2298}';
 

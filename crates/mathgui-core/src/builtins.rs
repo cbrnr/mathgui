@@ -8,14 +8,16 @@
 //! halves a unit's powers; `abs`, `Re`, `Im`, `min`, `max` and `mod` keep the unit, the
 //! last three of arguments with one dimension; `arg` and `atan2` give an angle.
 //!
-//! `transpose`, `det`, `norm`, `dot` and `cross` take vectors and matrices, and so do `min`
-//! and `max`; the others take numbers, and each element of a vector where a dot says so
+//! `transpose`, `det`, `norm`, `dot` and `cross` take vectors and matrices, and so do `min`,
+//! `max`, `sum` and `product` (`sum(k^2 for k in 1..n)` is no call, but a sum of its own); the others take numbers, and each element of a vector where a dot says so
 //! (`sin.(v)`).
 
 use std::f64::consts::{E, PI};
 
 use num_complex::Complex64;
 
+use crate::ast::Big;
+use crate::eval::join_elements;
 use crate::matrix::{Matrix, sum_of_products};
 use crate::units::{Dim, default_unit};
 use crate::value::{Scalar, Value, format};
@@ -105,12 +107,19 @@ pub fn function(name: &str) -> Option<Function> {
         "cross" => (Exactly(2), cross),
         "min" => (AtLeastOne, |a| extreme("min", a, f64::min)),
         "max" => (AtLeastOne, |a| extreme("max", a, f64::max)),
+        "sum" => (Exactly(1), |a| joined(Big::Sum, &a[0])),
+        "product" => (Exactly(1), |a| joined(Big::Product, &a[0])),
         _ => {
             let (arity, apply) = number_function(name)?;
             return Some(Function::Numbers(arity, apply));
         }
     };
     Some(Function::Whole(arity, apply))
+}
+
+/// The elements of `value` added up or multiplied.
+fn joined(big: Big, value: &Value) -> Result<Value, String> {
+    join_elements(big, value).map_err(|e| e.to_string())
 }
 
 /// `value` as a matrix, a number as one of one element.

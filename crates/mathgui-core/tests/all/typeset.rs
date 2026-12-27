@@ -31,6 +31,15 @@ fn show(row: &Row) -> String {
                     .collect();
                 format!("[{}]", rows.join(";"))
             }
+            Node::Big {
+                big,
+                below,
+                above,
+                of,
+            } => {
+                let above = above.as_ref().map(show).unwrap_or_default();
+                format!("{}⟨{};{above};{}⟩", big.sign(), show(below), show(of))
+            }
             Node::Cases(cases) => {
                 let cases: Vec<String> = cases
                     .iter()

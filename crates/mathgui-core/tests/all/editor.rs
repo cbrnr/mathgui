@@ -37,6 +37,10 @@ fn show(row: &Row, path: &[Step], caret: Option<&Caret>) -> String {
                     .collect();
                 text.push_str(&format!("[{}]", rows.join("; ")));
             }
+            Node::Big { big, .. } => {
+                let rows: Vec<String> = (0..node.child_count()).map(child).collect();
+                text.push_str(&format!("{}⟨{}⟩", big.sign(), rows.join("; ")));
+            }
             Node::Cases(cases) => {
                 let cases: Vec<String> = (0..cases.len())
                     .map(|i| format!("{}?{}", child(2 * i), child(2 * i + 1)))
@@ -509,7 +513,7 @@ enum Key {
 
 fn keys() -> impl Strategy<Value = Vec<Key>> {
     let key = prop_oneof![
-        4 => prop::sample::select(vec!['s', 't', 'e', 'a', '1', '[', ']', ',', '.', '⊤', '+', '*', '/', '^', '_', '√', '\\', 'p', 'i', '(', ')', ':', '=', ' ', '-', '{', '}', ';', '<', 'f', 'o', 'r'])
+        4 => prop::sample::select(vec!['∑', '∈', 'n', 's', 't', 'e', 'a', '1', '[', ']', ',', '.', '⊤', '+', '*', '/', '^', '_', '√', '\\', 'p', 'i', '(', ')', ':', '=', ' ', '-', '{', '}', ';', '<', 'f', 'o', 'r'])
             .prop_map(Key::Char),
         1 => any::<bool>().prop_map(Key::Left),
         1 => any::<bool>().prop_map(Key::Right),

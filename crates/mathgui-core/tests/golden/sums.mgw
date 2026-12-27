@@ -1,0 +1,21 @@
+# mathgui 1
+@math 72,72
+sum(k^2 for k in 1..10) =
+@math 72,96
+product(k for k in 1..5) =
+@math 72,120
+F := [3 kN; 4 kN; 0]
+@math 72,144
+sum(F) = kN
+@math 72,168
+sum(x^2 for x in F) = kN^2
+@math 72,192
+e_n(x, n) := 1 + sum(x^k/product(j for j in 1..k) for k in 1..n)
+@math 72,216
+e_n(1, 5) =
+@math 72,240
+sum(k for k in 3..1) =
+@math 72,264
+sum(k for k) =
+@math 72,288
+sum(m for m in F)/product(F) =

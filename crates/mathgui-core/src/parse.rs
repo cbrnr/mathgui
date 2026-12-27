@@ -38,15 +38,18 @@
 //!   steps. It binds least of all operators: `1..n + 1` ends at `n + 1`.
 //! - `[t^2 for t in 0..10]` is a column with an element for each value; a second `for` goes
 //!   across. `for` is no name; `in` and `step` are but where these are read.
+//! - `sum(k^2 for k in 1..n)` adds up what its first part gives for each value of one loop,
+//!   `product(…)` multiplies it; without `for` they are functions of a vector. `∈` is read
+//!   as `in`.
 //! - `A⊤` is read as `transpose(A)`, `⊙` as `.*` and `⊘` as `./`.
 //! - `·` and `×` are read as `*`, `÷` as `/`, `−` as `-`, `≔` as `:=`.
 
 use std::fmt;
 use std::ops::Range;
 
-use crate::ast::{Case, Comparison, Condition, Expr, Form, Index, Loop, Op, Statement, Unit};
+use crate::ast::{Big, Case, Comparison, Condition, Expr, Form, Index, Loop, Op, Statement, Unit};
 use crate::builtins;
-use crate::commands::{ANGLE, EACH_OVER, EACH_TIMES, RANGE, TRANSPOSE, command};
+use crate::commands::{ANGLE, EACH_OVER, EACH_TIMES, ELEMENT_OF, RANGE, TRANSPOSE, command};
 use crate::units;
 
 /// Why text doesn't parse, and where: `span` is a range of bytes in the text.
@@ -282,6 +285,7 @@ fn tokens(text: &str) -> Result<Vec<(Token, Range<usize>)>, ParseError> {
             '^' => Some(Token::Caret),
             ANGLE | '@' => Some(Token::Angle),
             RANGE => Some(Token::Range),
+            ELEMENT_OF => Some(Token::Name("in".into())),
             EACH_TIMES => Some(Token::EachStar),
             EACH_OVER => Some(Token::EachSlash),
             TRANSPOSE => Some(Token::Transpose),
@@ -861,7 +865,10 @@ impl Parser {
                 let value = match self.peek() {
                     Token::Open => {
                         self.next();
-                        Expr::Call(name, self.args()?)
+                        match Big::named(&name) {
+                            Some(big) => self.big(big)?,
+                            None => Expr::Call(name, self.args()?),
+                        }
                     }
                     Token::EachOpen => {
                         self.next();
@@ -970,15 +977,48 @@ impl Parser {
         matrix
     }
 
-    /// The names after the `for`s of the brackets just opened.
+    /// The sum or product whose `sum(` or `product(` was taken, and its `)`: with a loop, or
+    /// the function of a vector.
+    fn big(&mut self, big: Big) -> Result<Expr, ParseError> {
+        // The loop's name is known before the terms that use it are read.
+        let params = self.params.len();
+        self.params.extend(self.loop_names());
+        let read = self.big_terms(big);
+        self.params.truncate(params);
+        read
+    }
+
+    fn big_terms(&mut self, big: Big) -> Result<Expr, ParseError> {
+        let name = big.name();
+        if self.peek() == &Token::Close {
+            return Err(self.error(format!(
+                "{name} needs a vector, or {name}(k^2 for k in 1..n)"
+            )));
+        }
+        let first = self.expr(0)?;
+        if self.peek() != &Token::For {
+            return Ok(Expr::Call(name.into(), self.args_after(first)?));
+        }
+        let each = self.one_loop()?;
+        if self.peek() == &Token::For {
+            return Err(self.error(format!(
+                "{name} has one for; put another {name} in it: \
+                 {name}({name}(i*j for j in 1..3) for i in 1..3)"
+            )));
+        }
+        self.close()?;
+        Ok(Expr::Big(big, Box::new(first), Box::new(each)))
+    }
+
+    /// The names after the `for`s of the brackets or parentheses just opened.
     fn loop_names(&self) -> Vec<String> {
         let mut depth = 0;
         let mut names = Vec::new();
         for pair in self.tokens[self.at..].windows(2) {
             match (&pair[0].0, &pair[1].0) {
-                (Token::OpenBracket, _) => depth += 1,
-                (Token::CloseBracket, _) if depth == 0 => break,
-                (Token::CloseBracket, _) => depth -= 1,
+                (Token::OpenBracket | Token::Open | Token::EachOpen, _) => depth += 1,
+                (Token::CloseBracket | Token::Close, _) if depth == 0 => break,
+                (Token::CloseBracket | Token::Close, _) => depth -= 1,
                 (Token::For, Token::Name(name)) if depth == 0 => names.push(name.clone()),
                 _ => {}
             }
@@ -993,30 +1033,38 @@ impl Parser {
             if loops.len() == 2 {
                 return Err(self.error("a matrix has rows and columns, so no more than two for"));
             }
-            self.next();
-            let Token::Name(name) = self.peek().clone() else {
-                return Err(self.error("after for comes a name: for t in 0..10"));
-            };
-            if builtins::reserved(&name) {
-                return Err(self.error(format!("{name} is predefined and can't be used after for")));
+            if let Some((Token::Name(name), span)) = self.tokens.get(self.at + 1)
+                && loops.iter().any(|l| l.name == *name)
+            {
+                return Err(ParseError {
+                    message: format!("{name} is used by two for"),
+                    span: span.clone(),
+                });
             }
-            if loops.iter().any(|l| l.name == name) {
-                return Err(self.error(format!("{name} is used by two for")));
-            }
-            self.next();
-            if self.peek() != &Token::Name("in".into()) {
-                return Err(self.error(format!("after for {name} comes in: for {name} in 0..10")));
-            }
-            let after = self.next();
-            let at = self.span().start;
-            let values = self.prefix_after(&after, 0)?;
-            loops.push(Loop {
-                name,
-                values: self.with(values, at, 0)?,
-            });
+            loops.push(self.one_loop()?);
         }
         self.close_bracket()?;
         Ok(loops)
+    }
+
+    /// The loop whose `for` comes next: `for t in 0..10`.
+    fn one_loop(&mut self) -> Result<Loop, ParseError> {
+        self.next();
+        let Token::Name(name) = self.peek().clone() else {
+            return Err(self.error("after for comes a name: for t in 0..10"));
+        };
+        if builtins::reserved(&name) {
+            return Err(self.error(format!("{name} is predefined and can't be used after for")));
+        }
+        self.next();
+        if self.peek() != &Token::Name("in".into()) {
+            return Err(self.error(format!("after for {name} comes in: for {name} in 0..10")));
+        }
+        let after = self.next();
+        let at = self.span().start;
+        let values = self.prefix_after(&after, 0)?;
+        let values = self.with(values, at, 0)?;
+        Ok(Loop { name, values })
     }
 
     /// The elements after the `[` just taken, `after`, and their `]`.
@@ -1231,10 +1279,22 @@ impl Parser {
         if self.peek() == &Token::Close {
             return Err(self.error("an argument is missing"));
         }
-        let mut args = vec![self.expr(0)?];
+        let first = self.expr(0)?;
+        self.args_after(first)
+    }
+
+    /// The arguments of a call after its `first`, that one among them, and its `)`.
+    fn args_after(&mut self, first: Expr) -> Result<Vec<Expr>, ParseError> {
+        let mut args = vec![first];
         while self.peek() == &Token::Comma {
             self.next();
             args.push(self.expr(0)?);
+        }
+        if self.peek() == &Token::For {
+            return Err(self.error(
+                "for makes a vector in brackets, [t^2 for t in 0..10], or follows the only \
+                 argument of sum or product",
+            ));
         }
         if !matches!(self.peek(), Token::Close | Token::End) {
             return Err(self.error("a , or ) is missing"));

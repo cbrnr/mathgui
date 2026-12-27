@@ -44,6 +44,9 @@ pub enum Expr {
     /// `[t^2 for t in 0..10]`: a column of what the element gives for each value its loop
     /// goes through; with two loops a matrix, the first going down, the second across.
     Loops(Box<Expr>, Vec<Loop>),
+    /// `sum(k^2 for k in 1..n)`, `product(…)`: what the expression gives for each value its
+    /// loop goes through, added up or multiplied.
+    Big(Big, Box<Expr>, Box<Loop>),
     /// `0..10 step 0.1`: a column of numbers from the first up to the second, 1 apart or as
     /// far as the third says.
     Range(Box<Expr>, Box<Expr>, Option<Box<Expr>>),
@@ -56,6 +59,47 @@ pub enum Expr {
         cases: Vec<Case>,
         otherwise: Option<Box<Expr>>,
     },
+}
+
+/// What joins the terms of a sum or the factors of a product, drawn as a big sign.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Big {
+    Sum,
+    Product,
+}
+
+impl Big {
+    pub const ALL: [Big; 2] = [Big::Sum, Big::Product];
+
+    /// The function that text mode writes, `sum` or `product`; of a vector, it joins the
+    /// elements.
+    pub fn name(self) -> &'static str {
+        match self {
+            Big::Sum => "sum",
+            Big::Product => "product",
+        }
+    }
+
+    /// The sign it is typeset as: ∑ or ∏, not the letters Σ and Π.
+    pub fn sign(self) -> char {
+        match self {
+            Big::Sum => '\u{2211}',
+            Big::Product => '\u{220F}',
+        }
+    }
+
+    /// The operator between the terms or factors.
+    pub fn op(self) -> Op {
+        match self {
+            Big::Sum => Op::Add,
+            Big::Product => Op::Mul,
+        }
+    }
+
+    /// The one that the function `name` writes.
+    pub fn named(name: &str) -> Option<Big> {
+        Big::ALL.into_iter().find(|big| big.name() == name)
+    }
 }
 
 /// Which elements, rows or columns an index takes.

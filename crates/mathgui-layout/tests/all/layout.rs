@@ -1,5 +1,6 @@
 //! Formulas laid out: where their parts go, and where the caret can be.
 
+use mathgui_core::ast::Big;
 use mathgui_core::rows::{Caret, CaseRows, Node, Row, Step};
 use mathgui_core::typeset::{self, ImaginaryUnit};
 use mathgui_layout::{Item, MathFont, layout, layout_with_insets};
@@ -298,6 +299,17 @@ fn tree() -> impl Strategy<Value = Row> {
                 inner.clone().prop_map(Node::Sqrt),
                 inner.clone().prop_map(Node::Paren),
                 inner.clone().prop_map(Node::Index),
+                (
+                    inner.clone(),
+                    prop::option::of(inner.clone()),
+                    inner.clone()
+                )
+                    .prop_map(|(below, above, of)| Node::Big {
+                        big: Big::Sum,
+                        below,
+                        above,
+                        of
+                    }),
                 (1..3usize, prop::collection::vec(inner.clone(), 4)).prop_map(
                     |(columns, elements)| {
                         Node::Matrix(elements.chunks(columns).map(<[_]>::to_vec).collect())
@@ -503,4 +515,41 @@ fn a_transpose_is_a_raised_t() {
     );
     let (_, baseline, size) = glyph(&formula.items, 'T');
     assert!(baseline < 0.0 && size < SIZE);
+}
+
+#[test]
+fn a_sum_has_its_limits_below_and_above_its_sign() {
+    let row = |text: &str| typeset::formula(text, ImaginaryUnit::I);
+    let sum = row("sum(k for k in 1..n)");
+    let laid = layout(&MathFont::stix(), &sum, 16.0);
+    let glyph = |wanted: char| {
+        laid.items
+            .iter()
+            .find_map(|item| match item {
+                Item::Glyph {
+                    c,
+                    x,
+                    baseline,
+                    size,
+                    ..
+                } if *c == wanted => Some((*x, *baseline, *size)),
+                _ => None,
+            })
+            .expect("the glyph is drawn")
+    };
+    let (sign, one, n) = (glyph('∑'), glyph('1'), glyph('\u{1D45B}'));
+    assert!(sign.2 > 16.0 && one.2 < 16.0 && n.2 < 16.0);
+    assert!(n.1 < 0.0 && one.1 > 10.0, "{n:?} {one:?}");
+    // Up and Down go from one limit to the other.
+    let at = |child| Caret {
+        path: vec![Step { node: 0, child }],
+        offset: 0,
+    };
+    let above = laid.vertical(&sum, &at(0), true).expect("the upper limit");
+    assert_eq!(above.path, at(1).path);
+    let below = laid.vertical(&sum, &above, false).expect("the lower limit");
+    assert_eq!(below.path, at(0).path);
+    // Of a vector, only what it goes through, below.
+    let vector = layout(&MathFont::stix(), &row("sum(x for x in v)"), 16.0);
+    assert!(vector.ascent < laid.ascent);
 }

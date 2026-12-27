@@ -333,14 +333,22 @@ norm(F) = kN
 @math 456,3984
 F ./ norm(F) =
 @text 72,4032
-## 14  Ranges
+## 14  Ranges and sums
 @text 72,4064
 `0..3` is the column of 0, 1, 2, and 3; a `step`
 follows its end: `0..1 step 0.1`. `for` gives an
 element for each value; a second `for` goes across.
+
+`sum(k^2 for k in 1..10)` adds up, `product(…)`
+multiplies; the palette has $∑$ and $∏$ too. Of a
+vector, `sum(v)` adds up the elements.
 @math 456,4064
 max([t*(5 - t) for t in 0..5 step 0.1]) =
 @math 456,4112
 [i*j for i in 1..2 for j in 1..4] =
-@text 72,4160
+@math 456,4168
+sum(k^2 for k in 1..10) =
+@math 616,4168
+product(k for k in 1..5) =
+@text 72,4224
 **Your turn:** press ⌘N for an empty worksheet. ⌘/ lists all keys, clicks, and gestures.

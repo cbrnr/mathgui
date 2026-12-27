@@ -12,6 +12,7 @@ mod piecewise;
 mod ranges;
 mod rows;
 mod space;
+mod sums;
 mod syntax;
 mod typeset;
 mod units;

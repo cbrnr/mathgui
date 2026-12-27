@@ -6,6 +6,7 @@ A cross-platform worksheet calculator for everyday engineering and science calcu
 - Piecewise definitions (`f(x) := {0 if x < 0; x^2 otherwise}`)
 - Vectors and matrices (`[1, 2; 3, 4]*[5; 6]`), with determinants, inverses, and functions applied to each element (`sin.(v)`)
 - Ranges (`0..10 step 0.1`) and vectors made element by element (`[t^2 for t in 0..10]`), and rows and columns of a matrix (`A[1, ..]`)
+- Sums and products, `sum(k^2 for k in 1..n)` and `product(…)`, typeset with Σ and Π
 - Units with dimension checks, and a unit of your choice for each result (`v_0 = km/h`)
 - Text regions in a subset of Markdown, with inline math
 - Regions placed freely on a grid, and selected, aligned, distributed, and copied together
