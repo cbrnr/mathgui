@@ -39,6 +39,8 @@ env:
   CARGO_TERM_COLOR: always
   # The oldest macOS the binary runs on, for C code too.
   MACOSX_DEPLOYMENT_TARGET: "11.0"
+  # No debug info, which none of the files would have: builds faster, with smaller caches.
+  CARGO_PROFILE_RELEASE_DEBUG: "false"
 
 jobs:
   build:
@@ -69,7 +71,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.target }}-${{ matrix.os }}
-      # Strip symbols and debug info on macOS and Linux (MSVC keeps them in a .pdb anyway).
+      # Strip symbols on macOS and Linux (MSVC keeps them in a .pdb anyway).
       - run: cargo build --release --locked -p mathgui --target ${{ matrix.target }}
         env:
           CARGO_PROFILE_RELEASE_STRIP: ${{ runner.os == 'Windows' && 'none' || 'symbols' }}
