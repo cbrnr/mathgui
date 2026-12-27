@@ -618,6 +618,8 @@ impl Sheet {
         self.clear_selection();
         if let Some((id, group)) = self.end_graphical() {
             self.remove_if_empty(id, group);
+            // Room above it is made as it is drawn next.
+            self.ended.push((id, group));
         }
         if let Some((id, _)) = self.editing {
             ctx.memory_mut(|m| m.surrender_focus(editor_id(id)));
@@ -855,6 +857,7 @@ impl Sheet {
             let ended = std::mem::take(&mut self.ended);
             for (id, group) in left.into_iter().chain(ended) {
                 self.remove_if_empty(id, group);
+                self.room_above(id, group);
             }
             if let Some(point) = self.point {
                 // From the baseline, on whose page it is.
@@ -1862,7 +1865,12 @@ impl Sheet {
             None if graphical => (Content::Math(String::new()), 0),
             // In text mode as typed there, spaced as it is printed.
             None => {
-                let mut text: String = typed.chars().filter(|c| !c.is_whitespace()).collect();
+                // The words of a piecewise definition need their spaces.
+                let spaced = typed.contains('{');
+                let mut text: String = typed
+                    .chars()
+                    .filter(|c| spaced || !c.is_whitespace())
+                    .collect();
                 if let Some(tidied) = tidy(&text) {
                     text = tidied;
                 }

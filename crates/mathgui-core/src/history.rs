@@ -67,6 +67,11 @@ impl<T> History<T> {
         self.group = None;
     }
 
+    /// Whether the last change recorded was one of `group`, which another would join.
+    pub fn in_group(&self, group: u64) -> bool {
+        self.group == Some(group)
+    }
+
     pub fn can_undo(&self) -> bool {
         !self.undo.is_empty()
     }

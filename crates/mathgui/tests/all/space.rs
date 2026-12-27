@@ -5,10 +5,12 @@ use eframe::egui::{Event, Key, pos2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use mathgui::app::App;
+use mathgui::settings::FormulaMode;
 
 use crate::arrange::{edge, places, right_click, selected, window_with};
 use crate::ui::{
-    calculate, click, click_page, command, press, press_command, regions, shift_command, type_text,
+    calculate, click, click_page, command, press, press_command, regions, shift_command,
+    type_formulas, type_text, window_in,
 };
 
 /// A row of two formulas between one above and one below.
@@ -176,4 +178,61 @@ fn a_right_click_on_the_page_opens_its_menu() {
         (regions(&harness)[5].x, regions(&harness)[5].y),
         (72.0, 136.0)
     );
+}
+
+/// Cases three lines tall, centered on their baseline.
+const CASES: &str = "f(x) := {0 if x < 0; x if x < 1; 1 otherwise}";
+
+#[test]
+fn a_formula_that_grows_into_the_one_above_makes_room() {
+    for (mode, end) in [
+        (FormulaMode::Graphical, Key::Enter),
+        (FormulaMode::Graphical, Key::Escape),
+        (FormulaMode::Text, Key::Enter),
+        (FormulaMode::Text, Key::Escape),
+    ] {
+        let mut harness = window_in(mode);
+        type_formulas(&mut harness, &["a := 1", "b := 2"]);
+        let before = lines(&harness);
+        let y = point(&harness).expect("the insertion point").1;
+        click_page(&mut harness, pos2(72.0, 200.0));
+        type_text(&mut harness, "c := 3");
+        press(&mut harness, Key::Escape);
+        click_page(&mut harness, pos2(72.0, y));
+        type_text(&mut harness, CASES);
+        press(&mut harness, end);
+        harness.run_steps(2);
+        let after = lines(&harness);
+        assert_eq!(after[..2], before[..], "those above stay");
+        let by = after[3] - y;
+        assert!(by > 0.0, "{mode:?} {end:?} {after:?}");
+        assert_eq!(after[2], 200.0 + by, "what is below goes along");
+        let rect = |index: usize| {
+            let sheet = harness.state().sheet();
+            sheet.region_rect(index).expect("drawn")
+        };
+        assert!(
+            rect(3).top() >= rect(1).bottom(),
+            "{mode:?} {end:?} {:?} {:?} {after:?}",
+            rect(1),
+            rect(3)
+        );
+        if end == Key::Enter {
+            assert!(point(&harness).is_some_and(|p| p.1 > after[3]));
+        }
+        // One step with the typing.
+        press_command(&mut harness, command(), Key::Z);
+        assert_eq!(lines(&harness), [before[0], before[1], 200.0]);
+    }
+}
+
+#[test]
+fn a_formula_left_as_it_was_stays_where_it_is() {
+    let mut harness = window_with(&[(72.0, 72.0, "a := 1"), (72.0, 96.0, CASES)]);
+    let rect = harness.state().sheet().region_rect(1).expect("drawn");
+    click(&mut harness, rect.center());
+    assert_eq!(harness.state().sheet().editing(), Some(1));
+    press(&mut harness, Key::Escape);
+    harness.run_steps(2);
+    assert_eq!(lines(&harness), [72.0, 96.0]);
 }

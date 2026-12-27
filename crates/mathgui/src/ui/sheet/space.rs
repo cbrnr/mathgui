@@ -7,13 +7,16 @@
 //! break, Backspace removes the break. The menus' commands also act
 //! where a region is edited or regions are selected, from the topmost of them, which moves
 //! too.
+//!
+//! A formula grows up from its baseline as well as down (a fraction, cases): where typing
+//! made it reach into a region above, it makes room for itself as its editing ends.
 
-use eframe::egui::{Pos2, vec2};
+use eframe::egui::{Pos2, Rect, vec2};
 use mathgui_core::space::{Block, room};
 use mathgui_core::worksheet::Worksheet;
 
 use super::selection::top;
-use super::{GRID, LINE, Sheet};
+use super::{EDGE, FONT_SIZE, GRID, LINE, Sheet};
 
 impl Sheet {
     /// The line space is inserted or removed at: the insertion point's, or that of the
@@ -90,6 +93,51 @@ impl Sheet {
             moving.push(caret);
         }
         room(&moving, &staying, most, GRID)
+    }
+
+    /// Moves region `id`, whose typing was the undo group `group`, down with everything
+    /// below it, as far as it reaches into regions above. A region it lies on, whose place
+    /// its own line of text is in (a picture it labels), stays under it. Undone with the
+    /// typing; nothing moves where none was.
+    pub(super) fn room_above(&mut self, id: u64, group: u64) {
+        let (Some(index), Some(own)) = (self.index(id), self.drawn(id)) else {
+            return;
+        };
+        if self.dragging.is_some() || !self.history.in_group(group) {
+            return;
+        }
+        let extent = own.extent;
+        let region = &self.state.worksheet.regions[index];
+        let at = region.y;
+        let ascent = -self.caret_rect(Pos2::ZERO).top();
+        let line = Rect::from_min_size(
+            Pos2::new(region.x, at - ascent),
+            vec2(extent.width(), 1.2 * FONT_SIZE),
+        );
+        let over = self
+            .state
+            .worksheet
+            .regions
+            .iter()
+            .zip(&self.state.ids)
+            .filter(|(other, _)| other.y < at)
+            .filter_map(|(_, &other)| Some(self.drawn(other)?.extent))
+            .filter(|other| other.x_range().intersects(extent.x_range()) && !other.intersects(line))
+            .map(|other| other.bottom() - extent.top())
+            .fold(0.0, f32::max);
+        if over <= 0.0 {
+            return;
+        }
+        let by = ((over + EDGE) / GRID).ceil() * GRID;
+        let point = self.point.map(|p| {
+            let moves = self.state.worksheet.below(at).contains(&p.y);
+            if moves { p + vec2(0.0, by) } else { p }
+        });
+        let lines = self.point.zip(point).map(|(from, to)| (from.y, to.y));
+        self.change(Some(group), |state| {
+            state.worksheet.move_below(at, by, lines);
+        });
+        self.point = point;
     }
 
     /// The insertion point's caret at `point` as space moves it, with room to type.
