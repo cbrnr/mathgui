@@ -32,6 +32,7 @@ mod selection;
 mod space;
 
 use std::collections::HashMap;
+use std::ops::Range;
 
 use eframe::egui::text::{CCursor, CCursorRange};
 use eframe::egui::text_edit::TextEditState;
@@ -43,7 +44,7 @@ use eframe::egui::{
 use mathgui_core::editor::Editor;
 use mathgui_core::history::History;
 use mathgui_core::parse::parse;
-use mathgui_core::parts;
+use mathgui_core::parts::{self, Levels};
 use mathgui_core::print::tidy;
 use mathgui_core::rows::{Caret, Node, Row};
 use mathgui_core::typeset::ImaginaryUnit;
@@ -167,6 +168,8 @@ pub struct Sheet {
     returned: Option<u64>,
     /// The regions being dragged.
     dragging: Option<Dragging>,
+    /// The selections widened through in the formula edited as text.
+    levels: Levels<(Id, Range<usize>)>,
     /// The first page's left top corner where it was last drawn.
     pages_at: Pos2,
     /// How many pages were last shown.
@@ -238,6 +241,7 @@ impl Sheet {
             group: 0,
             returned: None,
             dragging: None,
+            levels: Levels::default(),
             pages_at: Pos2::ZERO,
             pages: 1,
             drawn: Vec::new(),
@@ -1246,7 +1250,7 @@ impl Sheet {
             }
         };
         if math && ctx.memory(|m| m.has_focus(editor_id(id))) {
-            text_mode_space(&ctx, editor_id(id), &edited);
+            text_mode_levels(&ctx, editor_id(id), &edited, &mut self.levels);
         }
         // Shift+Return breaks a text region's line; Return ends it (below), as a formula.
         let editor = if math {
@@ -1399,6 +1403,15 @@ impl Sheet {
             }
             _ => 0,
         };
+        if math {
+            let text = text(&self.state.worksheet.regions[index]);
+            let tidied = tidy(text).unwrap_or_else(|| text.trim().to_owned());
+            if tidied != *text {
+                self.change(Some(group), |state| {
+                    state.worksheet.regions[index].content = Content::Math(tidied);
+                });
+            }
+        }
         if math && returned {
             self.returned = Some(id);
         }
@@ -1712,6 +1725,8 @@ impl Sheet {
                         match key {
                             Key::ArrowLeft => editor.left(extend),
                             Key::ArrowRight => editor.right(extend),
+                            Key::ArrowUp if extend => editor.widen(),
+                            Key::ArrowDown if extend => editor.narrow(),
                             Key::ArrowUp | Key::ArrowDown => {
                                 let up = *key == Key::ArrowUp;
                                 if let Some(caret) = formula.vertical(&root, editor.caret(), up) {
@@ -1865,15 +1880,7 @@ impl Sheet {
             None if graphical => (Content::Math(String::new()), 0),
             // In text mode as typed there, spaced as it is printed.
             None => {
-                // The words of a piecewise definition need their spaces.
-                let spaced = typed.contains('{');
-                let mut text: String = typed
-                    .chars()
-                    .filter(|c| spaced || !c.is_whitespace())
-                    .collect();
-                if let Some(tidied) = tidy(&text) {
-                    text = tidied;
-                }
+                let text = tidy(typed).unwrap_or_else(|| typed.trim_start().to_owned());
                 let chars = text.chars().count();
                 (Content::Math(text), chars)
             }
@@ -2156,48 +2163,35 @@ fn text(region: &Region) -> &str {
     }
 }
 
-/// Space in a formula edited as text, the text field `id` holding `text`: it widens the
-/// selection a level, as in graphical mode (see [`parts`]), and is never typed. Spaces in
-/// other text typed (an input method's) are left out too: the formula's text is spaced as
-/// it is printed ([`tidy_text`]). In a piecewise definition's braces, whose words need
-/// spaces around them, Space is typed unless something is selected.
-fn text_mode_space(ctx: &egui::Context, id: Id, text: &str) {
-    let mut state = TextEditState::load(ctx, id).unwrap_or_default();
-    let selected = state
-        .cursor
-        .char_range()
-        .map(|range| range.sorted_cursors().map(|c| usize::from(c.index)));
-    let in_braces = selected.is_some_and(|[start, _]| parts::in_braces(text, start));
-    let typed_there = in_braces && selected.is_some_and(|[start, end]| start == end);
-    let mut widen = false;
-    ctx.input_mut(|i| {
-        i.events.retain_mut(|event| match event {
-            Event::Text(typed) if typed.contains(' ') => {
-                if typed.trim().is_empty() {
-                    if typed_there {
-                        return true;
-                    }
-                    widen = true;
-                    return false;
-                }
-                if !in_braces && !typed.contains('{') {
-                    typed.retain(|c| c != ' ');
-                }
-                true
-            }
-            _ => true,
-        });
-    });
-    if !widen {
+/// Shift with Up and Down in a formula edited as text, the text field `id` holding `text`:
+/// they widen the selection a level and take that back, as in graphical mode (see [`parts`]).
+/// `levels` holds the selections gone through.
+fn text_mode_levels(
+    ctx: &egui::Context,
+    id: Id,
+    text: &str,
+    levels: &mut Levels<(Id, Range<usize>)>,
+) {
+    let pressed = |key| ctx.input_mut(|i| i.consume_key(egui::Modifiers::SHIFT, key));
+    let (up, down) = (pressed(Key::ArrowUp), pressed(Key::ArrowDown));
+    if !up && !down {
         return;
     }
-    let Some([start, end]) = selected else {
+    let mut state = TextEditState::load(ctx, id).unwrap_or_default();
+    let Some(range) = state.cursor.char_range() else {
         return;
     };
-    if let Some(wider) = parts::widen_text(text, start..end) {
+    let [start, end] = range.sorted_cursors().map(|c| usize::from(c.index));
+    let now = (id, start..end);
+    let selected = if up {
+        parts::widen_text(text, start..end).inspect(|wider| levels.widen(now, (id, wider.clone())))
+    } else {
+        levels.narrow(&now).map(|(_, narrower)| narrower)
+    };
+    if let Some(selected) = selected {
         state.cursor.set_char_range(Some(CCursorRange::two(
-            CCursor::new(wider.start),
-            CCursor::new(wider.end),
+            CCursor::new(selected.start),
+            CCursor::new(selected.end),
         )));
         state.store(ctx, id);
     }
@@ -2205,7 +2199,7 @@ fn text_mode_space(ctx: &egui::Context, id: Id, text: &str) {
 
 /// Spaces the formula `text`, typed as text in the field `id`, as it is printed, where
 /// only spaces change ([`tidy`]); the caret and selection stay by the same characters. Not
-/// right after a space typed in a piecewise definition's braces: a word follows it.
+/// right after a space typed, which what comes next may need.
 fn tidy_text(ctx: &egui::Context, id: Id, text: &mut String) {
     let Some(tidied) = tidy(text) else {
         return;
@@ -2217,7 +2211,7 @@ fn tidy_text(ctx: &egui::Context, id: Id, text: &mut String) {
     let after_space = state.cursor.char_range().is_some_and(|range| {
         let at = usize::from(range.primary.index);
         let before = at.checked_sub(1).and_then(|i| text.chars().nth(i));
-        before.is_some_and(char::is_whitespace) && parts::in_braces(text, at)
+        before.is_some_and(char::is_whitespace)
     });
     if after_space {
         return;

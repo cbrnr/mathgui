@@ -100,6 +100,8 @@ fn editing(platform: Platform) -> Vec<Row> {
         ),
         row("Edit a Region", "Click in it"),
         row("End a Region, Go On Below", "Return"),
+        row("Select More of a Formula", "Shift+↑"),
+        row("Select Less of a Formula", "Shift+↓"),
         row("Break a Line in a Text Region", "Shift+Return"),
         row("End a Region and Select It", "Esc"),
         row("Select a Region", "Click on its edge, or on a picture"),

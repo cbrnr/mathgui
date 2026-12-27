@@ -1,9 +1,9 @@
-//! The parts Space selects in text mode's text, and text spaced as it is printed.
+//! The parts widening selects in text mode's text, and text spaced as it is printed.
 
 use mathgui_core::parts::widen_text;
 use mathgui_core::print::tidy;
 
-/// What each Space selects in `text`, the caret at `|`, until it selects no more.
+/// What each widening selects in `text`, the caret at `|`, until it selects no more.
 fn widened(text: &str) -> Vec<String> {
     let caret = text.find('|').expect("a caret");
     let text = text.replace('|', "");
@@ -22,7 +22,7 @@ fn widened(text: &str) -> Vec<String> {
 }
 
 #[test]
-fn space_selects_the_same_parts_in_text_mode() {
+fn widening_selects_the_same_parts_in_text_mode() {
     assert_eq!(
         widened("z := 3*x + 5*y|"),
         ["y", "5*y", "3*x + 5*y", "z := 3*x + 5*y"]
@@ -72,7 +72,7 @@ fn space_selects_the_same_parts_in_text_mode() {
 }
 
 #[test]
-fn space_selects_a_number_in_polar_form() {
+fn widening_selects_a_number_in_polar_form() {
     assert_eq!(
         widened("2*230∠-30°| V + x"),
         [

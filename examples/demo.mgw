@@ -57,7 +57,7 @@ Click a formula, then press ⌘E to switch between
 - `/` a fraction, `^` a power, `_` a subscript
 - `sqrt(` a root, `(` parentheses
 - `\alpha` α, `\Omega` Ω, and so on
-- Space selects more of the formula at each press
+- Shift+↑ selects more of the formula, Shift+↓ less
 - arrow keys move through the formula
 
 View → Show Palette has buttons for structures,

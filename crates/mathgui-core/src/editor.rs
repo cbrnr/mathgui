@@ -15,20 +15,20 @@
 //!   as text mode reads it is x² + 1. A subscript is part of a name, so anything but a
 //!   letter or digit leaves it. Fractions, roots and parentheses hold what is typed in them
 //!   until the caret leaves them.
-//! - Space widens the selection a level at a press: the operand at the caret, then the
-//!   product, sum, equation or definition it is part of, by the operators' precedence, then
-//!   its whole row, then the structure around the row, and so on up to the whole formula
-//!   (see [`crate::parts`]). After an operator it does nothing. What is typed next acts on a selection Space made: an
-//!   operator goes after it (`*` and `∠` put parentheses around more than one operand), a letter
-//!   or digit too, so `x := 3` typed with its spaces is x ≔ 3. Typing replaces a selection
-//!   made otherwise (Shift with the arrows, ⌘A).
+//! - Space sets words apart, as in text mode: it leaves a script, and stays in the tree
+//!   after an operand (`5 m`) until an operator follows, which needs none.
+//! - Shift with Up widens the selection a level at a press ([`Editor::widen`]): the operand
+//!   at the caret, then the product, sum, equation or definition it is part of, by the
+//!   operators' precedence, then its whole row, then the structure around the row, and so on
+//!   up to the whole formula (see [`crate::parts`]). Shift with Down goes back.
+//! - Typing replaces the selection, but for `/`, `^`, `(`, `√` and `{`, which take it in.
 //! - `=` goes at the end of the formula, which it evaluates; after `≔` it is part of it.
 //! - `{` starts a piecewise definition: a case with its value and condition, and a last one
 //!   that holds otherwise; `;` goes to the next case, making one where there is none to
 //!   fill, and `}` leaves them, dropping those left empty at the end. The words that
 //!   text mode writes work here too: `if` after a value goes to its condition, `otherwise`
-//!   makes its case the last, and `and`, `or` and `not` join conditions. A word begins after
-//!   a Space, or an operator, and ends with one. In a condition `=` compares, `<=`, `>=`
+//!   makes its case the last, and `and`, `or` and `not` join conditions. A word ends with
+//!   a Space or an operator. In a condition `=` compares, `<=`, `>=`
 //!   and `!=` become `≤`, `≥` and `≠`, and all of them leave fractions, roots and scripts.
 //! - Backspace removes the character before the caret; at the start of a structure's row,
 //!   it takes the structure apart, keeping what it held (a fraction just made of `x` goes
@@ -39,7 +39,7 @@
 //! double-click the operand under the pointer ([`Editor::select_operand`]).
 
 use crate::commands::{ANGLE, command};
-use crate::parts::{self, Kind, word};
+use crate::parts::{self, Kind, Levels, word};
 use crate::rows::{CONDITION_WORDS, Caret, CaseRows, Node, OTHERWISE, Row, Step};
 use crate::typeset::DEFINE;
 
@@ -50,13 +50,10 @@ pub struct Editor {
     caret: Caret,
     /// The other end of the selection, an offset in the caret's row; none without one.
     anchor: Option<usize>,
-    /// Whether Space made the selection, which what is typed then acts on.
-    widened: bool,
     /// Where the selection [`Editor::select_to`] made began, with that selection.
     origin: Option<(Caret, Selection)>,
-    /// Where a letter was typed after a Space in a piecewise definition: a word may begin
-    /// there, though nothing in the tree sets it apart (the `if` of `x if`).
-    word: Option<Caret>,
+    /// The selections [`Editor::widen`] went through.
+    levels: Levels<Selection>,
 }
 
 /// A range of nodes in one row: the row's path and the nodes from `start` to `end`.
@@ -68,10 +65,10 @@ pub struct Selection {
 }
 
 /// Characters that leave a superscript when typed at its end: the operators that bind
-/// less tightly than a power.
+/// less tightly than a power, and Space.
 const LEAVES_SUP: &[char] = &[
-    '+', '-', '\u{2212}', '*', '\u{B7}', '\u{D7}', '/', '\u{F7}', '=', ',', ':', DEFINE, ANGLE,
-    '@', '<', '>', '!', '\u{2260}', '\u{2264}', '\u{2265}',
+    ' ', '+', '-', '\u{2212}', '*', '\u{B7}', '\u{D7}', '/', '\u{F7}', '=', ',', ':', DEFINE,
+    ANGLE, '@', '<', '>', '!', '\u{2260}', '\u{2264}', '\u{2265}',
 ];
 
 impl Editor {
@@ -82,9 +79,8 @@ impl Editor {
             root,
             caret,
             anchor: None,
-            widened: false,
             origin: None,
-            word: None,
+            levels: Levels::default(),
         }
     }
 
@@ -140,20 +136,19 @@ impl Editor {
             offset,
         };
         self.anchor = Some(anchor);
-        self.widened = false;
         self.origin = Some((from, selection));
     }
 
     /// Selects the operand at `caret`, after it if `after`, as a double-click does (see
-    /// [`parts::operand_at`]): typing replaces it, as any selection of the mouse, and Space
-    /// widens from it. Without one there, puts the caret at `caret`.
+    /// [`parts::operand_at`]): typing replaces it, as any selection of the mouse, and Shift
+    /// with Up widens from it. Without one there, puts the caret at `caret`.
     pub fn select_operand(&mut self, caret: Caret, after: bool) {
         let operand = parts::operand_at(&self.root, &caret, after);
         self.set_caret(caret);
         if let Some(operand) = operand {
             self.caret.path = operand.path;
-            self.select(operand.start, operand.end);
-            self.widened = false;
+            self.anchor = Some(operand.start);
+            self.caret.offset = operand.end;
         }
     }
 
@@ -165,13 +160,6 @@ impl Editor {
             start: anchor.min(self.caret.offset),
             end: anchor.max(self.caret.offset),
         })
-    }
-
-    /// Selects nodes `start` to `end` of the caret's row, the caret at `end`.
-    fn select(&mut self, start: usize, end: usize) {
-        self.anchor = Some(start);
-        self.caret.offset = end;
-        self.widened = true;
     }
 
     /// The selected nodes as a row of their own.
@@ -221,6 +209,7 @@ impl Editor {
         if !word(c) && self.end_word(c) {
             return;
         }
+        self.join(c);
         match c {
             '{' => self.cases(),
             ';' if self.case().is_some() => self.next_case(),
@@ -238,10 +227,7 @@ impl Editor {
                 }
             }
             ')' => self.close(),
-            // `; x`, as text mode writes it: nothing to select in a case still empty.
-            ' ' if self.row().is_empty()
-                && self.case().is_some_and(|d| d + 1 == self.caret.path.len()) => {}
-            ' ' => self.widen(),
+            ' ' => self.space(),
             ':' => self.insert(DEFINE),
             '@' => self.insert(ANGLE),
             '\n' | '\r' | '\t' => {}
@@ -348,7 +334,8 @@ impl Editor {
         }
         // The rows the caret leaves at their ends: up to the case's value for a word after
         // it, up to the condition or its parentheses for one that joins conditions.
-        let mut keep = self.caret.path.len();
+        let depth_now = self.caret.path.len();
+        let mut keep = depth_now;
         let mut at_end = offset == self.row().len();
         while at_end && keep > depth + 1 {
             let step = self.caret.path[keep - 1];
@@ -361,9 +348,20 @@ impl Editor {
             keep -= 1;
             at_end = step.node + 1 == row.len();
         }
-        if in_value && (keep > depth + 1 || !at_end) {
+        // In its place already, a word that joins conditions is typed as any other.
+        let stays = if in_value {
+            keep > depth + 1 || !at_end
+        } else {
+            keep == depth_now
+        };
+        if stays {
             return false;
         }
+        // The Space before it goes with it.
+        let start = match start.checked_sub(1).map(|i| &self.row().nodes[i]) {
+            Some(Node::Char(' ')) => start - 1,
+            _ => start,
+        };
         if let Some(row) = self.row_mut() {
             row.nodes.drain(start..offset);
         }
@@ -383,58 +381,86 @@ impl Editor {
             }
             self.enter_case(depth, child, written == OTHERWISE);
         } else {
-            let at = self.caret.offset;
-            let apart = at == 0 || self.row().nodes[at - 1] == Node::Char(' ');
-            let text = format!("{}{written} ", if apart { "" } else { " " });
-            self.put(Row::chars(&text).nodes);
+            self.put(Row::chars(&format!(" {written} ")).nodes);
         }
         c == ' '
     }
 
-    /// Where `written` starts if it is the word just before the caret: after a Space typed,
-    /// at the start of its row, or after anything but a letter of a name.
+    /// Where `written` starts if it is the word just before the caret, not the end of a
+    /// name nor all of a script (`x_if`).
     fn word_before(&self, written: &str) -> Option<usize> {
         let nodes = &self.row().nodes;
         let start = self.caret.offset.checked_sub(written.len())?;
         if nodes[start..self.caret.offset] != Row::chars(written).nodes {
             return None;
         }
-        let spaced = self
-            .word
-            .as_ref()
-            .is_some_and(|w| w.path == self.caret.path && w.offset == start);
-        let mut before = start;
-        while before > 0 && matches!(nodes[before - 1], Node::Char(c) if word(c)) {
-            before -= 1;
+        let alone = match start.checked_sub(1).map(|i| &nodes[i]) {
+            Some(Node::Char(c)) => !word(*c),
+            Some(_) => true,
+            None => !matches!(self.around_caret(), Some(Node::Sup(_) | Node::Sub(_))),
+        };
+        alone.then_some(start)
+    }
+
+    /// The structure whose row the caret is in.
+    fn around_caret(&self) -> Option<&Node> {
+        let (step, parent) = self.caret.path.split_last()?;
+        self.root.row_at(parent)?.nodes.get(step.node)
+    }
+
+    /// Sets what is typed next apart from the operand before the caret, after the script the
+    /// caret is at the end of; does nothing where no operand is.
+    fn space(&mut self) {
+        self.take_selection();
+        self.leave_scripts(' ');
+        let (row, offset) = (self.row(), self.caret.offset);
+        if row.nodes.get(offset) == Some(&Node::Char(' ')) {
+            self.caret.offset += 1;
+            return;
         }
-        // `0if`: a number ends where the letters begin.
-        let number = nodes[before..start]
-            .iter()
-            .all(|n| matches!(n, Node::Char(c) if c.is_ascii_digit() || *c == '.'));
-        // At the start of a script the word is the script's: `x_if`.
-        let script = start == 0
-            && self.caret.path.split_last().is_some_and(|(step, parent)| {
-                let row = self.root.row_at(parent);
-                matches!(
-                    row.and_then(|r| r.nodes.get(step.node)),
-                    Some(Node::Sup(_) | Node::Sub(_))
-                )
-            });
-        (spaced || number && !script).then_some(start)
+        let after_operand = match offset.checked_sub(1).map(|i| &row.nodes[i]) {
+            None => false,
+            Some(Node::Char(c)) => word(*c) || *c == '\u{B0}',
+            Some(_) => true,
+        };
+        // Nothing comes after `otherwise`.
+        let complete = self.in_condition() && *row == Row::chars(OTHERWISE);
+        if after_operand && !complete {
+            self.put(vec![Node::Char(' ')]);
+        }
+    }
+
+    /// Takes out the space before the caret where `c` goes on with the operand before it: an
+    /// operator, or the end of a structure. After a word that joins conditions it stays.
+    fn join(&mut self, c: char) {
+        let goes_on =
+            LEAVES_SUP.contains(&c) && c != ' ' || matches!(c, '^' | '_' | ')' | ';' | '}');
+        let Some(at) = self.caret.offset.checked_sub(1) else {
+            return;
+        };
+        if !goes_on || self.selection().is_some() || self.row().nodes[at] != Node::Char(' ') {
+            return;
+        }
+        let joins = |written: &&str| {
+            at.checked_sub(written.len()).is_some_and(|start| {
+                self.row().nodes[start..at] == Row::chars(written).nodes
+                    && (start == 0
+                        || !matches!(self.row().nodes[start - 1], Node::Char(c) if word(c)))
+            })
+        };
+        if self.in_condition() && CONDITION_WORDS.iter().any(joins) {
+            return;
+        }
+        if let Some(row) = self.row_mut() {
+            row.nodes.remove(at);
+            self.caret.offset = at;
+        }
     }
 
     /// Puts the comparison `c` into the condition the caret is in, after the fraction, root
     /// or script it is at the end of; `=` after `<`, `>` or `!` joins it.
     fn compare(&mut self, c: char) {
-        match self.selection() {
-            Some(selection) if self.widened => {
-                self.anchor = None;
-                self.caret.offset = selection.end;
-            }
-            _ => {
-                self.take_selection();
-            }
-        }
+        self.take_selection();
         while let Some((step, parent)) = self.caret.path.split_last() {
             let node = self
                 .root
@@ -529,7 +555,6 @@ impl Editor {
         if compares && self.in_condition() {
             return self.compare(c);
         }
-        let after_space = self.widened && self.selection().is_some();
         if c == '=' {
             self.anchor = None;
             self.caret = Caret::end(&self.root);
@@ -538,44 +563,8 @@ impl Editor {
             }
             return;
         }
-        match self.selection() {
-            Some(selection) if self.widened => {
-                self.anchor = None;
-                self.caret.offset = selection.end;
-                // A sum, or more, multiplied goes in parentheses; a product needs none. A
-                // magnitude does unless it is an operand, or one with its unit.
-                let loosest = match c {
-                    '*' | '\u{B7}' | '\u{D7}' | '\u{22C5}' => Some(Kind::Sum),
-                    ANGLE => Some(Kind::Polar),
-                    _ => None,
-                };
-                let loose = match parts::kind_of(
-                    self.row(),
-                    self.root.in_condition(&selection.path),
-                    selection.start,
-                    selection.end,
-                ) {
-                    Some(kind) => loosest.is_some_and(|loosest| kind <= loosest),
-                    None => {
-                        loosest.is_some()
-                            && operand_start(self.row(), selection.end) != selection.start
-                    }
-                };
-                if loose {
-                    self.anchor = Some(selection.start);
-                    self.parens();
-                    self.caret.path.pop();
-                    self.caret.offset = selection.start + 1;
-                }
-            }
-            _ => {
-                self.take_selection();
-            }
-        }
+        self.take_selection();
         self.leave_scripts(c);
-        if after_space && c.is_alphabetic() && self.case().is_some() {
-            self.word = Some(self.caret.clone());
-        }
         self.put(vec![Node::Char(c)]);
     }
 
@@ -751,14 +740,37 @@ impl Editor {
     /// Widens the selection a level: see [`crate::parts`]. Right after an operator,
     /// nothing.
     pub fn widen(&mut self) {
-        let (start, end) = match self.selection() {
-            Some(s) => (s.start, s.end),
-            None => (self.caret.offset, self.caret.offset),
-        };
-        if let Some(wider) = parts::widen(&self.root, &self.caret.path, start, end) {
-            self.caret.path = wider.path;
-            self.select(wider.start, wider.end);
+        let now = self.selected_range();
+        let wider = parts::widen(&self.root, &now.path, now.start, now.end);
+        if let Some(wider) = wider {
+            self.levels.widen(now, wider.clone());
+            self.select(wider);
         }
+    }
+
+    /// Takes the last [`Editor::widen`] back, if the selection is still the one it made.
+    pub fn narrow(&mut self) {
+        if let Some(narrower) = self.levels.narrow(&self.selected_range()) {
+            self.select(narrower);
+        }
+    }
+
+    /// The selection, or the caret as an empty one.
+    fn selected_range(&self) -> Selection {
+        self.selection().unwrap_or_else(|| Selection {
+            path: self.caret.path.clone(),
+            start: self.caret.offset,
+            end: self.caret.offset,
+        })
+    }
+
+    /// Selects `range`, the caret at its end.
+    fn select(&mut self, range: Selection) {
+        self.set_caret(Caret {
+            path: range.path,
+            offset: range.end,
+        });
+        self.anchor = (range.start < range.end).then_some(range.start);
     }
 
     /// Moves the caret one place left, into and out of structures; with a selection, to its
@@ -766,7 +778,6 @@ impl Editor {
     pub fn left(&mut self, extend: bool) {
         if extend {
             self.anchor.get_or_insert(self.caret.offset);
-            self.widened = false;
             self.caret.offset = self.caret.offset.saturating_sub(1);
             return;
         }
@@ -786,7 +797,6 @@ impl Editor {
         if extend {
             let len = self.row().len();
             self.anchor.get_or_insert(self.caret.offset);
-            self.widened = false;
             self.caret.offset = (self.caret.offset + 1).min(len);
             return;
         }
@@ -826,7 +836,6 @@ impl Editor {
     pub fn select_all(&mut self) {
         self.caret = Caret::end(&self.root);
         self.anchor = Some(0);
-        self.widened = false;
     }
 
     /// Removes the selection, or the character before the caret; see the module's

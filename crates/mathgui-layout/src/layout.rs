@@ -489,6 +489,10 @@ impl Layout<'_, '_> {
             };
             let script = size * self.font.constants().script_scale;
             let (part, at) = match node {
+                // The space before a unit is the thin one it has anyway.
+                Node::Char(' ') if !unit && units.get(index + 1) == Some(&true) => {
+                    (Formula::default(), x)
+                }
                 Node::Char(c) => {
                     let (shown, class) = styles[index].unwrap_or((*c, Class::Ordinary));
                     (self.char(shown, class, size), x)

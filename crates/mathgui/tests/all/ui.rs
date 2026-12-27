@@ -989,23 +989,42 @@ fn up_and_down_move_between_numerator_and_denominator() {
 }
 
 #[test]
-fn space_selects_a_level_more_of_a_formula_edited_as_text() {
-    let mut harness = window();
-    click_page(&mut harness, pos2(72.0, 72.0));
-    // Typed without spaces, it is spaced as it is printed.
-    type_text(&mut harness, "z:=3*x+5*y");
-    assert_eq!(regions(&harness), [math(72.0, 72.0, "z := 3*x + 5*y")]);
-    // Space is never typed: twice, it selects `y`, then `5*y`, which typing replaces.
-    type_text(&mut harness, " ");
-    type_text(&mut harness, " ");
-    type_text(&mut harness, "w");
-    assert_eq!(regions(&harness), [math(72.0, 72.0, "z := 3*x + w")]);
-    // Three times: `w`, the sum, the definition.
-    for _ in 0..3 {
-        type_text(&mut harness, " ");
+fn shift_with_up_and_down_selects_more_and_less_of_a_formula() {
+    for mode in [FormulaMode::Text, FormulaMode::Graphical] {
+        let mut harness = window_in(mode);
+        click_page(&mut harness, pos2(72.0, 72.0));
+        // Typed without spaces, it is spaced as it is printed.
+        type_text(&mut harness, "z:=3*x+5*y");
+        assert_eq!(regions(&harness), [math(72.0, 72.0, "z := 3*x + 5*y")]);
+        // `y`, `5*y`, the sum, and back to `5*y`, which typing replaces.
+        for key in [Key::ArrowUp, Key::ArrowUp, Key::ArrowUp, Key::ArrowDown] {
+            press_command(&mut harness, Modifiers::SHIFT, key);
+        }
+        type_text(&mut harness, "w");
+        assert_eq!(regions(&harness), [math(72.0, 72.0, "z := 3*x + w")]);
+        // `w`, the sum, the definition.
+        for _ in 0..3 {
+            press_command(&mut harness, Modifiers::SHIFT, Key::ArrowUp);
+        }
+        type_text(&mut harness, "a");
+        assert_eq!(regions(&harness), [math(72.0, 72.0, "a")]);
     }
-    type_text(&mut harness, "a");
-    assert_eq!(regions(&harness), [math(72.0, 72.0, "a")]);
+}
+
+#[test]
+fn space_is_typed_and_goes_where_none_belongs_as_the_editing_ends() {
+    for mode in [FormulaMode::Text, FormulaMode::Graphical] {
+        let mut harness = window_in(mode);
+        click_page(&mut harness, pos2(72.0, 72.0));
+        for key in "v := 5 m + 2 m ".chars() {
+            type_text(&mut harness, &key.to_string());
+        }
+        press(&mut harness, Key::Escape);
+        assert_eq!(regions(&harness), [math(72.0, 72.0, "v := 5 m + 2 m")]);
+        // One undo step takes all of it back.
+        press_command(&mut harness, command(), Key::Z);
+        assert_eq!(regions(&harness), []);
+    }
 }
 
 /// Drags the pointer from `from` to `to` in steps, then lets go.
@@ -1280,7 +1299,7 @@ fn the_palette_inserts_cases_into_a_formula_edited_as_text() {
     type_text(&mut harness, "3");
     assert_eq!(
         regions(&harness),
-        [math(72.0, 72.0, "y:={3 if ; otherwise}")]
+        [math(72.0, 72.0, "y := {3 if ; otherwise}")]
     );
 }
 

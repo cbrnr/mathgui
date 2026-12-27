@@ -112,8 +112,6 @@ fn an_at_sign_is_the_angle_sign() {
     assert_eq!(shown(&typed("a+10@-30°/2@10°")), "a+{10∠-30°/2∠10°|}");
     assert_eq!(shown(&typed("5@30°V/m")), "5∠30°{V/m|}");
     assert_eq!(shown(&typed("Z=@kΩ")), "Z=∠kΩ|");
-    // Selected with Space, a sum becomes the magnitude in parentheses.
-    assert_eq!(shown(&typed("a+b  @2")), "(a+b)∠2|");
 }
 
 #[test]
@@ -222,7 +220,7 @@ fn backspace_and_delete_remove_characters_and_empty_structures() {
 }
 
 #[test]
-fn space_widens_the_selection_up_the_tree() {
+fn widening_selects_up_the_tree() {
     let mut editor = typed("a+b*c");
     editor.widen();
     assert_eq!(editor.selected(), Some(Row::chars("c")));
@@ -235,7 +233,8 @@ fn space_widens_the_selection_up_the_tree() {
     assert_eq!(shown(&editor), "{a+b*c/|}");
 
     let mut editor = typed("1+a/b");
-    editor.type_text("  ");
+    editor.widen();
+    editor.widen();
     // The denominator, then the fraction in the row around it.
     assert_eq!(shown(&editor), "1+{a/b}|");
     assert_eq!(
@@ -248,7 +247,7 @@ fn space_widens_the_selection_up_the_tree() {
     assert_eq!(shown(&editor), "1+{a/b}^{2|}");
 }
 
-/// What each Space selects in `editor`, as text mode's syntax, until it selects no more.
+/// What each widening selects in `editor`, as text mode's syntax, until it selects no more.
 fn widened(mut editor: Editor) -> Vec<String> {
     let mut selected = Vec::new();
     for _ in 0..12 {
@@ -264,7 +263,7 @@ fn widened(mut editor: Editor) -> Vec<String> {
 }
 
 #[test]
-fn space_widens_by_the_operators_precedence() {
+fn widening_follows_the_operators_precedence() {
     // The term, the sum, the definition.
     assert_eq!(
         widened(typed("z:3*x+5*y")),
@@ -303,12 +302,64 @@ fn space_widens_by_the_operators_precedence() {
 }
 
 #[test]
-fn a_selection_space_made_is_multiplied_in_parentheses_only_where_needed() {
-    let mut editor = typed("a+b*c");
-    editor.type_text("  *d");
-    assert_eq!(shown(&editor), "a+b*c*d|");
-    editor.type_text("   *e");
-    assert_eq!(shown(&editor), "(a+b*c*d)*e|");
+fn narrowing_goes_back_through_what_widening_selected() {
+    let mut editor = typed("1+a/b*c");
+    let start = editor.clone();
+    let selected = widened(editor.clone());
+    // Once more than there are levels: at the top it changes nothing.
+    for _ in 0..=selected.len() {
+        editor.widen();
+    }
+    for level in selected.iter().rev().skip(1) {
+        editor.narrow();
+        assert_eq!(editor.selected().map(|r| r.linear()).as_ref(), Some(level));
+    }
+    editor.narrow();
+    assert_eq!(editor.selected(), None);
+    assert_eq!(editor.caret(), start.caret());
+    editor.narrow();
+    assert_eq!(editor.caret(), start.caret());
+    // A selection made otherwise has nothing to go back to.
+    editor.widen();
+    editor.widen();
+    editor.left(true);
+    let selected = editor.selected();
+    editor.narrow();
+    assert_eq!(editor.selected(), selected);
+}
+
+#[test]
+fn typing_replaces_a_widened_selection_and_structures_take_it_in() {
+    let widened = |keys: &str| {
+        let mut editor = typed("a+b");
+        editor.widen();
+        editor.widen();
+        editor.type_text(keys);
+        shown(&editor)
+    };
+    assert_eq!(widened("c"), "c|");
+    assert_eq!(widened("*"), "*|");
+    assert_eq!(widened(" "), "|");
+    assert_eq!(widened("/2"), "{a+b/2|}");
+    assert_eq!(widened("√"), "√{a+b|}");
+    assert_eq!(widened("^2"), "(a+b)^{2|}");
+}
+
+#[test]
+fn space_sets_an_operand_apart_until_an_operator_follows() {
+    assert_eq!(shown(&typed("5 ")), "5 |");
+    assert_eq!(shown(&typed("5 m")), "5 m|");
+    assert_eq!(shown(&typed("5 * m")), "5*m|");
+    // Once, and only after an operand.
+    assert_eq!(shown(&typed("5  m")), "5 m|");
+    assert_eq!(shown(&typed("  a + ")), "a+|");
+    // It leaves a script, but not a fraction.
+    assert_eq!(shown(&typed("x^2 + 1")), "x^{2}+1|");
+    assert_eq!(shown(&typed("a/b + 1")), "{a/b+1|}");
+    // Widening finds the operand before it.
+    assert_eq!(widened(typed("a+b "))[..2], ["b", "a+b"]);
+    // Before the end of parentheses it goes too.
+    assert_eq!(shown(&typed("(a )")), "(a)|");
 }
 
 /// The caret after the `n`th place moving right from the start of `editor`'s formula.
@@ -373,14 +424,8 @@ fn text_typed_with_its_spaces_means_what_text_mode_reads() {
 }
 
 #[test]
-fn an_operator_after_a_selection_space_made_applies_to_it() {
-    let mut editor = typed("a+b");
-    editor.type_text("  *c");
-    assert_eq!(shown(&editor), "(a+b)*c|");
-    let mut editor = typed("a+b");
-    editor.type_text(" *c");
-    assert_eq!(shown(&editor), "a+b*c|");
-    // An equals sign goes at the end, from wherever the caret is.
+fn an_equals_sign_goes_at_the_end() {
+    // From wherever the caret is.
     let mut editor = typed("a/b");
     editor.type_char('=');
     assert_eq!(shown(&editor), "{a/b}=|");
@@ -449,6 +494,8 @@ enum Key {
     Backspace,
     Delete,
     SelectAll,
+    Widen,
+    Narrow,
 }
 
 fn keys() -> impl Strategy<Value = Vec<Key>> {
@@ -462,6 +509,8 @@ fn keys() -> impl Strategy<Value = Vec<Key>> {
         1 => Just(Key::Backspace),
         1 => Just(Key::Delete),
         1 => Just(Key::SelectAll),
+        1 => Just(Key::Widen),
+        1 => Just(Key::Narrow),
     ];
     prop::collection::vec(key, 0..40)
 }
@@ -481,6 +530,8 @@ proptest! {
                 Key::Backspace => editor.backspace(),
                 Key::Delete => editor.delete(),
                 Key::SelectAll => editor.select_all(),
+                Key::Widen => editor.widen(),
+                Key::Narrow => editor.narrow(),
             }
             let caret = editor.caret();
             let row = editor.root().row_at(&caret.path);
@@ -491,7 +542,7 @@ proptest! {
 }
 
 #[test]
-fn space_from_a_units_denominator_goes_up_through_the_quantity() {
+fn widening_from_a_units_denominator_goes_up_through_the_quantity() {
     // As a formula of the worksheet is edited again: typeset from its text.
     let root = typeset::formula("v_0 := sqrt(2*9.81 m/s^2*h_max)", ImaginaryUnit::I);
     let mut editor = Editor::new(root.clone());
@@ -528,7 +579,7 @@ fn a_double_click_selects_the_operand_on_the_pointers_side() {
     assert_eq!(editor.selected(), Some(Row::chars("5")));
     editor.select_operand(between, true);
     assert_eq!(editor.selected(), Some(Row::chars("m")));
-    // Typing replaces it; Space widens from it.
+    // Typing replaces it; widening goes on from it.
     let mut replaced = editor.clone();
     replaced.type_char('s');
     assert_eq!(shown(&replaced), "2*5s|+1");

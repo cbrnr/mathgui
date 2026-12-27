@@ -1,4 +1,4 @@
-//! The parts of a formula that Space selects, one level wider at each press: an operand
+//! The parts of a formula that Shift+↑ selects, one level wider at each press: an operand
 //! (a name or number with its scripts, a call, a structure, a unit), then the product,
 //! sum, list, definition and equation it belongs to, then the structure around its row,
 //! and so on up to the whole formula. `3*x + 5*y`, the caret after `y`, gives `y`, `5*y`,
@@ -7,10 +7,10 @@
 //! The parts are found in the editing tree by the operators' precedence, as the parser
 //! reads them, but from a row that may be incomplete: an operand missing next to an
 //! operator leaves a part out, never all of them. Text mode's text is read as such a tree
-//! too ([`widen_text`]), so Space selects the same parts in both modes.
+//! too ([`widen_text`]), so both modes select the same parts.
 //!
 //! A double-click selects the operand under the pointer ([`operand_at`]), the part the
-//! first Space selects, from where Space goes on widening.
+//! first press selects, from where the next ones go on widening.
 
 use std::collections::HashMap;
 use std::ops::Range;
@@ -304,7 +304,13 @@ pub fn widen(root: &Row, path: &[Step], start: usize, end: usize) -> Option<Sele
         let operands = || parts.iter().filter(|p| p.kind == Kind::Operand);
         let at = operands()
             .find(|p| p.start < end && end <= p.end)
-            .or_else(|| operands().find(|p| p.start == end));
+            .or_else(|| operands().find(|p| p.start == end))
+            .or_else(|| {
+                // Before a space typed after it.
+                let before = end.checked_sub(1)?;
+                (row.nodes[before] == Node::Char(' '))
+                    .then(|| operands().find(|p| p.end == before))?
+            });
         if let Some(part) = at {
             return Some(select(part.start, part.end));
         }
@@ -366,15 +372,38 @@ fn parts_around(root: &Row, path: &[Step], node: usize) -> Option<(usize, usize)
         .or(Some((node, node + 1)))
 }
 
-/// The kind of part nodes `start` to `end` of `row` are, the one that binds least where
-/// parts of more than one kind cover them; `None` if they are no part. `condition` as for
-/// [`parts`].
-pub fn kind_of(row: &Row, condition: bool, start: usize, end: usize) -> Option<Kind> {
-    parts(row, condition)
-        .iter()
-        .filter(|p| (p.start, p.end) == (start, end))
-        .map(|p| p.kind)
-        .min()
+/// The selections that widening went through, for narrowing to go back: in the editor's
+/// tree, or in text mode's characters.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Levels<T>(Vec<T>);
+
+impl<T> Default for Levels<T> {
+    fn default() -> Levels<T> {
+        Levels(Vec::new())
+    }
+}
+
+impl<T: Clone + PartialEq> Levels<T> {
+    /// The selection `from` was widened to `to`. If `from` was made otherwise, going back
+    /// ends there.
+    pub fn widen(&mut self, from: T, to: T) {
+        if from == to {
+            return;
+        }
+        if self.0.last() != Some(&from) {
+            self.0 = vec![from];
+        }
+        self.0.push(to);
+    }
+
+    /// What the selection `now` was widened from; `None` if it was made otherwise.
+    pub fn narrow(&mut self, now: &T) -> Option<T> {
+        if self.0.last() != Some(now) || self.0.len() < 2 {
+            return None;
+        }
+        self.0.pop();
+        self.0.last().cloned()
+    }
 }
 
 /// The nodes between carets `a` and `b`, in the row both are in or around: a caret in a
@@ -419,25 +448,18 @@ struct Chars {
 enum End {
     /// Only there.
     Text,
-    /// At a `)`; whether in a condition.
-    Paren { condition: bool },
+    /// At a `)`.
+    Paren,
     /// A case's value: at `if`, `otherwise`, `;` or `}`.
     Value,
     /// A case's condition: at `;` or `}`.
     Condition,
 }
 
-impl End {
-    /// Whether the row is a condition, whose words need the spaces between them.
-    fn in_condition(self) -> bool {
-        matches!(self, End::Condition | End::Paren { condition: true })
-    }
-}
-
 impl Read {
     /// `text` as a tree: parentheses as [`Node::Paren`], a power as [`Node::Sup`] (`^2`,
     /// `^-1`, `^(a+b)`), braces as [`Node::Cases`], `:=` as `≔`, `@` as `∠`, `<=` as `≤`,
-    /// spaces left out but in conditions.
+    /// spaces left out but between words.
     fn new(text: &str) -> Read {
         let text: Vec<char> = text.chars().collect();
         let mut chars = Chars::default();
@@ -540,9 +562,8 @@ fn read_row(text: &[char], at: &mut usize, path: &[Step], end: End, chars: &mut 
         let start = *at;
         if c.is_whitespace() {
             *at += 1;
-            let goes_on =
-                matches!(text.get(*at), Some(c) if !c.is_whitespace() && !")};".contains(*c));
-            if end.in_condition() && !nodes.is_empty() && goes_on {
+            let after_word = matches!(nodes.last(), Some(Node::Char(c)) if word(*c));
+            if after_word && text.get(*at).is_some_and(|&c| word(c)) {
                 nodes.push(Node::Char(' '));
                 ranges.push(start..*at);
             }
@@ -550,7 +571,7 @@ fn read_row(text: &[char], at: &mut usize, path: &[Step], end: End, chars: &mut 
         }
         let ends = match end {
             End::Text => false,
-            End::Paren { .. } => c == ')',
+            End::Paren => c == ')',
             End::Value | End::Condition => matches!(c, ';' | '}'),
         };
         let word_before = start > 0 && word(text[start - 1]);
@@ -559,6 +580,11 @@ fn read_row(text: &[char], at: &mut usize, path: &[Step], end: End, chars: &mut 
                 && !word_before
                 && matches!(word_at(text, start).as_str(), "if" | OTHERWISE)
         {
+            // The space before the word is not the value's.
+            if nodes.last() == Some(&Node::Char(' ')) {
+                nodes.pop();
+                ranges.pop();
+            }
             break;
         }
         let after_word = matches!(nodes.last(), Some(Node::Char(c)) if word(*c));
@@ -577,10 +603,7 @@ fn read_row(text: &[char], at: &mut usize, path: &[Step], end: End, chars: &mut 
             }
             '(' => {
                 *at += 1;
-                let end = End::Paren {
-                    condition: end.in_condition(),
-                };
-                let inner = read_row(text, at, &child(&nodes), end, chars);
+                let inner = read_row(text, at, &child(&nodes), End::Paren, chars);
                 if text.get(*at) == Some(&')') {
                     *at += 1;
                 }
@@ -595,8 +618,7 @@ fn read_row(text: &[char], at: &mut usize, path: &[Step], end: End, chars: &mut 
                 match text.get(*at) {
                     Some('(') => {
                         *at += 1;
-                        let end = End::Paren { condition: false };
-                        let inner = read_row(text, at, &path, end, chars);
+                        let inner = read_row(text, at, &path, End::Paren, chars);
                         if text.get(*at) == Some(&')') {
                             *at += 1;
                         }
@@ -675,17 +697,6 @@ fn number_end(text: &[char], start: usize) -> usize {
         }
     }
     end
-}
-
-/// Whether character `at` of text mode's `text` is in the braces of a piecewise definition,
-/// whose words (`if`, `and`) need spaces around them.
-pub fn in_braces(text: &str, at: usize) -> bool {
-    let depth = text.chars().take(at).fold(0i32, |depth, c| match c {
-        '{' => depth + 1,
-        '}' => (depth - 1).max(0),
-        _ => depth,
-    });
-    depth > 0
 }
 
 /// The characters of the operand at character `at` of text mode's `text`, as

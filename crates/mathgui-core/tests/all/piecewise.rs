@@ -196,7 +196,7 @@ fn backspace_takes_everything_back() {
     assert_eq!(editor.root(), &Row::default());
 }
 
-/// What each Space selects in text mode's `text`, the caret at `|`.
+/// What each widening selects in text mode's `text`, the caret at `|`.
 fn widened(text: &str) -> Vec<String> {
     let at = text.chars().take_while(|&c| c != '|').count();
     let text = text.replace('|', "");
@@ -210,7 +210,7 @@ fn widened(text: &str) -> Vec<String> {
 }
 
 #[test]
-fn space_widens_through_conditions() {
+fn widening_goes_through_conditions() {
     assert_eq!(
         widened("f := {0 if x = 0 and 2*y| > 1; x otherwise}"),
         [
@@ -225,6 +225,18 @@ fn space_widens_through_conditions() {
     assert_eq!(
         widened("{0 if x = 0; x + 1| otherwise}"),
         ["1", "x + 1", "{0 if x = 0; x + 1 otherwise}"]
+    );
+    // The words are found beside parentheses, too.
+    assert_eq!(
+        widened("{1 if not (x = 1 or y| = 2) and (a) > 1; 3 otherwise}")[..6],
+        [
+            "y",
+            "y = 2",
+            "x = 1 or y = 2",
+            "(x = 1 or y = 2)",
+            "not (x = 1 or y = 2)",
+            "not (x = 1 or y = 2) and (a) > 1",
+        ]
     );
 }
 
