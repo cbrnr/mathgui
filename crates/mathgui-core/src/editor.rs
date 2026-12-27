@@ -23,6 +23,13 @@
 //!   or digit too, so `x := 3` typed with its spaces is x ≔ 3. Typing replaces a selection
 //!   made otherwise (Shift with the arrows, ⌘A).
 //! - `=` goes at the end of the formula, which it evaluates; after `≔` it is part of it.
+//! - `{` starts a piecewise definition: a case with its value and condition, and a last one
+//!   that holds otherwise; `;` goes to the next case, making one where there is none to
+//!   fill, and `}` leaves them, dropping those left empty at the end. The words that
+//!   text mode writes work here too: `if` after a value goes to its condition, `otherwise`
+//!   makes its case the last, and `and`, `or` and `not` join conditions. A word begins after
+//!   a Space, or an operator, and ends with one. In a condition `=` compares, `<=`, `>=`
+//!   and `!=` become `≤`, `≥` and `≠`, and all of them leave fractions, roots and scripts.
 //! - Backspace removes the character before the caret; at the start of a structure's row,
 //!   it takes the structure apart, keeping what it held (a fraction just made of `x` goes
 //!   back to `x`). Delete removes the character after the caret.
@@ -33,7 +40,7 @@
 
 use crate::commands::{ANGLE, command};
 use crate::parts::{self, Kind, word};
-use crate::rows::{Caret, Node, Row, Step};
+use crate::rows::{CONDITION_WORDS, Caret, CaseRows, Node, OTHERWISE, Row, Step};
 use crate::typeset::DEFINE;
 
 /// A formula being edited: its tree, the caret and the selection.
@@ -47,6 +54,9 @@ pub struct Editor {
     widened: bool,
     /// Where the selection [`Editor::select_to`] made began, with that selection.
     origin: Option<(Caret, Selection)>,
+    /// Where a letter was typed after a Space in a piecewise definition: a word may begin
+    /// there, though nothing in the tree sets it apart (the `if` of `x if`).
+    word: Option<Caret>,
 }
 
 /// A range of nodes in one row: the row's path and the nodes from `start` to `end`.
@@ -60,7 +70,8 @@ pub struct Selection {
 /// Characters that leave a superscript when typed at its end: the operators that bind
 /// less tightly than a power.
 const LEAVES_SUP: &[char] = &[
-    '+', '-', '\u{2212}', '*', '\u{B7}', '\u{D7}', '/', '\u{F7}', '=', ',', ':', DEFINE, ANGLE, '@',
+    '+', '-', '\u{2212}', '*', '\u{B7}', '\u{D7}', '/', '\u{F7}', '=', ',', ':', DEFINE, ANGLE,
+    '@', '<', '>', '!', '\u{2260}', '\u{2264}', '\u{2265}',
 ];
 
 impl Editor {
@@ -73,6 +84,7 @@ impl Editor {
             anchor: None,
             widened: false,
             origin: None,
+            word: None,
         }
     }
 
@@ -206,7 +218,13 @@ impl Editor {
         if !c.is_ascii_alphabetic() && self.end_command(c) {
             return;
         }
+        if !word(c) && self.end_word(c) {
+            return;
+        }
         match c {
+            '{' => self.cases(),
+            ';' if self.case().is_some() => self.next_case(),
+            '}' => self.close_cases(),
             '/' | '\u{F7}' => self.fraction(),
             '^' | '_' | '√' | '(' => {
                 if self.selection().is_none() {
@@ -220,6 +238,9 @@ impl Editor {
                 }
             }
             ')' => self.close(),
+            // `; x`, as text mode writes it: nothing to select in a case still empty.
+            ' ' if self.row().is_empty()
+                && self.case().is_some_and(|d| d + 1 == self.caret.path.len()) => {}
             ' ' => self.widen(),
             ':' => self.insert(DEFINE),
             '@' => self.insert(ANGLE),
@@ -261,8 +282,254 @@ impl Editor {
         c == ' '
     }
 
+    /// The innermost piecewise definition the caret is in: how many steps of its path lead
+    /// to the row that holds it.
+    fn case(&self) -> Option<usize> {
+        let path = &self.caret.path;
+        (0..path.len()).rev().find(|&depth| {
+            let row = self.root.row_at(&path[..depth]);
+            matches!(
+                row.and_then(|r| r.nodes.get(path[depth].node)),
+                Some(Node::Cases(_))
+            )
+        })
+    }
+
+    /// Whether the caret is in a case's condition, however deep.
+    fn in_condition(&self) -> bool {
+        self.case()
+            .is_some_and(|depth| self.caret.path[depth].child % 2 == 1)
+    }
+
+    /// The cases of the piecewise definition `depth` steps down the caret's path, to change.
+    fn cases_mut(&mut self, depth: usize) -> Option<&mut Vec<CaseRows>> {
+        let node = self.caret.path[depth].node;
+        let row = self.root.row_at_mut(&self.caret.path[..depth])?;
+        match row.nodes.get_mut(node)? {
+            Node::Cases(cases) => Some(cases),
+            _ => None,
+        }
+    }
+
+    /// Puts the caret into row `child` of the piecewise definition `depth` steps down its
+    /// path: at the row's end if `end`, else at its start.
+    fn enter_case(&mut self, depth: usize, child: usize, end: bool) {
+        self.anchor = None;
+        self.caret.path.truncate(depth + 1);
+        self.caret.path[depth].child = child;
+        self.caret.offset = if end { self.row().len() } else { 0 };
+    }
+
+    /// Ends the word of a piecewise definition written just before the caret (`if`,
+    /// `otherwise`, `and`, `or`, `not`), if there is one, as `c` is typed: see the module's
+    /// description. Whether that took `c` too, a Space.
+    fn end_word(&mut self, c: char) -> bool {
+        let Some(depth) = self.case() else {
+            return false;
+        };
+        if self.anchor.is_some() {
+            return false;
+        }
+        let in_value = self.caret.path[depth].child.is_multiple_of(2);
+        let words: &[&str] = if in_value {
+            &["if", OTHERWISE]
+        } else {
+            &CONDITION_WORDS
+        };
+        let Some((written, start)) = words
+            .iter()
+            .find_map(|written| Some((*written, self.word_before(written)?)))
+        else {
+            return false;
+        };
+        let offset = self.caret.offset;
+        if !in_value && self.row().nodes.get(offset) == Some(&Node::Char(' ')) {
+            return false;
+        }
+        // The rows the caret leaves at their ends: up to the case's value for a word after
+        // it, up to the condition or its parentheses for one that joins conditions.
+        let mut keep = self.caret.path.len();
+        let mut at_end = offset == self.row().len();
+        while at_end && keep > depth + 1 {
+            let step = self.caret.path[keep - 1];
+            let Some(row) = self.root.row_at(&self.caret.path[..keep - 1]) else {
+                break;
+            };
+            if !in_value && matches!(row.nodes.get(step.node), Some(Node::Paren(_))) {
+                break;
+            }
+            keep -= 1;
+            at_end = step.node + 1 == row.len();
+        }
+        if in_value && (keep > depth + 1 || !at_end) {
+            return false;
+        }
+        if let Some(row) = self.row_mut() {
+            row.nodes.drain(start..offset);
+        }
+        self.caret.offset = start;
+        if keep < self.caret.path.len() {
+            self.caret.offset = self.caret.path[keep].node + 1;
+            self.caret.path.truncate(keep);
+        }
+        if in_value {
+            let child = self.caret.path[depth].child + 1;
+            if let Some(case) = self.cases_mut(depth).and_then(|c| c.get_mut(child / 2)) {
+                if written == OTHERWISE && case.condition.is_empty() {
+                    case.condition = Row::chars(OTHERWISE);
+                } else if written == "if" && case.is_otherwise() {
+                    case.condition = Row::default();
+                }
+            }
+            self.enter_case(depth, child, written == OTHERWISE);
+        } else {
+            let at = self.caret.offset;
+            let apart = at == 0 || self.row().nodes[at - 1] == Node::Char(' ');
+            let text = format!("{}{written} ", if apart { "" } else { " " });
+            self.put(Row::chars(&text).nodes);
+        }
+        c == ' '
+    }
+
+    /// Where `written` starts if it is the word just before the caret: after a Space typed,
+    /// at the start of its row, or after anything but a letter of a name.
+    fn word_before(&self, written: &str) -> Option<usize> {
+        let nodes = &self.row().nodes;
+        let start = self.caret.offset.checked_sub(written.len())?;
+        if nodes[start..self.caret.offset] != Row::chars(written).nodes {
+            return None;
+        }
+        let spaced = self
+            .word
+            .as_ref()
+            .is_some_and(|w| w.path == self.caret.path && w.offset == start);
+        let mut before = start;
+        while before > 0 && matches!(nodes[before - 1], Node::Char(c) if word(c)) {
+            before -= 1;
+        }
+        // `0if`: a number ends where the letters begin.
+        let number = nodes[before..start]
+            .iter()
+            .all(|n| matches!(n, Node::Char(c) if c.is_ascii_digit() || *c == '.'));
+        // At the start of a script the word is the script's: `x_if`.
+        let script = start == 0
+            && self.caret.path.split_last().is_some_and(|(step, parent)| {
+                let row = self.root.row_at(parent);
+                matches!(
+                    row.and_then(|r| r.nodes.get(step.node)),
+                    Some(Node::Sup(_) | Node::Sub(_))
+                )
+            });
+        (spaced || number && !script).then_some(start)
+    }
+
+    /// Puts the comparison `c` into the condition the caret is in, after the fraction, root
+    /// or script it is at the end of; `=` after `<`, `>` or `!` joins it.
+    fn compare(&mut self, c: char) {
+        match self.selection() {
+            Some(selection) if self.widened => {
+                self.anchor = None;
+                self.caret.offset = selection.end;
+            }
+            _ => {
+                self.take_selection();
+            }
+        }
+        while let Some((step, parent)) = self.caret.path.split_last() {
+            let node = self
+                .root
+                .row_at(parent)
+                .and_then(|r| r.nodes.get(step.node));
+            let leaves = matches!(
+                node,
+                Some(Node::Frac { .. } | Node::Sqrt(_) | Node::Sup(_) | Node::Sub(_))
+            );
+            if !leaves || self.row().is_empty() || self.caret.offset < self.row().len() {
+                break;
+            }
+            let offset = step.node + 1;
+            self.caret.path.pop();
+            self.caret.offset = offset;
+        }
+        let before = self.caret.offset.checked_sub(1);
+        let joined = match before.map(|i| &self.row().nodes[i]) {
+            Some(Node::Char('<')) => Some('\u{2264}'),
+            Some(Node::Char('>')) => Some('\u{2265}'),
+            Some(Node::Char('!')) => Some('\u{2260}'),
+            _ => None,
+        };
+        if let (Some(at), Some(joined), '=') = (before, joined, c) {
+            if let Some(row) = self.row_mut() {
+                row.nodes[at] = Node::Char(joined);
+            }
+        } else {
+            self.put(vec![Node::Char(c)]);
+        }
+    }
+
+    /// A piecewise definition at the caret, the caret in its first value, which takes the
+    /// selection; its second case holds otherwise.
+    pub fn cases(&mut self) {
+        let value = Row::new(self.take_selection().unwrap_or_default());
+        let count = value.len();
+        let first = CaseRows {
+            value,
+            condition: Row::default(),
+        };
+        let last = CaseRows {
+            value: Row::default(),
+            condition: Row::chars(OTHERWISE),
+        };
+        self.wrap(Node::Cases(vec![first, last]), 0, count);
+    }
+
+    /// Goes to the value of the next case: the one after the caret's if it has none yet,
+    /// else a new one, which goes before a case that holds otherwise.
+    fn next_case(&mut self) {
+        let Some(depth) = self.case() else {
+            return;
+        };
+        let index = self.caret.path[depth].child / 2;
+        let Some(cases) = self.cases_mut(depth) else {
+            return;
+        };
+        let next = if cases[index].is_otherwise() {
+            index
+        } else {
+            index + 1
+        };
+        if next == index || cases.get(next).is_none_or(|case| !case.value.is_empty()) {
+            cases.insert(next, CaseRows::default());
+        }
+        self.enter_case(depth, 2 * next, false);
+    }
+
+    /// Leaves the innermost piecewise definition the caret is in, the caret after it, and
+    /// drops the cases at its end that nothing was typed into.
+    fn close_cases(&mut self) {
+        let Some(depth) = self.case() else {
+            return;
+        };
+        if let Some(cases) = self.cases_mut(depth) {
+            while cases.len() > 1 && cases.last().is_some_and(CaseRows::is_blank) {
+                cases.pop();
+            }
+        }
+        self.anchor = None;
+        self.caret.offset = self.caret.path[depth].node + 1;
+        self.caret.path.truncate(depth);
+    }
+
     /// Puts `c` at the caret, in place of the selection.
     pub fn insert(&mut self, c: char) {
+        let compares = matches!(
+            c,
+            '=' | '<' | '>' | '!' | '\u{2260}' | '\u{2264}' | '\u{2265}'
+        );
+        if compares && self.in_condition() {
+            return self.compare(c);
+        }
+        let after_space = self.widened && self.selection().is_some();
         if c == '=' {
             self.anchor = None;
             self.caret = Caret::end(&self.root);
@@ -282,7 +549,12 @@ impl Editor {
                     ANGLE => Some(Kind::Polar),
                     _ => None,
                 };
-                let loose = match parts::kind_of(self.row(), selection.start, selection.end) {
+                let loose = match parts::kind_of(
+                    self.row(),
+                    self.root.in_condition(&selection.path),
+                    selection.start,
+                    selection.end,
+                ) {
                     Some(kind) => loosest.is_some_and(|loosest| kind <= loosest),
                     None => {
                         loosest.is_some()
@@ -301,6 +573,9 @@ impl Editor {
             }
         }
         self.leave_scripts(c);
+        if after_space && c.is_alphabetic() && self.case().is_some() {
+            self.word = Some(self.caret.clone());
+        }
         self.put(vec![Node::Char(c)]);
     }
 
@@ -562,6 +837,17 @@ impl Editor {
         }
         let offset = self.caret.offset;
         if offset > 0 {
+            // `otherwise` goes at once, for a condition in its place.
+            if self.in_condition()
+                && *self.row() == Row::chars(OTHERWISE)
+                && offset == self.row().len()
+            {
+                if let Some(row) = self.row_mut() {
+                    row.nodes.clear();
+                }
+                self.caret.offset = 0;
+                return;
+            }
             let before = &self.row().nodes[offset - 1];
             if matches!(before, Node::Char(_)) || all_empty(before) {
                 if let Some(row) = self.row_mut() {
@@ -584,6 +870,21 @@ impl Editor {
         else {
             return;
         };
+        if let Node::Cases(cases) = node {
+            let index = step.child / 2;
+            let blank = cases[index].is_blank();
+            if blank && cases.len() > 1 && !all_empty(node) {
+                let depth = parent.len();
+                if let Some(cases) = self.cases_mut(depth) {
+                    cases.remove(index);
+                }
+                match (2 * index).checked_sub(1) {
+                    Some(before) => self.enter_case(depth, before, true),
+                    None => self.enter_case(depth, 0, false),
+                }
+                return;
+            }
+        }
         // What the structure leaves in its place, and where the caret goes in it; `None`
         // to keep it and move left.
         let kept: Option<(Vec<Node>, usize)> = match node {
@@ -593,6 +894,13 @@ impl Editor {
                 _ => None,
             },
             Node::Char(_) => None,
+            Node::Cases(cases) => match &cases[..] {
+                _ if all_empty(node) => Some((Vec::new(), 0)),
+                [case] if step.child == 0 && (case.condition.is_empty() || case.is_otherwise()) => {
+                    Some((case.value.nodes.clone(), 0))
+                }
+                _ => None,
+            },
             Node::Sup(row) | Node::Sub(row) | Node::Sqrt(row) | Node::Paren(row) => {
                 Some((row.nodes.clone(), 0))
             }
@@ -655,6 +963,9 @@ impl Editor {
 
 /// Whether `node` is a structure with nothing in its rows.
 fn all_empty(node: &Node) -> bool {
+    if let Node::Cases(cases) = node {
+        return cases.iter().all(CaseRows::is_blank);
+    }
     node.child_count() > 0
         && (0..node.child_count()).all(|i| node.child(i).is_none_or(Row::is_empty))
 }
@@ -662,7 +973,7 @@ fn all_empty(node: &Node) -> bool {
 /// Where the number in polar form that ends at `end` in `row` starts, if one does.
 fn polar_start(row: &Row, end: usize) -> Option<usize> {
     let before = Row::new(row.nodes[..end].to_vec());
-    parts::parts(&before)
+    parts::parts(&before, false)
         .iter()
         .filter(|p| p.kind == Kind::Polar && p.end == end)
         .map(|p| p.start)
@@ -690,7 +1001,7 @@ fn operand_start(row: &Row, end: usize) -> usize {
                 i -= 1;
             }
         }
-        Some(Node::Frac { .. } | Node::Sqrt(_)) => i -= 1,
+        Some(Node::Frac { .. } | Node::Sqrt(_) | Node::Cases(_)) => i -= 1,
         _ => {}
     }
     // A unit after its number is an operand of its own: `5m/s` is 5 m/s.

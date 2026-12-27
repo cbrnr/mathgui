@@ -49,9 +49,9 @@ f(5) =
 a := 10
 @math 616,584
 f(5) =
-@text 72,656
+@text 72,632
 ## 3  Two ways to edit a formula
-@text 72,688
+@text 72,664
 Click a formula, then press ⌘E to switch between
 **graphical** and **text** editing. Both take the same keys:
 - `/` a fraction, `^` a power, `_` a subscript
@@ -62,35 +62,45 @@ Click a formula, then press ⌘E to switch between
 
 View → Show Palette has buttons for structures,
 Greek letters, and unit symbols.
-@text 456,688
+@text 456,664
 The solutions of $x^2 + p*x + q$ = 0:
-@math 456,720
+@math 456,696
 p := 2
-@math 616,720
+@math 616,696
 q := -15
-@math 456,768
+@math 456,744
 x_1 := (-p + sqrt(p^2 - 4*q))/2 =
-@math 456,824
+@math 456,800
 x_2 := (-p - sqrt(p^2 - 4*q))/2 =
-@text 72,920
+@text 72,864
 ## 4  Built-in functions
-@text 72,952
+@text 72,896
 - `sin` `cos` `tan` `asin` `acos` `atan` `atan2`
 - `sinh` `cosh` `tanh` `exp` `ln` `log` `sqrt`
 - `abs` `min` `max` `mod` `floor` `ceil` `round`
 - `Re` `Im` `arg`, and the constants $π$ and $e$
-@math 456,952
+@math 456,896
 log(1000) =
-@math 616,952
+@math 616,896
 log(8, 2) =
-@math 456,984
+@math 456,928
 round(π, 3) =
-@math 616,984
+@math 616,928
 mod(17, 5) =
-@math 456,1016
+@math 456,960
 max(3, 7, 5) =
-@math 616,1016
+@math 616,960
 ln(e^2) =
+@text 72,1000
+Type `{` for a function with cases, `;` for the next
+case: `{0 if x < 0; x otherwise}`. Conditions use
+`=` `!=` `<` `<=` `>` `>=` and `and`, `or`, `not`.
+@math 456,1016
+r(x) := {0 if x < 0; x if x < 5; 5 otherwise}
+@math 632,1016
+r(3) =
+@math 632,1040
+r(8) =
 @text 72,1200
 ## 5  Units
 @text 72,1232

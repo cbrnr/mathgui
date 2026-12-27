@@ -1,6 +1,6 @@
 //! The caret's moves through the editing tree, and typing at it.
 
-use mathgui_core::rows::{Caret, Node, Row, Step};
+use mathgui_core::rows::{Caret, CaseRows, Node, Row, Step};
 use proptest::prelude::*;
 
 /// `x^2/(1+y)=`: a fraction with a superscript in its numerator.
@@ -92,7 +92,15 @@ fn tree() -> impl Strategy<Value = Row> {
                 (inner.clone(), inner.clone()).prop_map(|(num, den)| Node::Frac { num, den }),
                 inner.clone().prop_map(Node::Sup),
                 inner.clone().prop_map(Node::Sqrt),
-                inner.prop_map(Node::Paren),
+                inner.clone().prop_map(Node::Paren),
+                prop::collection::vec((inner.clone(), inner), 1..3).prop_map(|cases| {
+                    Node::Cases(
+                        cases
+                            .into_iter()
+                            .map(|(value, condition)| CaseRows { value, condition })
+                            .collect(),
+                    )
+                }),
             ],
             0..4,
         )

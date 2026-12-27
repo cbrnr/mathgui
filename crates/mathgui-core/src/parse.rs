@@ -24,12 +24,17 @@
 //!   [`crate::commands`].
 //! - Predefined names (constants and functions, [`builtins::reserved`]) can't be defined,
 //!   nor be parameters.
+//! - `{0 if x < 0; x otherwise}` is a piecewise definition: the cases, tried in order, and
+//!   what holds otherwise, which may be left out. A condition compares with `=`, `!=`, `<`,
+//!   `<=`, `>` and `>=` (`≠`, `≤` and `≥` are read too), in a chain if it goes one way
+//!   (`0 <= x < 1`), and joins comparisons with `not`, `and` and `or`, binding in this
+//!   order. These words, `if` and `otherwise` are no names.
 //! - `·` and `×` are read as `*`, `÷` as `/`, `−` as `-`, `≔` as `:=`.
 
 use std::fmt;
 use std::ops::Range;
 
-use crate::ast::{Expr, Form, Op, Statement, Unit};
+use crate::ast::{Case, Comparison, Condition, Expr, Form, Op, Statement, Unit};
 use crate::builtins;
 use crate::commands::{ANGLE, command};
 use crate::units;
@@ -160,7 +165,40 @@ enum Token {
     Comma,
     Define,
     Equals,
+    /// A comparison but for `=`, which is [`Token::Equals`].
+    Compare(Comparison),
+    OpenBrace,
+    CloseBrace,
+    Semicolon,
+    If,
+    Otherwise,
+    And,
+    Or,
+    Not,
     End,
+}
+
+impl Token {
+    /// The word of a piecewise definition that `name` is, if any.
+    fn word(name: &str) -> Option<Token> {
+        Some(match name {
+            "if" => Token::If,
+            "otherwise" => Token::Otherwise,
+            "and" => Token::And,
+            "or" => Token::Or,
+            "not" => Token::Not,
+            _ => return None,
+        })
+    }
+
+    /// The comparison the token is, if it is one.
+    fn comparison(&self) -> Option<Comparison> {
+        match self {
+            Token::Equals => Some(Comparison::Equal),
+            Token::Compare(comparison) => Some(*comparison),
+            _ => None,
+        }
+    }
 }
 
 impl fmt::Display for Token {
@@ -179,6 +217,15 @@ impl fmt::Display for Token {
             Token::Comma => ",",
             Token::Define => ":=",
             Token::Equals => "=",
+            Token::Compare(comparison) => comparison.signs().0,
+            Token::OpenBrace => "{",
+            Token::CloseBrace => "}",
+            Token::Semicolon => ";",
+            Token::If => "if",
+            Token::Otherwise => "otherwise",
+            Token::And => "and",
+            Token::Or => "or",
+            Token::Not => "not",
             Token::End => "the end",
         };
         f.write_str(text)
@@ -202,6 +249,12 @@ fn tokens(text: &str) -> Result<Vec<(Token, Range<usize>)>, ParseError> {
             ',' => Some(Token::Comma),
             '=' => Some(Token::Equals),
             '\u{2254}' => Some(Token::Define),
+            '\u{2260}' => Some(Token::Compare(Comparison::NotEqual)),
+            '\u{2264}' => Some(Token::Compare(Comparison::LessEqual)),
+            '\u{2265}' => Some(Token::Compare(Comparison::GreaterEqual)),
+            '{' => Some(Token::OpenBrace),
+            '}' => Some(Token::CloseBrace),
+            ';' => Some(Token::Semicolon),
             _ => None,
         };
         let token = if let Some(token) = single {
@@ -221,6 +274,21 @@ fn tokens(text: &str) -> Result<Vec<(Token, Range<usize>)>, ParseError> {
                 });
             }
             Token::Define
+        } else if matches!(c, '<' | '>' | '!') {
+            let equal = chars.next_if(|&(_, c)| c == '=').is_some();
+            Token::Compare(match (c, equal) {
+                ('<', false) => Comparison::Less,
+                ('<', true) => Comparison::LessEqual,
+                ('>', false) => Comparison::Greater,
+                ('>', true) => Comparison::GreaterEqual,
+                (_, true) => Comparison::NotEqual,
+                (_, false) => {
+                    return Err(ParseError {
+                        message: "write != for not equal".into(),
+                        span: start..start + 1,
+                    });
+                }
+            })
         } else if c.is_ascii_digit() || c == '.' {
             let end = number_end(text, start);
             while chars.next_if(|&(i, _)| i < end).is_some() {}
@@ -300,7 +368,7 @@ fn tokens(text: &str) -> Result<Vec<(Token, Range<usize>)>, ParseError> {
                     c.is_alphanumeric() || c == '_' || c == '\\' && command_at(text, i).0 != "angle"
                 });
             }
-            Token::Name(name)
+            Token::word(&name).unwrap_or(Token::Name(name))
         } else {
             return Err(ParseError {
                 message: format!("{c} has no meaning here"),
@@ -459,6 +527,17 @@ impl Parser {
             Token::Equals => Err(self.error("= comes only at the end; define with :=")),
             Token::Define => Err(self.error(":= comes only once, after the name defined")),
             Token::Close => Err(self.error(") has no ( before it")),
+            Token::CloseBrace => Err(self.error("} has no { before it")),
+            token @ (Token::Compare(_)
+            | Token::Semicolon
+            | Token::If
+            | Token::Otherwise
+            | Token::And
+            | Token::Or
+            | Token::Not) => Err(self.error(format!(
+                "{token} belongs in a piecewise definition: {{0 if x < 0; x otherwise}}"
+            ))),
+            Token::OpenBrace => Err(self.error("an operator is missing before {")),
             Token::Number(_) | Token::Imaginary(_) | Token::Name(_) | Token::Open => {
                 Err(self.error(format!("an operator is missing before {}", self.peek())))
             }
@@ -635,6 +714,7 @@ impl Parser {
             | Token::Imaginary(_)
             | Token::Name(_)
             | Token::Open
+            | Token::OpenBrace
             | Token::Minus
             | Token::Plus => self.prefix(min),
             token => Err(self.error(format!("a value is missing between {after} and {token}"))),
@@ -677,6 +757,7 @@ impl Parser {
                 // `(3 + 4i) Ω`: a unit after parentheses, as after a number.
                 self.quantity(inner, start)?
             }
+            Token::OpenBrace => self.piecewise()?,
             Token::Minus | Token::Plus => {
                 self.next();
                 let at = self.span().start;
@@ -689,10 +770,168 @@ impl Parser {
                     operand
                 }
             }
+            Token::If | Token::Otherwise | Token::And | Token::Or | Token::Not => {
+                return Err(self.error(format!(
+                    "a value is missing before {token} (a word of conditions, not a name)"
+                )));
+            }
             token => return Err(self.error(format!("a value is missing before {token}"))),
         };
         self.leave();
         Ok(value)
+    }
+
+    /// The piecewise definition whose `{` comes next, and its `}`.
+    fn piecewise(&mut self) -> Result<Expr, ParseError> {
+        self.next();
+        if self.peek() == &Token::CloseBrace {
+            return Err(self.error("a case is missing, such as {0 if x < 0; x otherwise}"));
+        }
+        let mut cases = Vec::new();
+        let mut after = Token::OpenBrace;
+        loop {
+            let at = self.span().start;
+            let value = self.prefix_after(&after, 0)?;
+            let value = self.with(value, at, 0)?;
+            match self.peek() {
+                Token::If => {
+                    self.next();
+                    cases.push(Case {
+                        value,
+                        condition: self.condition()?,
+                    });
+                }
+                Token::Otherwise => {
+                    if cases.is_empty() {
+                        return Err(self.error("a case with if comes before otherwise"));
+                    }
+                    self.next();
+                    if self.peek() == &Token::Semicolon {
+                        return Err(self.error("otherwise is the last case"));
+                    }
+                    self.close_brace()?;
+                    return Ok(Expr::Piecewise {
+                        cases,
+                        otherwise: Some(Box::new(value)),
+                    });
+                }
+                _ => {
+                    return Err(
+                        self.error("after a case's value comes if with a condition, or otherwise")
+                    );
+                }
+            }
+            if self.peek() != &Token::Semicolon {
+                self.close_brace()?;
+                return Ok(Expr::Piecewise {
+                    cases,
+                    otherwise: None,
+                });
+            }
+            after = self.next();
+        }
+    }
+
+    /// Takes the `}` that ends a piecewise definition.
+    fn close_brace(&mut self) -> Result<(), ParseError> {
+        match self.peek() {
+            Token::CloseBrace => {
+                self.next();
+                Ok(())
+            }
+            Token::End => Err(self.error("a } is missing")),
+            token => Err(self.error(format!("a ; or }} is missing before {token}"))),
+        }
+    }
+
+    /// A condition: comparisons joined by `or`, which binds less than `and`.
+    fn condition(&mut self) -> Result<Condition, ParseError> {
+        let mut left = self.all_of()?;
+        while self.peek() == &Token::Or {
+            self.next();
+            left = Condition::Or(Box::new(left), Box::new(self.all_of()?));
+        }
+        Ok(left)
+    }
+
+    /// Comparisons joined by `and`.
+    fn all_of(&mut self) -> Result<Condition, ParseError> {
+        let mut left = self.single_condition()?;
+        while self.peek() == &Token::And {
+            self.next();
+            left = Condition::And(Box::new(left), Box::new(self.single_condition()?));
+        }
+        Ok(left)
+    }
+
+    /// A comparison, a condition in parentheses, or either after `not`.
+    fn single_condition(&mut self) -> Result<Condition, ParseError> {
+        self.enter()?;
+        let condition = if self.peek() == &Token::Not {
+            self.next();
+            Condition::Not(Box::new(self.single_condition()?))
+        } else if self.condition_in_parentheses() {
+            self.next();
+            let inner = self.condition()?;
+            self.close()?;
+            inner
+        } else {
+            self.comparison()?
+        };
+        self.leave();
+        Ok(condition)
+    }
+
+    /// Whether the next token opens parentheses around a condition, not a value: they hold
+    /// a comparison or a word joining some, outside of any piecewise definition in them.
+    fn condition_in_parentheses(&self) -> bool {
+        if self.peek() != &Token::Open {
+            return false;
+        }
+        let (mut parens, mut braces) = (0, 0);
+        for (token, _) in &self.tokens[self.at..] {
+            match token {
+                Token::Open => parens += 1,
+                Token::Close => parens -= 1,
+                Token::OpenBrace => braces += 1,
+                Token::CloseBrace => braces -= 1,
+                Token::And | Token::Or | Token::Not if braces == 0 => return true,
+                token if braces == 0 && token.comparison().is_some() => return true,
+                _ => {}
+            }
+            if parens == 0 || braces < 0 {
+                break;
+            }
+        }
+        false
+    }
+
+    /// Values compared: `x < 1`, `0 <= x < 1`.
+    fn comparison(&mut self) -> Result<Condition, ParseError> {
+        let first = self.expr(0)?;
+        let mut rest: Vec<(Comparison, Expr)> = Vec::new();
+        while let Some(comparison) = self.peek().comparison() {
+            use Comparison::*;
+            let goes_on = rest.iter().all(|(before, _)| match before {
+                Equal => comparison != NotEqual,
+                NotEqual => false,
+                Less | LessEqual => matches!(comparison, Equal | Less | LessEqual),
+                Greater | GreaterEqual => matches!(comparison, Equal | Greater | GreaterEqual),
+            });
+            if !goes_on {
+                return Err(self.error(
+                    "a chain of comparisons goes one way, such as 0 <= x < 1; join others with and",
+                ));
+            }
+            let after = self.next();
+            let at = self.span().start;
+            let value = self.prefix_after(&after, 0)?;
+            rest.push((comparison, self.with(value, at, 0)?));
+        }
+        if rest.is_empty() {
+            return Err(self.error("the condition needs a comparison, such as x > 0"));
+        }
+        Ok(Condition::Compare(Box::new(first), rest))
     }
 
     /// The arguments of a call, after its `(`, and its `)`.

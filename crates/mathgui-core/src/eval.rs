@@ -4,12 +4,16 @@
 //! Values carry their dimension: only values of one dimension add, products and quotients
 //! multiply and divide units, and a power of a value with a unit needs an exponent that
 //! keeps its powers whole (`(4 m^2)^0.5` is 2 m).
+//!
+//! Of a piecewise definition only the case that holds is evaluated, and of its conditions
+//! only what decides: `{1 if x = 0; sin(x)/x otherwise}` has a value at 0. Values that differ
+//! by no more than rounding ([`ROUNDING`]) are equal in every comparison.
 
 use std::collections::HashMap;
 
 use num_complex::Complex64;
 
-use crate::ast::{Expr, Form, Op, Statement};
+use crate::ast::{Comparison, Condition, Expr, Form, Op, Statement};
 use crate::builtins::{self, Arity, unit_text};
 use crate::units;
 use crate::value::{Value, format};
@@ -190,6 +194,43 @@ impl Scope {
                 arithmetic(*op, left, right)
             }
             Expr::Call(name, args) => self.call(name, args, context),
+            Expr::Piecewise { cases, otherwise } => {
+                for case in cases {
+                    if self.holds(&case.condition, context)? {
+                        return self.eval(&case.value, context);
+                    }
+                }
+                match otherwise {
+                    Some(value) => self.eval(value, context),
+                    None => Err(other(
+                        "no case holds here; a last case with otherwise would cover the rest",
+                    )),
+                }
+            }
+        }
+    }
+
+    /// Whether `condition` holds.
+    fn holds(&self, condition: &Condition, context: Context) -> Result<bool, EvalError> {
+        match condition {
+            Condition::Compare(first, rest) => {
+                let mut left = self.eval(first, context)?;
+                for (comparison, right) in rest {
+                    let right = self.eval(right, context)?;
+                    if !compare(*comparison, left, right)? {
+                        return Ok(false);
+                    }
+                    left = right;
+                }
+                Ok(true)
+            }
+            Condition::Not(inner) => Ok(!self.holds(inner, context)?),
+            Condition::And(left, right) => {
+                Ok(self.holds(left, context)? && self.holds(right, context)?)
+            }
+            Condition::Or(left, right) => {
+                Ok(self.holds(left, context)? || self.holds(right, context)?)
+            }
         }
     }
 
@@ -264,6 +305,43 @@ impl Scope {
             },
         }
     }
+}
+
+/// How far apart two values may be, relative to the larger, and still be equal: `0.1 + 0.2`
+/// and `0.3` differ only by rounding.
+const ROUNDING: f64 = 1e-12;
+
+/// Whether `left` and `right`, of one dimension, compare as `comparison` says.
+fn compare(comparison: Comparison, left: Value, right: Value) -> Result<bool, EvalError> {
+    if left.dim != right.dim {
+        return Err(other(format!(
+            "{} and {} can't be compared",
+            unit_text(left.dim),
+            unit_text(right.dim)
+        )));
+    }
+    let (a, b) = (left.number, right.number);
+    // Halved, so that the difference of the largest numbers stays finite.
+    let (half_a, half_b) = (a / 2.0, b / 2.0);
+    let equal = (half_a - half_b).norm() <= ROUNDING * half_a.norm().max(half_b.norm());
+    if comparison == Comparison::Equal {
+        return Ok(equal);
+    }
+    if comparison == Comparison::NotEqual {
+        return Ok(!equal);
+    }
+    if let Some(value) = [left, right].into_iter().find(|v| v.number.im != 0.0) {
+        return Err(other(format!(
+            "only real numbers are less or greater than others, not {}",
+            format(value, None)
+        )));
+    }
+    Ok(match comparison {
+        Comparison::Equal | Comparison::LessEqual => equal || a.re < b.re,
+        Comparison::GreaterEqual => equal || a.re > b.re,
+        Comparison::Less => !equal && a.re < b.re,
+        Comparison::NotEqual | Comparison::Greater => !equal && a.re > b.re,
+    })
 }
 
 /// `left op right`, exactly real where both are real and the result is, in the units

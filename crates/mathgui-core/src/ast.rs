@@ -31,6 +31,55 @@ pub enum Expr {
     Quantity(Box<Expr>, Unit),
     /// A function applied to arguments: `sin(x)`, `f(a, b)`.
     Call(String, Vec<Expr>),
+    /// `{0 if x < 0; x otherwise}`: the value of the first case whose condition holds (at
+    /// least one case), or the one `otherwise`.
+    Piecewise {
+        cases: Vec<Case>,
+        otherwise: Option<Box<Expr>>,
+    },
+}
+
+/// A case of a piecewise definition: `0 if x < 0`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Case {
+    pub value: Expr,
+    pub condition: Condition,
+}
+
+/// What a case of a piecewise definition asks for.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Condition {
+    /// `x < 1`, or a chain that goes one way, `0 <= x < 1`: the first value, and each
+    /// further one with its comparison to the value before it (at least one).
+    Compare(Box<Expr>, Vec<(Comparison, Expr)>),
+    Not(Box<Condition>),
+    And(Box<Condition>, Box<Condition>),
+    Or(Box<Condition>, Box<Condition>),
+}
+
+/// How two values compare.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Comparison {
+    Equal,
+    NotEqual,
+    Less,
+    LessEqual,
+    Greater,
+    GreaterEqual,
+}
+
+impl Comparison {
+    /// The comparison as text mode writes it, and the character it is typeset as.
+    pub fn signs(self) -> (&'static str, char) {
+        match self {
+            Comparison::Equal => ("=", '='),
+            Comparison::NotEqual => ("!=", '\u{2260}'),
+            Comparison::Less => ("<", '<'),
+            Comparison::LessEqual => ("<=", '\u{2264}'),
+            Comparison::Greater => (">", '>'),
+            Comparison::GreaterEqual => (">=", '\u{2265}'),
+        }
+    }
 }
 
 impl Expr {

@@ -3,14 +3,15 @@
 //! caret can be, and each row's box, to draw a selection in. Fractions keep their numerator and denominator at full size; scripts
 //! are smaller, and a superscript after a subscript goes above it. A name of one letter is
 //! set in math italic, a longer one (`sin`, `max`) upright; a unit after a number is
-//! upright, a thin space after its number (`5 m`, see [`unit_roles`]); a sign with nothing
-//! before it to operate on (`-x`, `x ≔ -1`) has no space around it.
+//! upright, a thin space after its number (`5 m`, see [`unit_roles_in`]); a sign with nothing
+//! before it to operate on (`-x`, `x ≔ -1`) has no space around it. The cases of a piecewise
+//! definition go one below the other after a brace, their values and conditions in columns.
 //!
 //! Coordinates are in points: x from the formula's left edge, y downward from its baseline.
 
 use mathgui_core::commands::ANGLE;
-use mathgui_core::rows::{Caret, Node, Row, Step};
-use mathgui_core::units::unit_roles;
+use mathgui_core::rows::{CONDITION_WORDS, Caret, Node, Row, Step};
+use mathgui_core::units::unit_roles_in;
 
 use crate::font::{Constants, Face, GlyphBox, MathFont};
 
@@ -116,7 +117,7 @@ pub struct Formula {
     /// The items of what [`layout_with_insets`] set into the formula, which is no part of
     /// its tree; empty without one.
     pub insets: Vec<std::ops::Range<usize>>,
-    /// The items of its units (see [`unit_roles`]), a fraction's bar among them (`m/s²`),
+    /// The items of its units (see [`unit_roles_in`]), a fraction's bar among them (`m/s²`),
     /// to be drawn apart from names.
     pub units: Vec<std::ops::Range<usize>>,
 }
@@ -144,7 +145,8 @@ impl Formula {
 
     /// Where the caret goes from `caret` with the up arrow (`up`) or the down arrow, in the
     /// formula laid out from `root`: from a denominator to its numerator and back, at the
-    /// place nearest across; out of a superscript down and out of a subscript up, after it.
+    /// place nearest across; from a case's value or condition to that of the case above or
+    /// below; out of a superscript down and out of a subscript up, after it.
     /// `None` where it stays.
     pub fn vertical(&self, root: &Row, caret: &Caret, up: bool) -> Option<Caret> {
         let x = self.stop(caret)?.x;
@@ -155,6 +157,8 @@ impl Formula {
             let other = match (node, up, step.child) {
                 (Node::Frac { .. }, true, 1) => 0,
                 (Node::Frac { .. }, false, 0) => 1,
+                (Node::Cases(_), true, child) if child >= 2 => child - 2,
+                (Node::Cases(cases), false, child) if child + 2 < 2 * cases.len() => child + 2,
                 (Node::Sup(_), false, _) | (Node::Sub(_), true, _) => {
                     return Some(Caret {
                         path: parent.to_vec(),
@@ -228,12 +232,12 @@ impl Formula {
 
 /// Lays out `row` with `font`, `size` points large.
 pub fn layout(font: &MathFont, row: &Row, size: f32) -> Formula {
-    Layout { font, insets: &[] }.row(row, &mut Vec::new(), size, false)
+    Layout { font, insets: &[] }.row(row, &mut Vec::new(), size, Setting::Math)
 }
 
 /// Lays out `row`, all of it a unit, as [`layout`] does one after its number.
 pub fn layout_unit(font: &MathFont, row: &Row, size: f32) -> Formula {
-    let mut laid = Layout { font, insets: &[] }.row(row, &mut Vec::new(), size, true);
+    let mut laid = Layout { font, insets: &[] }.row(row, &mut Vec::new(), size, Setting::Unit);
     laid.units = std::iter::once(0..laid.items.len()).collect();
     laid
 }
@@ -249,7 +253,17 @@ pub fn layout_with_insets(
     size: f32,
     insets: &[(usize, Formula)],
 ) -> Formula {
-    Layout { font, insets }.row(row, &mut Vec::new(), size, false)
+    Layout { font, insets }.row(row, &mut Vec::new(), size, Setting::Math)
+}
+
+/// What a row is laid out as.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Setting {
+    Math,
+    /// All of it a unit.
+    Unit,
+    /// A case's condition, where `=` compares.
+    Condition,
 }
 
 /// How a character is spaced: operators get room on both sides, relations more.
@@ -314,6 +328,7 @@ fn styles(row: &Row, units: &[bool]) -> Vec<Option<(char, Class)>> {
             let operand_before = match i.checked_sub(1).map(|j| (&row.nodes[j], styles[j])) {
                 None => false,
                 Some((Node::Char('('), _)) => false,
+                Some((Node::Char(' '), _)) => !after_condition_word(row, i - 1),
                 Some((_, Some((_, before)))) => before == Class::Ordinary,
                 Some((_, None)) => true,
             };
@@ -327,6 +342,17 @@ fn styles(row: &Row, units: &[bool]) -> Vec<Option<(char, Class)>> {
         i += 1;
     }
     styles
+}
+
+/// Whether the nodes of `row` before `end` end with a word that joins conditions, after
+/// which a sign is an operand's: `x < 0 and -1 < y`.
+fn after_condition_word(row: &Row, end: usize) -> bool {
+    CONDITION_WORDS.iter().any(|word| {
+        end.checked_sub(word.len()).is_some_and(|start| {
+            row.nodes[start..end] == Row::chars(word).nodes
+                && (start == 0 || row.nodes[start - 1] == Node::Char(' '))
+        })
+    })
 }
 
 struct Layout<'f, 'a> {
@@ -371,8 +397,10 @@ impl Layout<'_, '_> {
         (paren.ascent, paren.descent)
     }
 
-    /// `row` laid out, all of it a unit where `unit`.
-    fn row(&self, row: &Row, path: &mut Vec<Step>, size: f32, unit: bool) -> Formula {
+    /// `row` laid out as `setting`.
+    fn row(&self, row: &Row, path: &mut Vec<Step>, size: f32, setting: Setting) -> Formula {
+        let unit = setting == Setting::Unit;
+        let in_condition = setting == Setting::Condition;
         let (strut_ascent, strut_descent) = self.strut(size);
         let stop = |offset: usize, x: f32, path: &[Step]| CaretStop {
             caret: Caret {
@@ -422,7 +450,11 @@ impl Layout<'_, '_> {
         let mut before = strut_ascent;
         // Where the subscript before the node began.
         let mut sub_at: Option<f32> = None;
-        let roles = if unit { Vec::new() } else { unit_roles(row) };
+        let roles = if unit {
+            Vec::new()
+        } else {
+            unit_roles_in(row, in_condition)
+        };
         let role = |index: usize| roles.get(index).copied().flatten();
         let units: Vec<bool> = (0..row.len())
             .map(|index| unit || role(index).is_some())
@@ -439,10 +471,18 @@ impl Layout<'_, '_> {
                 x += 3.0 / 18.0 * size;
             }
             let child = |child: usize, size: f32, path: &mut Vec<Step>| {
+                let setting = if units[index] {
+                    Setting::Unit
+                } else if node.is_condition(child) || in_condition && matches!(node, Node::Paren(_))
+                {
+                    Setting::Condition
+                } else {
+                    Setting::Math
+                };
                 path.push(Step { node: index, child });
                 let laid = node
                     .child(child)
-                    .map(|row| self.row(row, path, size, units[index]))
+                    .map(|row| self.row(row, path, size, setting))
                     .unwrap_or_default();
                 path.pop();
                 laid
@@ -469,6 +509,18 @@ impl Layout<'_, '_> {
                 }
                 Node::Sqrt(_) => (self.sqrt(child(0, size, path), size), x),
                 Node::Paren(_) => (self.paren(child(0, size, path), size), x),
+                Node::Cases(cases) => {
+                    let rows = cases
+                        .iter()
+                        .enumerate()
+                        .map(|(i, case)| {
+                            let value = child(2 * i, size, path);
+                            let condition = child(2 * i + 1, size, path);
+                            (value, condition, !case.is_otherwise())
+                        })
+                        .collect();
+                    (self.cases(rows, size), x)
+                }
             };
             if !matches!(node, Node::Sub(_)) {
                 before = part.ascent;
@@ -645,6 +697,60 @@ impl Layout<'_, '_> {
         laid
     }
 
+    /// `cases` one below the other after a brace, centered on the math axis: each its value
+    /// and its condition, after an `if` where the third says so.
+    fn cases(&self, cases: Vec<(Formula, Formula, bool)>, size: f32) -> Formula {
+        let axis = self.constant(|c| c.axis_height, size);
+        let brace = 0.5 * size;
+        let gap = 0.3 * size;
+        // Each case's baseline below the first's, and where the last one ends.
+        let mut baselines = Vec::with_capacity(cases.len());
+        let (mut top, mut bottom) = (0.0, 0.0);
+        for (i, (value, condition, _)) in cases.iter().enumerate() {
+            let ascent = value.ascent.max(condition.ascent);
+            let baseline = if i == 0 {
+                top = -ascent;
+                0.0
+            } else {
+                bottom + gap + ascent
+            };
+            baselines.push(baseline);
+            bottom = baseline + value.descent.max(condition.descent);
+        }
+        let shift = -axis - (top + bottom) / 2.0;
+        let (top, bottom) = (top + shift, bottom + shift);
+        let widest = cases.iter().fold(0.0, |w: f32, c| w.max(c.0.width));
+        let left = brace + 0.12 * size;
+        let column = left + widest + size;
+        let mut laid = Formula {
+            ascent: -top,
+            descent: bottom,
+            items: vec![Item::Path {
+                points: brace_points(brace, top, bottom, size),
+                width: 0.06 * size,
+            }],
+            ..Formula::default()
+        };
+        for ((value, condition, has_if), baseline) in cases.into_iter().zip(baselines) {
+            let y = baseline + shift;
+            laid.place(value, left, y);
+            let mut x = column;
+            if has_if {
+                for c in "if".chars() {
+                    let glyph = self.char(c, Class::Ordinary, size);
+                    let advance = glyph.width;
+                    laid.place(glyph, x, y);
+                    x += advance;
+                }
+                x += 5.0 / 18.0 * size;
+            }
+            let end = x + condition.width;
+            laid.place(condition, x, y);
+            laid.width = laid.width.max(end);
+        }
+        laid
+    }
+
     /// `body` in parentheses: the font's where they are tall enough, drawn as arcs where
     /// they aren't.
     fn paren(&self, body: Formula, size: f32) -> Formula {
@@ -723,4 +829,27 @@ impl Layout<'_, '_> {
         laid.place(body, width, 0.0);
         laid
     }
+}
+
+/// A left brace `width` wide from `top` to `bottom`, at `size`: its ends and its tip curved.
+fn brace_points(width: f32, top: f32, bottom: f32, size: f32) -> Vec<[f32; 2]> {
+    let middle = (top + bottom) / 2.0;
+    let stem = 0.55 * width;
+    let bend = (0.4 * size).min((bottom - top) / 4.0);
+    // A quadratic Bézier from `a` to `b`, pulled toward `via`.
+    let curve = |a: [f32; 2], via: [f32; 2], b: [f32; 2]| {
+        (0..=8).map(move |i| {
+            let t = i as f32 / 8.0;
+            let at = |k: usize| {
+                (1.0 - t) * (1.0 - t) * a[k] + 2.0 * t * (1.0 - t) * via[k] + t * t * b[k]
+            };
+            [at(0), at(1)]
+        })
+    };
+    let (end, tip) = (0.95 * width, 0.15 * width);
+    curve([end, top], [stem, top], [stem, top + bend])
+        .chain(curve([stem, middle - bend], [stem, middle], [tip, middle]))
+        .chain(curve([tip, middle], [stem, middle], [stem, middle + bend]))
+        .chain(curve([stem, bottom - bend], [stem, bottom], [end, bottom]))
+        .collect()
 }

@@ -3,6 +3,7 @@
 A cross-platform worksheet calculator for everyday engineering and science calculations. Math, text, and pictures sit freely on a page; formulas are evaluated top to bottom and shown typeset. Enter a formula as text (`v_0 := sqrt(2*9.81 m/s^2*h)`) or graphically, with fractions, scripts, and roots built as you type, and switch between the two at any time.
 
 - Real and complex numbers, also by magnitude and angle (`5∠30°`), and built-in functions
+- Piecewise definitions (`f(x) := {0 if x < 0; x^2 otherwise}`)
 - Units with dimension checks, and a unit of your choice for each result (`v_0 = km/h`)
 - Text regions in a subset of Markdown, with inline math
 - Regions placed freely on a grid, and selected, aligned, distributed, and copied together

@@ -101,10 +101,20 @@ fn structures() -> Vec<Entry> {
         ),
         entry(vec![Node::Sqrt(x())], "√", "sqrt()", 1, "Square root"),
         entry(vec![Node::Paren(x())], "(", "()", 1, "Parentheses"),
+        entry(
+            Row::chars("{").nodes,
+            "{",
+            "{ if ; otherwise}",
+            16,
+            "Piecewise definition",
+        ),
         entry(vec![Node::Char(DEFINE)], ":", " := ", 0, "Define"),
         entry(vec![Node::Char('=')], "=", " =", 0, "Evaluate"),
         entry(vec![Node::Char('*')], "*", "*", 0, "Multiply"),
         entry(vec![Node::Char(ANGLE)], "∠", "∠", 0, "Angle (polar form)"),
+        entry(Row::chars("≠").nodes, "≠", " != ", 0, "Not equal (!=)"),
+        entry(Row::chars("≤").nodes, "≤", " <= ", 0, "At most (<=)"),
+        entry(Row::chars("≥").nodes, "≥", " >= ", 0, "At least (>=)"),
     ]
 }
 

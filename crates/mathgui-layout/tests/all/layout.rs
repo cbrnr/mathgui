@@ -1,6 +1,7 @@
 //! Formulas laid out: where their parts go, and where the caret can be.
 
-use mathgui_core::rows::{Caret, Node, Row, Step};
+use mathgui_core::rows::{Caret, CaseRows, Node, Row, Step};
+use mathgui_core::typeset::{self, ImaginaryUnit};
 use mathgui_layout::{Item, MathFont, layout, layout_with_insets};
 use proptest::prelude::*;
 
@@ -295,7 +296,15 @@ fn tree() -> impl Strategy<Value = Row> {
                 inner.clone().prop_map(Node::Sup),
                 inner.clone().prop_map(Node::Sub),
                 inner.clone().prop_map(Node::Sqrt),
-                inner.prop_map(Node::Paren),
+                inner.clone().prop_map(Node::Paren),
+                prop::collection::vec((inner.clone(), inner), 1..3).prop_map(|cases| {
+                    Node::Cases(
+                        cases
+                            .into_iter()
+                            .map(|(value, condition)| CaseRows { value, condition })
+                            .collect(),
+                    )
+                }),
             ],
             0..4,
         )
@@ -416,4 +425,35 @@ fn a_result_in_polar_form_goes_around_the_angle_sign() {
     shown.sort_by(|a, b| a.1.total_cmp(&b.1));
     let shown: String = shown.iter().skip(1).map(|g| g.0).collect();
     assert_eq!(shown, "=5∠30°Ω");
+}
+
+#[test]
+fn cases_go_one_below_the_other_with_their_conditions_in_a_column() {
+    let font = MathFont::stix();
+    let root = typeset::formula("{x + 1 if x < 0; 2 otherwise}", ImaginaryUnit::I);
+    let formula = layout(&font, &root, SIZE);
+    let at = |child: usize| {
+        formula
+            .row_box(&[Step { node: 0, child }])
+            .expect("the row")
+    };
+    // Values begin at one place, the second case below the first.
+    assert_eq!(at(0).left, at(2).left);
+    assert!(at(2).top >= at(0).bottom);
+    // The condition after its `if`, `otherwise` where the `if` would be.
+    assert!(at(3).left < at(1).left);
+    assert!(at(3).left > at(0).right);
+    // Down and up go between the cases, value to value and condition to condition.
+    let caret = |child: usize| Caret {
+        path: vec![Step { node: 0, child }],
+        offset: 0,
+    };
+    let goes = |child: usize, up: bool| {
+        let caret = formula.vertical(&root, &caret(child), up)?;
+        caret.path.last().map(|step| step.child)
+    };
+    assert_eq!(goes(0, false), Some(2));
+    assert_eq!(goes(1, false), Some(3));
+    assert_eq!(goes(2, false), None);
+    assert_eq!(goes(3, true), Some(1));
 }

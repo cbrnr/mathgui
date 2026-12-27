@@ -2151,17 +2151,30 @@ fn text(region: &Region) -> &str {
 /// Space in a formula edited as text, the text field `id` holding `text`: it widens the
 /// selection a level, as in graphical mode (see [`parts`]), and is never typed. Spaces in
 /// other text typed (an input method's) are left out too: the formula's text is spaced as
-/// it is printed ([`tidy_text`]).
+/// it is printed ([`tidy_text`]). In a piecewise definition's braces, whose words need
+/// spaces around them, Space is typed unless something is selected.
 fn text_mode_space(ctx: &egui::Context, id: Id, text: &str) {
+    let mut state = TextEditState::load(ctx, id).unwrap_or_default();
+    let selected = state
+        .cursor
+        .char_range()
+        .map(|range| range.sorted_cursors().map(|c| usize::from(c.index)));
+    let in_braces = selected.is_some_and(|[start, _]| parts::in_braces(text, start));
+    let typed_there = in_braces && selected.is_some_and(|[start, end]| start == end);
     let mut widen = false;
     ctx.input_mut(|i| {
         i.events.retain_mut(|event| match event {
             Event::Text(typed) if typed.contains(' ') => {
                 if typed.trim().is_empty() {
+                    if typed_there {
+                        return true;
+                    }
                     widen = true;
                     return false;
                 }
-                typed.retain(|c| c != ' ');
+                if !in_braces && !typed.contains('{') {
+                    typed.retain(|c| c != ' ');
+                }
                 true
             }
             _ => true,
@@ -2170,11 +2183,9 @@ fn text_mode_space(ctx: &egui::Context, id: Id, text: &str) {
     if !widen {
         return;
     }
-    let mut state = TextEditState::load(ctx, id).unwrap_or_default();
-    let Some(range) = state.cursor.char_range() else {
+    let Some([start, end]) = selected else {
         return;
     };
-    let [start, end] = range.sorted_cursors().map(|c| usize::from(c.index));
     if let Some(wider) = parts::widen_text(text, start..end) {
         state.cursor.set_char_range(Some(CCursorRange::two(
             CCursor::new(wider.start),
@@ -2185,7 +2196,8 @@ fn text_mode_space(ctx: &egui::Context, id: Id, text: &str) {
 }
 
 /// Spaces the formula `text`, typed as text in the field `id`, as it is printed, where
-/// only spaces change ([`tidy`]); the caret and selection stay by the same characters.
+/// only spaces change ([`tidy`]); the caret and selection stay by the same characters. Not
+/// right after a space typed in a piecewise definition's braces: a word follows it.
 fn tidy_text(ctx: &egui::Context, id: Id, text: &mut String) {
     let Some(tidied) = tidy(text) else {
         return;
@@ -2194,6 +2206,14 @@ fn tidy_text(ctx: &egui::Context, id: Id, text: &mut String) {
         return;
     }
     let mut state = TextEditState::load(ctx, id).unwrap_or_default();
+    let after_space = state.cursor.char_range().is_some_and(|range| {
+        let at = usize::from(range.primary.index);
+        let before = at.checked_sub(1).and_then(|i| text.chars().nth(i));
+        before.is_some_and(char::is_whitespace) && parts::in_braces(text, at)
+    });
+    if after_space {
+        return;
+    }
     if let Some(range) = state.cursor.char_range() {
         // A place in the text as the number of characters before it that are no spaces,
         // and back, right after the last of them.

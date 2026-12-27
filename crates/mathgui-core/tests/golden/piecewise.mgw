@@ -1,0 +1,23 @@
+# mathgui 1
+@math 72,72
+f(x) := {0 if x = 0; x otherwise}
+@math 72,96
+f(0) =
+@math 72,120
+f(-2.5) =
+@math 72,144
+t_1 := 2 s
+@math 72,168
+M(t) := {5 N*m if 0 s <= t < t_1; -5 N*m if t_1 <= t and not t > 4 s}
+@math 72,192
+M(1 s) =
+@math 72,216
+M(t_1) = N*cm
+@math 72,240
+M(9 s) =
+@math 72,264
+M(3) =
+@math 72,288
+{sin(x)/x if x != 0} =
+@math 72,312
+x < 3

@@ -1,0 +1,11 @@
+f(x) := {0 if x = 0; x otherwise}
+f(0) = 0
+f(-2.5) = -2.5
+t_1 := 2 s
+M(t) := {5 N*m if 0 s <= t < t_1; -5 N*m if t_1 <= t and not t > 4 s}
+M(1 s) = 5 J
+M(t_1) = -500 N*cm
+M(9 s) =  error: no case holds here; a last case with otherwise would cover the rest
+M(3) =  error: s and no unit can't be compared
+{sin(x)/x if x != 0} =  error: x is not defined
+x < 3  error: < belongs in a piecewise definition: {0 if x < 0; x otherwise} (column 3)

@@ -358,6 +358,12 @@ pub enum Role {
 
 /// Which nodes of `row` belong to a unit, as [`unit_nodes`] says, and whose unit it is.
 pub fn unit_roles(row: &Row) -> Vec<Option<Role>> {
+    unit_roles_in(row, false)
+}
+
+/// As [`unit_roles`], in a row that is a case's condition where `condition` says so: there
+/// `=` compares, and what follows is a value (`x = m`), not the unit one is shown in.
+pub fn unit_roles_in(row: &Row, condition: bool) -> Vec<Option<Role>> {
     let nodes = &row.nodes;
     let char_at = |i: usize| match nodes.get(i) {
         Some(Node::Char(c)) => Some(*c),
@@ -435,7 +441,8 @@ pub fn unit_roles(row: &Row) -> Vec<Option<Role>> {
         }
         // The unit a value is shown in: `v = km/h`.
         let shown = i + 1 + usize::from(char_at(i + 1) == Some(ANGLE));
-        if char_at(i) == Some('=')
+        if !condition
+            && char_at(i) == Some('=')
             && shown < nodes.len()
             && crate::parse::parse_unit(&Row::new(nodes[shown..].to_vec()).linear()).is_ok()
         {

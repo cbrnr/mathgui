@@ -1,7 +1,7 @@
 //! Text mode's syntax: what formulas mean, how they print, and the errors in those that
 //! don't parse.
 
-use mathgui_core::ast::{Expr, Form, Op, Statement, Unit};
+use mathgui_core::ast::{Case, Comparison, Condition, Expr, Form, Op, Statement, Unit};
 use mathgui_core::parse::{parse, parse_expr, parse_unit};
 use mathgui_core::units::is_angle;
 use proptest::prelude::*;
@@ -494,6 +494,31 @@ pub fn forms() -> impl Strategy<Value = Form> + Clone {
     })
 }
 
+/// Conditions over values from `values`, their chains going one way.
+fn conditions(
+    values: impl Strategy<Value = Expr> + Clone + 'static,
+) -> impl Strategy<Value = Condition> {
+    use Comparison::*;
+    let chain = prop_oneof![
+        prop::sample::subsequence(vec![Equal, Less, LessEqual], 1..3),
+        prop::sample::subsequence(vec![Greater, Equal, GreaterEqual], 1..3),
+        Just(vec![NotEqual]),
+    ];
+    let compare =
+        (values.clone(), chain, values.clone(), values).prop_map(|(first, chain, a, b)| {
+            Condition::Compare(Box::new(first), chain.into_iter().zip([a, b]).collect())
+        });
+    compare.prop_recursive(2, 6, 2, |inner| {
+        let two = (inner.clone(), inner.clone());
+        prop_oneof![
+            inner.prop_map(|c| Condition::Not(Box::new(c))),
+            two.clone()
+                .prop_map(|(a, b)| Condition::And(Box::new(a), Box::new(b))),
+            two.prop_map(|(a, b)| Condition::Or(Box::new(a), Box::new(b))),
+        ]
+    })
+}
+
 /// Expressions as the parser makes them: numbers not negative, units only after numbers.
 pub fn exprs() -> impl Strategy<Value = Expr> {
     let number = prop_oneof![
@@ -512,6 +537,17 @@ pub fn exprs() -> impl Strategy<Value = Expr> {
             (op, inner.clone(), inner.clone()).prop_map(|(op, a, b)| Expr::binary(op, a, b)),
             (names(), prop::collection::vec(inner.clone(), 1..3))
                 .prop_map(|(f, args)| Expr::Call(f.into(), args)),
+            (
+                prop::collection::vec((inner.clone(), conditions(inner.clone())), 1..3),
+                prop::option::of(inner.clone()),
+            )
+                .prop_map(|(cases, otherwise)| Expr::Piecewise {
+                    cases: cases
+                        .into_iter()
+                        .map(|(value, condition)| Case { value, condition })
+                        .collect(),
+                    otherwise: otherwise.map(Box::new),
+                }),
             // A unit after parentheses.
             (inner, units()).prop_map(|(inner, unit)| Expr::quantity(inner, unit)),
         ]

@@ -17,14 +17,20 @@ use std::ops::Range;
 
 use crate::commands::ANGLE;
 use crate::editor::Selection;
-use crate::rows::{Caret, Node, Row, Step};
+use crate::rows::{Caret, CaseRows, Node, OTHERWISE, Row, Step};
 use crate::typeset::DEFINE;
-use crate::units::{Role, unit_nodes, unit_roles};
+use crate::units::{Role, unit_roles_in};
 
 /// What a part of a row is, from what binds least to what binds most.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Kind {
-    /// `x + 1 =`, `v = km/h`, `x ≔ 5 =`.
+    /// `x < 0 or x > 1`.
+    Or,
+    /// `x > 0 and x < 1`.
+    And,
+    /// `not x = 0`.
+    Not,
+    /// `x + 1 =`, `v = km/h`, `x ≔ 5 =`; a comparison, `0 ≤ x < 1`.
     Equation,
     /// `f(x) ≔ x²`.
     Definition,
@@ -61,18 +67,22 @@ enum Token {
     /// The unit of a number in polar form, after its angle.
     PolarUnit(usize, usize),
     Op(usize, char),
+    /// A word that joins conditions.
+    Word(usize, usize, Kind),
 }
 
 impl Token {
     fn range(self) -> (usize, usize) {
         match self {
-            Token::Operand(start, end) | Token::PolarUnit(start, end) => (start, end),
+            Token::Operand(start, end)
+            | Token::PolarUnit(start, end)
+            | Token::Word(start, end, _) => (start, end),
             Token::Op(at, _) => (at, at + 1),
         }
     }
 
     fn is_operand(self) -> bool {
-        !matches!(self, Token::Op(..))
+        !matches!(self, Token::Op(..) | Token::Word(..))
     }
 }
 
@@ -86,7 +96,7 @@ pub(crate) fn word(c: char) -> bool {
 fn level(c: char) -> Option<Kind> {
     match c {
         DEFINE => Some(Kind::Definition),
-        '=' => Some(Kind::Equation),
+        '=' | '<' | '>' | '\u{2260}' | '\u{2264}' | '\u{2265}' => Some(Kind::Equation),
         ',' => Some(Kind::List),
         '+' | '-' | '\u{2212}' => Some(Kind::Sum),
         '*' | '/' | '\u{B7}' | '\u{D7}' | '\u{F7}' | '\u{22C5}' => Some(Kind::Product),
@@ -96,10 +106,11 @@ fn level(c: char) -> Option<Kind> {
 }
 
 /// The tokens of `row`: operands, units after their numbers among them, and operators.
-/// Spaces are skipped; any other character is an operand of its own.
-fn tokens(row: &Row) -> Vec<Token> {
+/// Spaces are skipped; any other character is an operand of its own. In a case's condition
+/// (`condition`), `and`, `or` and `not` are operators too.
+fn tokens(row: &Row, condition: bool) -> Vec<Token> {
     let nodes = &row.nodes;
-    let roles = unit_roles(row);
+    let roles = unit_roles_in(row, condition);
     let units: Vec<bool> = roles.iter().map(Option::is_some).collect();
     let scripts = |mut i: usize| {
         while i < nodes.len() && !units[i] && matches!(nodes[i], Node::Sup(_) | Node::Sub(_)) {
@@ -130,6 +141,13 @@ fn tokens(row: &Row) -> Vec<Token> {
                 while i < nodes.len() && !units[i] && matches!(nodes[i], Node::Char(c) if word(c)) {
                     i += 1;
                 }
+                let joins = condition
+                    .then(|| condition_word(&nodes[start..i]))
+                    .flatten();
+                if let Some(kind) = joins {
+                    tokens.push(Token::Word(start, i, kind));
+                    continue;
+                }
                 // A call: its name with its parentheses.
                 if i < nodes.len() && !units[i] && matches!(nodes[i], Node::Paren(_)) {
                     i += 1;
@@ -142,7 +160,9 @@ fn tokens(row: &Row) -> Vec<Token> {
                 continue;
             }
             Node::Char(_) => i += 1,
-            Node::Paren(_) | Node::Frac { .. } | Node::Sqrt(_) => i = scripts(i + 1),
+            Node::Paren(_) | Node::Frac { .. } | Node::Sqrt(_) | Node::Cases(_) => {
+                i = scripts(i + 1);
+            }
             // Scripts with nothing before them to belong to are an operand of their own.
             Node::Sup(_) | Node::Sub(_) => i = scripts(i).max(i + 1),
         }
@@ -151,17 +171,29 @@ fn tokens(row: &Row) -> Vec<Token> {
     tokens
 }
 
-/// The parts of `row`, in no particular order; parts of more than one kind may cover the
-/// same nodes. The whole row is not among them unless it is a part of its own.
-pub fn parts(row: &Row) -> Vec<Part> {
+/// The word that joins conditions `nodes` spell, as the kind of part it makes.
+fn condition_word(nodes: &[Node]) -> Option<Kind> {
+    let spells = |word: &str| nodes.iter().cloned().eq(word.chars().map(Node::Char));
+    [("or", Kind::Or), ("and", Kind::And), ("not", Kind::Not)]
+        .into_iter()
+        .find_map(|(word, kind)| spells(word).then_some(kind))
+}
+
+/// The parts of `row`, a case's condition where `condition` says so, in no particular order;
+/// parts of more than one kind may cover the same nodes. The whole row is not among them
+/// unless it is a part of its own.
+pub fn parts(row: &Row, condition: bool) -> Vec<Part> {
     let mut parts = Vec::new();
-    split(&tokens(row), Kind::Equation, &mut parts);
+    split(&tokens(row, condition), Kind::Or, &mut parts);
     parts
 }
 
 /// The kind that comes after `kind`, binding more.
 fn next(kind: Kind) -> Kind {
     match kind {
+        Kind::Or => Kind::And,
+        Kind::And => Kind::Not,
+        Kind::Not => Kind::Equation,
         Kind::Equation => Kind::Definition,
         Kind::Definition => Kind::List,
         Kind::List => Kind::Sum,
@@ -184,6 +216,13 @@ fn split(tokens: &[Token], kind: Kind, parts: &mut Vec<Part>) {
         kind,
     };
     match kind {
+        Kind::Not => {
+            if let Token::Word(_, _, Kind::Not) = first {
+                parts.push(whole(kind));
+                return split(&tokens[1..], kind, parts);
+            }
+            split(tokens, next(kind), parts);
+        }
         Kind::Negation => {
             if let Token::Op(_, '-' | '\u{2212}' | '+') = first {
                 parts.push(whole(kind));
@@ -231,6 +270,7 @@ fn split(tokens: &[Token], kind: Kind, parts: &mut Vec<Part>) {
                     level(c) == Some(kind)
                         && (kind != Kind::Sum || i > 0 && tokens[i - 1].is_operand())
                 }
+                Token::Word(_, _, word) => word == kind,
                 _ => false,
             };
             let mut pieces = 0;
@@ -254,7 +294,7 @@ fn split(tokens: &[Token], kind: Kind, parts: &mut Vec<Part>) {
 /// the caret: before it, or after it where none is before it; after an operator, none.
 pub fn widen(root: &Row, path: &[Step], start: usize, end: usize) -> Option<Selection> {
     let row = root.row_at(path)?;
-    let parts = parts(row);
+    let parts = parts(row, root.in_condition(path));
     let select = |start: usize, end: usize| Selection {
         path: path.to_vec(),
         start,
@@ -299,7 +339,7 @@ pub fn widen(root: &Row, path: &[Step], start: usize, end: usize) -> Option<Sele
 pub fn operand_at(root: &Row, caret: &Caret, after: bool) -> Option<Selection> {
     let row = root.row_at(&caret.path)?;
     let at = caret.offset;
-    let parts = parts(row);
+    let parts = parts(row, root.in_condition(&caret.path));
     let operands = || parts.iter().filter(|p| p.kind == Kind::Operand);
     let before_it = || operands().find(|p| p.start < at && at <= p.end);
     let after_it = || operands().find(|p| p.start <= at && at < p.end);
@@ -318,7 +358,7 @@ pub fn operand_at(root: &Row, caret: &Caret, after: bool) -> Option<Selection> {
 /// The least part of the row at `path` that holds its node `node`.
 fn parts_around(root: &Row, path: &[Step], node: usize) -> Option<(usize, usize)> {
     let row = root.row_at(path)?;
-    parts(row)
+    parts(row, root.in_condition(path))
         .iter()
         .filter(|p| p.start <= node && node < p.end)
         .min_by_key(|p| p.end - p.start)
@@ -327,9 +367,10 @@ fn parts_around(root: &Row, path: &[Step], node: usize) -> Option<(usize, usize)
 }
 
 /// The kind of part nodes `start` to `end` of `row` are, the one that binds least where
-/// parts of more than one kind cover them; `None` if they are no part.
-pub fn kind_of(row: &Row, start: usize, end: usize) -> Option<Kind> {
-    parts(row)
+/// parts of more than one kind cover them; `None` if they are no part. `condition` as for
+/// [`parts`].
+pub fn kind_of(row: &Row, condition: bool, start: usize, end: usize) -> Option<Kind> {
+    parts(row, condition)
         .iter()
         .filter(|p| (p.start, p.end) == (start, end))
         .map(|p| p.kind)
@@ -361,18 +402,47 @@ pub fn between(a: &Caret, b: &Caret) -> Selection {
 /// Text mode's text read as an editing tree, and the characters each node came from.
 struct Read {
     row: Row,
-    /// For each row of the tree, by its path, the range of characters of each node.
-    chars: HashMap<Vec<Step>, Vec<Range<usize>>>,
+    chars: Chars,
+}
+
+/// Where the rows of a tree read from text are in the text, by their paths.
+#[derive(Default)]
+struct Chars {
+    /// The range of characters of each node of a row.
+    nodes: HashMap<Vec<Step>, Vec<Range<usize>>>,
+    /// The range of characters of a case's rows, which say which of them holds the caret.
+    cases: HashMap<Vec<Step>, Range<usize>>,
+}
+
+/// Where a row read from text ends, besides the text's end.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum End {
+    /// Only there.
+    Text,
+    /// At a `)`; whether in a condition.
+    Paren { condition: bool },
+    /// A case's value: at `if`, `otherwise`, `;` or `}`.
+    Value,
+    /// A case's condition: at `;` or `}`.
+    Condition,
+}
+
+impl End {
+    /// Whether the row is a condition, whose words need the spaces between them.
+    fn in_condition(self) -> bool {
+        matches!(self, End::Condition | End::Paren { condition: true })
+    }
 }
 
 impl Read {
     /// `text` as a tree: parentheses as [`Node::Paren`], a power as [`Node::Sup`] (`^2`,
-    /// `^-1`, `^(a+b)`), `:=` as `≔`, `@` as `∠`, spaces left out.
+    /// `^-1`, `^(a+b)`), braces as [`Node::Cases`], `:=` as `≔`, `@` as `∠`, `<=` as `≤`,
+    /// spaces left out but in conditions.
     fn new(text: &str) -> Read {
         let text: Vec<char> = text.chars().collect();
-        let mut chars = HashMap::new();
+        let mut chars = Chars::default();
         let mut at = 0;
-        let row = read_row(&text, &mut at, &[], false, &mut chars);
+        let row = read_row(&text, &mut at, &[], End::Text, &mut chars);
         Read { row, chars }
     }
 
@@ -380,7 +450,7 @@ impl Read {
     fn caret(&self, at: usize) -> Caret {
         let mut path = Vec::new();
         loop {
-            let ranges = self.chars.get(&path).map_or(&[][..], Vec::as_slice);
+            let ranges = self.chars.nodes.get(&path).map_or(&[][..], Vec::as_slice);
             let row = self.row.row_at(&path);
             let inside = ranges.iter().enumerate().find(|(i, r)| {
                 r.start < at
@@ -390,7 +460,19 @@ impl Read {
                         .is_some_and(|n| n.child_count() > 0)
             });
             match inside {
-                Some((node, _)) => path.push(Step { node, child: 0 }),
+                Some((node, _)) => {
+                    // Of a case's rows, the last that begins before the caret.
+                    path.push(Step { node, child: 0 });
+                    let last = path.len() - 1;
+                    for child in 1.. {
+                        let mut next = path.clone();
+                        next[last].child = child;
+                        match self.chars.cases.get(&next) {
+                            Some(range) if range.start <= at => path = next,
+                            _ => break,
+                        }
+                    }
+                }
                 None => {
                     let offset = ranges.iter().filter(|r| r.start < at).count();
                     return Caret { path, offset };
@@ -401,21 +483,49 @@ impl Read {
 
     /// The characters of `selection`.
     fn range(&self, selection: &Selection) -> Option<Range<usize>> {
-        let ranges = self.chars.get(&selection.path)?;
+        let ranges = self.chars.nodes.get(&selection.path)?;
         let first = ranges.get(selection.start)?;
         let last = ranges.get(selection.end.checked_sub(1)?)?;
         Some(first.start..last.end)
     }
 }
 
-/// The row that starts at `text[*at]`, up to a `)` if `closed` (not taken), or the end.
-fn read_row(
-    text: &[char],
-    at: &mut usize,
-    path: &[Step],
-    closed: bool,
-    chars: &mut HashMap<Vec<Step>, Vec<Range<usize>>>,
-) -> Row {
+/// The word that starts at `text[at]`.
+fn word_at(text: &[char], at: usize) -> String {
+    text[at..].iter().take_while(|&&c| word(c)).collect()
+}
+
+/// The cases after the `{` before `text[*at]`, and their `}` if there is one.
+fn read_cases(text: &[char], at: &mut usize, path: &[Step], chars: &mut Chars) -> Node {
+    let mut cases = Vec::new();
+    let mut path = path.to_vec();
+    let last = path.len() - 1;
+    loop {
+        let mut row = |child: usize, end: End, at: &mut usize| {
+            path[last].child = child;
+            let start = *at;
+            let row = read_row(text, at, &path, end, chars);
+            chars.cases.insert(path.clone(), start..*at);
+            row
+        };
+        let value = row(2 * cases.len(), End::Value, at);
+        if word_at(text, *at) == "if" {
+            *at += 2;
+        }
+        let condition = row(2 * cases.len() + 1, End::Condition, at);
+        cases.push(CaseRows { value, condition });
+        let more = text.get(*at) == Some(&';');
+        if *at < text.len() {
+            *at += 1;
+        }
+        if !more {
+            return Node::Cases(cases);
+        }
+    }
+}
+
+/// The row that starts at `text[*at]`, up to its `end` (not taken) or the text's.
+fn read_row(text: &[char], at: &mut usize, path: &[Step], end: End, chars: &mut Chars) -> Row {
     let mut nodes = Vec::new();
     let mut ranges = Vec::new();
     let child = |nodes: &Vec<Node>| {
@@ -430,16 +540,47 @@ fn read_row(
         let start = *at;
         if c.is_whitespace() {
             *at += 1;
+            let goes_on =
+                matches!(text.get(*at), Some(c) if !c.is_whitespace() && !")};".contains(*c));
+            if end.in_condition() && !nodes.is_empty() && goes_on {
+                nodes.push(Node::Char(' '));
+                ranges.push(start..*at);
+            }
             continue;
         }
-        if c == ')' && closed {
+        let ends = match end {
+            End::Text => false,
+            End::Paren { .. } => c == ')',
+            End::Value | End::Condition => matches!(c, ';' | '}'),
+        };
+        let word_before = start > 0 && word(text[start - 1]);
+        if ends
+            || end == End::Value
+                && !word_before
+                && matches!(word_at(text, start).as_str(), "if" | OTHERWISE)
+        {
             break;
         }
         let after_word = matches!(nodes.last(), Some(Node::Char(c)) if word(*c));
         let node = match c {
+            '{' => {
+                *at += 1;
+                read_cases(text, at, &child(&nodes), chars)
+            }
+            '<' | '>' | '!' if text.get(*at + 1) == Some(&'=') => {
+                *at += 2;
+                Node::Char(match c {
+                    '<' => '\u{2264}',
+                    '>' => '\u{2265}',
+                    _ => '\u{2260}',
+                })
+            }
             '(' => {
                 *at += 1;
-                let inner = read_row(text, at, &child(&nodes), true, chars);
+                let end = End::Paren {
+                    condition: end.in_condition(),
+                };
+                let inner = read_row(text, at, &child(&nodes), end, chars);
                 if text.get(*at) == Some(&')') {
                     *at += 1;
                 }
@@ -454,7 +595,8 @@ fn read_row(
                 match text.get(*at) {
                     Some('(') => {
                         *at += 1;
-                        let inner = read_row(text, at, &path, true, chars);
+                        let end = End::Paren { condition: false };
+                        let inner = read_row(text, at, &path, end, chars);
                         if text.get(*at) == Some(&')') {
                             *at += 1;
                         }
@@ -474,7 +616,7 @@ fn read_row(
                             *at += 1;
                             first = false;
                         }
-                        chars.insert(path, inner_ranges);
+                        chars.nodes.insert(path, inner_ranges);
                         Node::Sup(Row::new(inner))
                     }
                     _ => Node::Char('^'),
@@ -507,7 +649,7 @@ fn read_row(
         nodes.push(node);
         ranges.push(start..*at);
     }
-    chars.insert(path.to_vec(), ranges);
+    chars.nodes.insert(path.to_vec(), ranges);
     Row::new(nodes)
 }
 
@@ -535,6 +677,17 @@ fn number_end(text: &[char], start: usize) -> usize {
     end
 }
 
+/// Whether character `at` of text mode's `text` is in the braces of a piecewise definition,
+/// whose words (`if`, `and`) need spaces around them.
+pub fn in_braces(text: &str, at: usize) -> bool {
+    let depth = text.chars().take(at).fold(0i32, |depth, c| match c {
+        '{' => depth + 1,
+        '}' => (depth - 1).max(0),
+        _ => depth,
+    });
+    depth > 0
+}
+
 /// The characters of the operand at character `at` of text mode's `text`, as
 /// [`operand_at`] finds it.
 pub fn operand_at_text(text: &str, at: usize, after: bool) -> Option<Range<usize>> {
@@ -554,7 +707,7 @@ pub fn widen_text(text: &str, selected: Range<usize>) -> Option<Range<usize>> {
 }
 
 /// The characters of text mode's `text` that are units, as the parser reads them (see
-/// [`unit_nodes`]): `m/s^2` of `9.81 m/s^2`, `km/h` of `v = km/h`; spaces inside a unit
+/// [`crate::units::unit_nodes`]): `m/s^2` of `9.81 m/s^2`, `km/h` of `v = km/h`; spaces inside a unit
 /// included, in order.
 pub fn unit_chars(text: &str) -> Vec<Range<usize>> {
     let read = Read::new(text);
@@ -582,12 +735,12 @@ pub fn unit_chars(text: &str) -> Vec<Range<usize>> {
 
 /// Adds the characters of the units in `row`, at `path` in `read`'s tree, to `found`.
 fn units_in(read: &Read, row: &Row, path: &mut Vec<Step>, found: &mut Vec<Range<usize>>) {
-    let Some(ranges) = read.chars.get(path.as_slice()) else {
+    let Some(ranges) = read.chars.nodes.get(path.as_slice()) else {
         return;
     };
-    let units = unit_nodes(row);
+    let units = unit_roles_in(row, read.row.in_condition(path));
     for (index, node) in row.nodes.iter().enumerate() {
-        if units[index] {
+        if units[index].is_some() {
             found.extend(ranges.get(index).cloned());
             continue;
         }

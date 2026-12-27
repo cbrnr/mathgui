@@ -8,11 +8,11 @@
 //! group their parts. The imaginary unit after a number is `i` or `j`, as
 //! [`ImaginaryUnit`] says: text mode reads both, so the tree's text reads back either way.
 
-use crate::ast::{Expr, Form, Op, Statement, Unit};
+use crate::ast::{Condition, Expr, Form, Op, Statement, Unit};
 use crate::commands::ANGLE;
 use crate::parse::{parse, parse_expr, parse_unit};
-use crate::print::polar_quantity;
-use crate::rows::{Node, Row};
+use crate::print::{condition_tightness, polar_quantity};
+use crate::rows::{CaseRows, Node, OTHERWISE, Row};
 use crate::units;
 
 /// The define sign: `:=` as one character.
@@ -44,7 +44,15 @@ pub fn formula(text: &str, imaginary: ImaginaryUnit) -> Row {
     if let Ok(statement) = parse(text) {
         return self::statement(&statement, imaginary);
     }
-    let sides: Result<Vec<Expr>, _> = text.split('=').map(parse_expr).collect();
+    // The `=` in a piecewise definition compares.
+    let mut braces = 0;
+    let sides: Result<Vec<Expr>, _> = text
+        .split(|c| {
+            braces += i32::from(c == '{') - i32::from(c == '}');
+            c == '=' && braces == 0
+        })
+        .map(parse_expr)
+        .collect();
     match sides {
         Ok(sides) if sides.len() > 1 && !text.contains(":=") => {
             let mut out = Vec::new();
@@ -227,6 +235,8 @@ const ATOM: u8 = 10;
 
 fn tightness(expr: &Expr) -> u8 {
     match expr {
+        // Nothing marks where the cases end but the parentheses around them.
+        Expr::Piecewise { .. } => 0,
         Expr::Binary(Op::Add | Op::Sub, ..) => SUM,
         Expr::Binary(Op::Mul, ..) => PRODUCT,
         Expr::Neg(_) => NEG,
@@ -329,6 +339,61 @@ fn push_expr(out: &mut Vec<Node>, expr: &Expr, imaginary: ImaginaryUnit) {
                 push_expr(&mut inner, arg, imaginary);
             }
             out.push(Node::Paren(Row::new(inner)));
+        }
+        Expr::Piecewise { cases, otherwise } => {
+            let mut rows: Vec<CaseRows> = cases
+                .iter()
+                .map(|case| {
+                    let mut condition = Vec::new();
+                    push_condition(&mut condition, &case.condition, 0, imaginary);
+                    CaseRows {
+                        value: self::expr(&case.value, imaginary),
+                        condition: Row::new(condition),
+                    }
+                })
+                .collect();
+            if let Some(value) = otherwise {
+                rows.push(CaseRows {
+                    value: self::expr(value, imaginary),
+                    condition: Row::chars(OTHERWISE),
+                });
+            }
+            out.push(Node::Cases(rows));
+        }
+    }
+}
+
+/// A condition typeset, in parentheses unless it holds together at least `min` tightly: its
+/// words with a space on each side, its comparisons as single signs (`≤`).
+fn push_condition(out: &mut Vec<Node>, condition: &Condition, min: u8, imaginary: ImaginaryUnit) {
+    if condition_tightness(condition) < min {
+        let mut inner = Vec::new();
+        push_condition(&mut inner, condition, 0, imaginary);
+        out.push(Node::Paren(Row::new(inner)));
+        return;
+    }
+    let word = |out: &mut Vec<Node>, word: &str| out.extend(word.chars().map(Node::Char));
+    match condition {
+        Condition::Compare(first, rest) => {
+            push_operand(out, first, SUM, true, imaginary);
+            for (comparison, value) in rest {
+                out.push(Node::Char(comparison.signs().1));
+                push_operand(out, value, SUM, true, imaginary);
+            }
+        }
+        Condition::Not(inner) => {
+            word(out, "not ");
+            push_condition(out, inner, 3, imaginary);
+        }
+        Condition::And(left, right) => {
+            push_condition(out, left, 2, imaginary);
+            word(out, " and ");
+            push_condition(out, right, 3, imaginary);
+        }
+        Condition::Or(left, right) => {
+            push_condition(out, left, 1, imaginary);
+            word(out, " or ");
+            push_condition(out, right, 2, imaginary);
         }
     }
 }

@@ -1243,6 +1243,48 @@ fn the_palette_types_into_the_formula() {
 }
 
 #[test]
+fn a_piecewise_definition_is_typed_as_text_with_its_spaces() {
+    let mut harness = window_in(FormulaMode::Text);
+    click_page(&mut harness, pos2(72.0, 72.0));
+    // A key at a time, as the keyboard sends them.
+    for key in "f(x):={0 if x=0;x if x>1 and x<=2;1/x otherwise}".chars() {
+        type_text(&mut harness, &key.to_string());
+    }
+    let text = "f(x) := {0 if x = 0; x if x > 1 and x <= 2; 1/x otherwise}";
+    assert_eq!(regions(&harness), [math(72.0, 72.0, text)]);
+    press(&mut harness, Key::Enter);
+    type_text(&mut harness, "f(0)=");
+    calculate(&mut harness);
+    assert_eq!(harness.state().sheet().shown(1), Shown::Value("0".into()));
+}
+
+#[test]
+fn a_piecewise_definition_is_typed_as_a_tree() {
+    let mut harness = window_with_palette(FormulaMode::Graphical);
+    click_page(&mut harness, pos2(72.0, 72.0));
+    type_text(&mut harness, "f(x):");
+    click_button(&mut harness, "Piecewise definition");
+    for key in "0 if x=0;x otherwise}".chars() {
+        type_text(&mut harness, &key.to_string());
+    }
+    let text = "f(x) := {0 if x = 0; x otherwise}";
+    assert_eq!(regions(&harness), [math(72.0, 72.0, text)]);
+}
+
+#[test]
+fn the_palette_inserts_cases_into_a_formula_edited_as_text() {
+    let mut harness = window_with_palette(FormulaMode::Text);
+    click_page(&mut harness, pos2(72.0, 72.0));
+    type_text(&mut harness, "y := ");
+    click_button(&mut harness, "Piecewise definition");
+    type_text(&mut harness, "3");
+    assert_eq!(
+        regions(&harness),
+        [math(72.0, 72.0, "y:={3 if ; otherwise}")]
+    );
+}
+
+#[test]
 fn the_palette_puts_units_symbols_after_a_number() {
     let mut harness = window_with_palette(FormulaMode::Graphical);
     click_page(&mut harness, pos2(72.0, 72.0));
@@ -1633,6 +1675,12 @@ fn screenshots() {
             press_command(&mut harness, Modifiers::SHIFT, Key::Enter);
             type_text(&mut harness, line);
         }
+        press(&mut harness, Key::Escape);
+        click_page(&mut harness, pos2(72.0, 440.0));
+        type_text(
+            &mut harness,
+            "p(t) := {0 if t < 0 or t > 4; t^2/2 if 0 <= t < 2; 2 otherwise}",
+        );
         press(&mut harness, Key::Escape);
         let files = scratch(&format!("screenshot-{name}"));
         std::fs::write(files.join("circle.svg"), SVG).expect("written");

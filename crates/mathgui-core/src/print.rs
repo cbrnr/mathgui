@@ -5,7 +5,7 @@
 
 use std::fmt::{self, Display, Formatter, Write as _};
 
-use crate::ast::{Expr, Form, Op, Statement, Unit};
+use crate::ast::{Condition, Expr, Form, Op, Statement, Unit};
 use crate::commands::ANGLE;
 use crate::units;
 
@@ -72,6 +72,63 @@ impl Display for Expr {
                     write!(f, "{arg}")?;
                 }
                 f.write_char(')')
+            }
+            Expr::Piecewise { cases, otherwise } => {
+                f.write_char('{')?;
+                for (i, case) in cases.iter().enumerate() {
+                    if i > 0 {
+                        f.write_str("; ")?;
+                    }
+                    write!(f, "{} if {}", case.value, case.condition)?;
+                }
+                if let Some(value) = otherwise {
+                    write!(f, "; {value} otherwise")?;
+                }
+                f.write_char('}')
+            }
+        }
+    }
+}
+
+/// How tightly a condition holds together: `or`, `and`, then `not` and comparisons.
+pub(crate) fn condition_tightness(condition: &Condition) -> u8 {
+    match condition {
+        Condition::Or(..) => 1,
+        Condition::And(..) => 2,
+        Condition::Not(_) | Condition::Compare(..) => 3,
+    }
+}
+
+impl Display for Condition {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        let part = |f: &mut Formatter<'_>, part: &Condition, min: u8| {
+            if condition_tightness(part) >= min {
+                write!(f, "{part}")
+            } else {
+                write!(f, "({part})")
+            }
+        };
+        match self {
+            Condition::Compare(first, rest) => {
+                write!(f, "{first}")?;
+                for (comparison, value) in rest {
+                    write!(f, " {} {value}", comparison.signs().0)?;
+                }
+                Ok(())
+            }
+            Condition::Not(inner) => {
+                f.write_str("not ")?;
+                part(f, inner, 3)
+            }
+            Condition::And(left, right) => {
+                part(f, left, 2)?;
+                f.write_str(" and ")?;
+                part(f, right, 3)
+            }
+            Condition::Or(left, right) => {
+                part(f, left, 1)?;
+                f.write_str(" or ")?;
+                part(f, right, 2)
             }
         }
     }
@@ -194,7 +251,11 @@ fn tightness(expr: &Expr) -> u8 {
         Expr::Quantity(number, unit) if polar_quantity(number, unit) => POLAR,
         Expr::Quantity(..) => QUANTITY,
         Expr::Binary(Op::Pow, ..) => POWER,
-        Expr::Number(_) | Expr::Imaginary(_) | Expr::Name(_) | Expr::Call(..) => ATOM,
+        Expr::Number(_)
+        | Expr::Imaginary(_)
+        | Expr::Name(_)
+        | Expr::Call(..)
+        | Expr::Piecewise { .. } => ATOM,
     }
 }
 

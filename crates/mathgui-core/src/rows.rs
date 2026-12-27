@@ -37,6 +37,35 @@ pub enum Node {
     Sqrt(Row),
     /// Parentheses around a row, as tall as it is.
     Paren(Row),
+    /// The cases of a piecewise definition, one below the other after a brace. The `if`
+    /// before a condition is drawn, but no part of its row.
+    Cases(Vec<CaseRows>),
+}
+
+/// The rows of one case of a piecewise definition: `0 if x < 0`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CaseRows {
+    pub value: Row,
+    /// The condition after `if`, or [`OTHERWISE`] alone, without an `if`.
+    pub condition: Row,
+}
+
+/// The word in place of a condition in the last case of a piecewise definition.
+pub const OTHERWISE: &str = "otherwise";
+
+/// The words that join conditions.
+pub const CONDITION_WORDS: [&str; 3] = ["and", "or", "not"];
+
+impl CaseRows {
+    /// Whether the case holds where no other does.
+    pub fn is_otherwise(&self) -> bool {
+        self.condition == Row::chars(OTHERWISE)
+    }
+
+    /// Whether nothing was typed into it.
+    pub fn is_blank(&self) -> bool {
+        self.value.is_empty() && (self.condition.is_empty() || self.is_otherwise())
+    }
 }
 
 impl Row {
@@ -64,6 +93,23 @@ impl Row {
         })
     }
 
+    /// Whether the row at the end of `path` is a case's condition, or in its parentheses.
+    pub fn in_condition(&self, path: &[Step]) -> bool {
+        let mut row = self;
+        let mut inside = false;
+        for step in path {
+            let Some(node) = row.nodes.get(step.node) else {
+                return false;
+            };
+            inside = node.is_condition(step.child) || inside && matches!(node, Node::Paren(_));
+            match node.child(step.child) {
+                Some(child) => row = child,
+                None => return false,
+            }
+        }
+        inside
+    }
+
     /// The row at the end of `path`, to change, if the path leads to one.
     pub fn row_at_mut(&mut self, path: &[Step]) -> Option<&mut Row> {
         path.iter().try_fold(self, |row, step| {
@@ -74,7 +120,7 @@ impl Row {
     /// The row as text mode's syntax: a fraction and its parts in parentheses, a superscript
     /// after `^` in parentheses, a subscript after `_`, a root as `sqrt(…)`, a power of ten
     /// after a cross (`1.5×10⁹`, as formulas are typeset) as an exponent (`1.5e9`), `≔` as
-    /// `:=`, and an empty row as [`PLACEHOLDER`]. Read by the parser, it means what the tree
+    /// `:=`, cases in braces (`{0 if x<0; x otherwise}`), and an empty row as [`PLACEHOLDER`]. Read by the parser, it means what the tree
     /// shows.
     pub fn linear(&self) -> String {
         let mut text = String::new();
@@ -140,6 +186,18 @@ impl Row {
                     row.write_linear(text);
                     text.push(')');
                 }
+                Node::Cases(cases) => {
+                    text.push('{');
+                    for (i, case) in cases.iter().enumerate() {
+                        if i > 0 {
+                            text.push_str("; ");
+                        }
+                        case.value.write_linear(text);
+                        text.push_str(if case.is_otherwise() { " " } else { " if " });
+                        case.condition.write_linear(text);
+                    }
+                    text.push('}');
+                }
             }
             i += 1;
         }
@@ -165,7 +223,13 @@ impl Node {
             Node::Char(_) => 0,
             Node::Frac { .. } => 2,
             Node::Sup(_) | Node::Sub(_) | Node::Sqrt(_) | Node::Paren(_) => 1,
+            Node::Cases(cases) => 2 * cases.len(),
         }
+    }
+
+    /// Whether the node's row `index` is a case's condition.
+    pub fn is_condition(&self, index: usize) -> bool {
+        matches!(self, Node::Cases(_)) && index % 2 == 1
     }
 
     /// The node's row `index`, in the order the caret visits them.
@@ -174,6 +238,10 @@ impl Node {
             (Node::Frac { num, .. }, 0) => Some(num),
             (Node::Frac { den, .. }, 1) => Some(den),
             (Node::Sup(row) | Node::Sub(row) | Node::Sqrt(row) | Node::Paren(row), 0) => Some(row),
+            (Node::Cases(cases), index) => cases.get(index / 2).map(|case| match index % 2 {
+                0 => &case.value,
+                _ => &case.condition,
+            }),
             _ => None,
         }
     }
@@ -183,6 +251,10 @@ impl Node {
             (Node::Frac { num, .. }, 0) => Some(num),
             (Node::Frac { den, .. }, 1) => Some(den),
             (Node::Sup(row) | Node::Sub(row) | Node::Sqrt(row) | Node::Paren(row), 0) => Some(row),
+            (Node::Cases(cases), index) => cases.get_mut(index / 2).map(|case| match index % 2 {
+                0 => &mut case.value,
+                _ => &mut case.condition,
+            }),
             _ => None,
         }
     }

@@ -23,6 +23,13 @@ fn show(row: &Row) -> String {
             Node::Sub(row) => format!("_{{{}}}", show(row)),
             Node::Sqrt(row) => format!("√{{{}}}", show(row)),
             Node::Paren(row) => format!("({})", show(row)),
+            Node::Cases(cases) => {
+                let cases: Vec<String> = cases
+                    .iter()
+                    .map(|c| format!("{}?{}", show(&c.value), show(&c.condition)))
+                    .collect();
+                format!("⟨{}⟩", cases.join("|"))
+            }
         })
         .collect()
 }

@@ -28,6 +28,12 @@ fn show(row: &Row, path: &[Step], caret: Option<&Caret>) -> String {
             Node::Sub(_) => text.push_str(&format!("_{{{}}}", child(0))),
             Node::Sqrt(_) => text.push_str(&format!("√{{{}}}", child(0))),
             Node::Paren(_) => text.push_str(&format!("({})", child(0))),
+            Node::Cases(cases) => {
+                let cases: Vec<String> = (0..cases.len())
+                    .map(|i| format!("{}?{}", child(2 * i), child(2 * i + 1)))
+                    .collect();
+                text.push_str(&format!("⟨{}⟩", cases.join("; ")));
+            }
         }
     }
     if here.is_some_and(|c| c.offset == row.len()) {
@@ -447,7 +453,7 @@ enum Key {
 
 fn keys() -> impl Strategy<Value = Vec<Key>> {
     let key = prop_oneof![
-        4 => prop::sample::select(vec!['a', '1', '+', '*', '/', '^', '_', '√', '\\', 'p', 'i', '(', ')', ':', '=', ' ', '-'])
+        4 => prop::sample::select(vec!['a', '1', '+', '*', '/', '^', '_', '√', '\\', 'p', 'i', '(', ')', ':', '=', ' ', '-', '{', '}', ';', '<', 'f', 'o', 'r'])
             .prop_map(Key::Char),
         1 => any::<bool>().prop_map(Key::Left),
         1 => any::<bool>().prop_map(Key::Right),
