@@ -208,6 +208,34 @@ impl std::ops::Neg for Expr {
     }
 }
 
+/// What a formula of a plot draws ([`crate::plot`]): `u(t) for t in 0..20 ms`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Graph {
+    pub shape: Shape,
+    /// What the shape is drawn for, if it has a variable of its own.
+    pub each: Option<Loop>,
+}
+
+/// What a [`Graph`] draws for each value of its variable.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Shape {
+    /// A value over the variable, or a vector over its indexes.
+    Value(Expr),
+    /// `(x, y)`: a point, or for two vectors a point for each pair of elements.
+    Pair(Expr, Expr),
+    /// `0 -> Z_R -> Z`: arrows from each point to the next (at least two points).
+    Arrows(Vec<Point>),
+}
+
+/// An end of an arrow.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Point {
+    /// A number in the complex plane, or a vector of two real elements.
+    At(Expr),
+    /// `(x, y)`.
+    Pair(Expr, Expr),
+}
+
 /// How a value is shown: what follows the `=`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Form {

@@ -1,0 +1,382 @@
+//! Plots: their formulas' syntax, what those are sampled into, the axes' limits and ticks, and
+//! the lines a worksheet's file has for them.
+
+use mathgui_core::ast::{Expr, Graph, Loop, Point, Shape};
+use mathgui_core::parse::{parse, parse_graph};
+use mathgui_core::plot::{Axis, Curve, Drawing, Line, Name, Plot, Trace, Traced};
+use mathgui_core::worksheet::{Content, Region, Worksheet};
+use proptest::prelude::*;
+
+use crate::syntax::exprs;
+
+/// What a plot of `curves` below `definitions` shows, changed by `change`.
+fn traced_as(definitions: &[&str], curves: &[&str], change: impl Fn(&mut Plot)) -> Traced {
+    let mut plot = Plot::new(320.0, 200.0);
+    plot.curves = curves
+        .iter()
+        .map(|formula| Curve {
+            formula: (*formula).into(),
+            ..Curve::default()
+        })
+        .collect();
+    change(&mut plot);
+    let mut regions: Vec<Region> = definitions
+        .iter()
+        .enumerate()
+        .map(|(i, text)| Region {
+            x: 0.0,
+            y: i as f32,
+            content: Content::Math((*text).into()),
+        })
+        .collect();
+    regions.push(Region {
+        x: 0.0,
+        y: 1000.0,
+        content: Content::Plot(Box::new(plot)),
+    });
+    let worksheet = Worksheet {
+        regions,
+        ..Worksheet::default()
+    };
+    worksheet.evaluate().plots.remove(0).1
+}
+
+fn traced(curves: &[&str]) -> Traced {
+    traced_as(&[], curves, |_| {})
+}
+
+fn trace(traced: &Traced, index: usize) -> &Trace {
+    let trace = traced.traces[index].as_ref().expect("a formula");
+    trace.as_ref().unwrap_or_else(|e| panic!("{e}"))
+}
+
+fn lines(formula: &str) -> Vec<Vec<[f64; 2]>> {
+    match &trace(&traced(&[formula]), 0).drawing {
+        Drawing::Lines(lines) => lines.clone(),
+        other => panic!("{formula}: {other:?}"),
+    }
+}
+
+fn error(definitions: &[&str], formula: &str) -> String {
+    let traced = traced_as(definitions, &[formula], |_| {});
+    match &traced.traces[0] {
+        Some(Err(message)) => message.clone(),
+        other => panic!("{formula}: {other:?}"),
+    }
+}
+
+fn close(a: f64, b: f64) -> bool {
+    (a - b).abs() < 1e-6
+}
+
+#[test]
+fn reads_and_prints_curves_points_and_arrows() {
+    let printed = |text: &str| parse_graph(text).map(|graph| graph.to_string());
+    for (text, expected) in [
+        ("sin(t)  for t in 0..1", "sin(t) for t in 0..1"),
+        ("(a,b)", "(a, b)"),
+        ("(f(a, b))", "f(a, b)"),
+        ("(a + b)*2", "(a + b)*2"),
+        ("0->Z→Z + 1", "0 -> Z -> Z + 1"),
+        ("(1, 2) -> [3; 4]", "(1, 2) -> [3; 4]"),
+        ("0 -> z for z in Z", "0 -> z for z in Z"),
+    ] {
+        assert_eq!(printed(text), Ok(expected.into()), "{text}");
+    }
+    let message = |text: &str| parse_graph(text).expect_err(text).message;
+    assert!(message("a, b").contains("(x, y)"));
+    assert!(message("(3, 4) N").contains("(3 N, 4 N)"));
+    assert!(message("0 -> ").contains("missing after ->"));
+    assert!(message("x := 2").contains("define above"));
+    // Only in plots.
+    assert!(parse("0 -> 3 =").is_err());
+    assert!(parse("(1, 2) =").is_err());
+}
+
+#[test]
+fn a_curve_bends_where_the_function_does_and_ends_with_its_range() {
+    let lines = lines("sin(x) for x in 0..10");
+    let [line] = &lines[..] else {
+        panic!("{} pieces", lines.len());
+    };
+    assert_eq!((line[0][0], line[line.len() - 1][0]), (0.0, 10.0));
+    for pair in line.windows(2) {
+        let x = (pair[0][0] + pair[1][0]) / 2.0;
+        let y = (pair[0][1] + pair[1][1]) / 2.0;
+        // 0.5 points of 200, for values from -1 to 1.
+        assert!((x.sin() - y).abs() < 0.005, "at {x}");
+    }
+}
+
+#[test]
+fn a_jump_or_a_pole_breaks_a_curve() {
+    let steps = lines("floor(x) for x in 0..3.5");
+    assert_eq!(steps.len(), 4);
+    for (i, step) in steps.iter().enumerate() {
+        assert!(step.iter().all(|p| p[1] == i as f64), "{step:?}");
+    }
+    assert_eq!(lines("1/x for x in -5..5").len(), 2);
+    assert_eq!(lines("tan(x) for x in 0..10").len(), 4);
+    // A steep line is none.
+    assert_eq!(lines("atan(1000*x) for x in -1..1").len(), 1);
+    assert_eq!(lines("abs(x)^(1/3) for x in -1..1").len(), 1);
+}
+
+#[test]
+fn poles_do_not_flatten_the_rest_of_a_curve() {
+    let limits = |formula: &str| {
+        let traced = traced(&[formula]);
+        (traced.y.from, traced.y.to)
+    };
+    let (from, to) = limits("tan(x) for x in 0..10");
+    assert!((-20.0..-2.0).contains(&from) && (2.0..20.0).contains(&to));
+    let (from, _) = limits("ln(x) for x in 0..5");
+    assert!((-10.0..-3.0).contains(&from), "{from}");
+    // A narrow peak is no pole.
+    let (_, to) = limits("1/(1e-6 + (x - 0.3)^2) for x in 0..1");
+    assert!(to >= 1e6, "{to}");
+}
+
+#[test]
+fn a_curve_has_a_gap_where_it_has_no_real_value() {
+    let lines = lines("sqrt(x) for x in -1..4");
+    let [line] = &lines[..] else {
+        panic!("{} pieces", lines.len());
+    };
+    assert!(line[0][0].abs() < 1e-3, "{:?}", line[0]);
+    let traced = traced(&["sqrt(x) for x in -1..4"]);
+    assert_eq!((traced.x.from, traced.x.to), (-1.0, 4.0));
+    assert!(error(&[], "sqrt(x) for x in -4..-1").contains("abs(z)"));
+    assert!(error(&[], "1/0 for x in 0..1").contains("division by zero"));
+}
+
+#[test]
+fn a_step_or_a_vector_gives_points() {
+    let points = |definitions: &[&str], formula: &str| match &trace(
+        &traced_as(definitions, &[formula], |_| {}),
+        0,
+    )
+    .drawing
+    {
+        Drawing::Points(points) => points.clone(),
+        other => panic!("{formula}: {other:?}"),
+    };
+    let squares = [[1.0, 1.0], [2.0, 4.0], [3.0, 9.0]];
+    assert_eq!(points(&[], "n^2 for n in 1..3 step 1"), squares);
+    let v = ["v := [1; 4; 9]"];
+    assert_eq!(points(&v, "v"), squares);
+    assert_eq!(points(&v, "([1, 2, 3], v)"), squares);
+    assert_eq!(points(&[], "(1, 2)"), [[1.0, 2.0]]);
+    assert!(error(&v, "(v, [1; 2])").contains("as many"));
+}
+
+#[test]
+fn arrows_add_impedances() {
+    let definitions = ["R := 30 Ω", "Z_L := 40i Ω"];
+    let traced = traced_as(&definitions, &["0 -> R -> R + Z_L", "0 -> R + Z_L"], |_| {});
+    assert_eq!(
+        trace(&traced, 0).drawing,
+        Drawing::Arrows(vec![[[0.0, 0.0], [30.0, 0.0]], [[30.0, 0.0], [30.0, 40.0]]])
+    );
+    assert_eq!(
+        trace(&traced, 1).drawing,
+        Drawing::Arrows(vec![[[0.0, 0.0], [30.0, 40.0]]])
+    );
+    assert!(traced.equal);
+    assert_eq!(traced.x.name, Some(Name::Text("Re".into())));
+    assert_eq!(traced.y.unit.map(|u| u.to_string()), Some("Ω".into()));
+}
+
+#[test]
+fn arrows_take_vectors_pairs_and_a_for() {
+    let arrows = |definitions: &[&str], formula: &str| match &trace(
+        &traced_as(definitions, &[formula], |_| {}),
+        0,
+    )
+    .drawing
+    {
+        Drawing::Arrows(arrows) => arrows.clone(),
+        other => panic!("{formula}: {other:?}"),
+    };
+    let force = [[[0.0, 0.0], [3.0, 4.0]]];
+    assert_eq!(arrows(&["F := [3; 4] N"], "0 -> F"), force);
+    assert_eq!(arrows(&[], "0 -> (3 N, 4 N)"), force);
+    let phases = ["U := [1; 1i; -1]"];
+    assert_eq!(
+        arrows(&phases, "0 -> z for z in U"),
+        [
+            [[0.0, 0.0], [1.0, 0.0]],
+            [[0.0, 0.0], [0.0, 1.0]],
+            [[0.0, 0.0], [-1.0, 0.0]]
+        ]
+    );
+    // Whole steps, as elsewhere.
+    assert_eq!(arrows(&[], "0 -> n for n in 1..3").len(), 3);
+    assert!(error(&phases, "0 -> U").contains("for z in v"));
+    assert!(error(&["Z := [1i; 2]"], "0 -> Z").contains("for z in v"));
+}
+
+#[test]
+fn curves_of_a_plot_share_their_units() {
+    let traced = traced(&["x for x in 0..1 m", "x for x in 0..1 s"]);
+    assert!(matches!(&traced.traces[0], Some(Ok(_))));
+    let Some(Err(message)) = &traced.traces[1] else {
+        panic!("the second is drawn");
+    };
+    assert!(message.contains("in s, but the plot's in m"), "{message}");
+}
+
+#[test]
+fn an_axis_has_the_unit_its_range_is_written_in_or_the_one_chosen() {
+    let formula = ["(5 V/s)*t for t in 0..20 ms"];
+    let unit = |traced: &Traced| traced.x.unit.as_ref().map(ToString::to_string);
+    let automatic = traced_as(&[], &formula, |_| {});
+    assert_eq!(unit(&automatic), Some("ms".into()));
+    assert!(close(automatic.x.to, 20.0));
+    assert_eq!(automatic.x.name, Some(Name::Formula("t".into())));
+    let chosen = traced_as(&[], &formula, |plot| plot.x.unit = Some("µs".into()));
+    assert!(close(chosen.x.to, 20_000.0));
+    let wrong = traced_as(&[], &formula, |plot| plot.x.unit = Some("V".into()));
+    assert_eq!(unit(&wrong), Some("ms".into()));
+    assert_eq!(wrong.axis_errors.len(), 1);
+}
+
+#[test]
+fn limits_are_ticks_or_what_is_given() {
+    let formula = ["x^2 for x in 0..3"];
+    let labels = |traced: &Traced| -> Vec<String> {
+        let (ticks, _) = traced.y.ticks();
+        ticks.into_iter().map(|tick| tick.label).collect()
+    };
+    let automatic = traced_as(&["a := 4"], &formula, |_| {});
+    assert_eq!(labels(&automatic), ["0", "2", "4", "6", "8", "10"]);
+    let given = traced_as(&["a := 4"], &formula, |plot| plot.y.to = Some("2*a".into()));
+    assert_eq!((given.y.from, given.y.to), (0.0, 8.0));
+    // The y axis has what is seen of the curve.
+    let part = traced_as(&["a := 4"], &formula, |plot| plot.x.to = Some("1".into()));
+    assert_eq!((part.x.to, part.y.to), (1.0, 1.0));
+    let turned = traced_as(&["a := 4"], &formula, |plot| {
+        plot.y.from = Some("9".into());
+        plot.y.to = Some("a".into());
+    });
+    assert_eq!((turned.y.from, turned.y.to), (0.0, 10.0));
+    assert_eq!(turned.axis_errors.len(), 1);
+}
+
+#[test]
+fn a_logarithmic_axis_has_powers_of_ten() {
+    let bode = traced_as(&[], &["1/(1 + w) for w in 1..1e5"], |plot| {
+        plot.x.log = true;
+        plot.y.log = true;
+    });
+    let (ticks, _) = bode.x.ticks();
+    let at: Vec<f64> = ticks.iter().map(|tick| tick.at.round()).collect();
+    assert_eq!(at, [1.0, 10.0, 100.0, 1e3, 1e4, 1e5]);
+    assert!(close(bode.x.place(100.0), 0.4));
+    let zero = traced_as(&[], &["w for w in 0..1"], |plot| plot.x.log = true);
+    assert!(matches!(&zero.traces[0], Some(Err(e)) if e.contains("above 0")));
+}
+
+#[test]
+fn a_plot_sees_only_what_is_above_it() {
+    let text = "# mathgui 1\n@plot 0,10 100x100\ncurve a*x for x in 0..1\n@math 0,20\na := 2\n";
+    let worksheet = Worksheet::read(text).expect("a worksheet");
+    let results = worksheet.evaluate();
+    let expected = "a is defined only further down";
+    assert!(matches!(&results.plots[0].1.traces[0], Some(Err(e)) if e == expected));
+}
+
+#[test]
+fn a_file_says_only_what_is_not_automatic() {
+    let text = "# mathgui 1
+@plot 72,400 320x200
+curve 0 -> Z_R -> Z
+label parts
+curve 0 -> (
+style dashed 3
+curve
+x to 40 Ω
+x unit Ω
+y name Reactance
+y log
+equal off
+grid off
+";
+    let worksheet = Worksheet::read(text).expect("a worksheet");
+    let Content::Plot(plot) = &worksheet.regions[0].content else {
+        panic!("no plot");
+    };
+    assert_eq!(plot.curves[0].label.as_deref(), Some("parts"));
+    assert_eq!(
+        (plot.curves[1].line, plot.curves[1].color),
+        (Some(Line::Dashed), Some(3))
+    );
+    assert_eq!(plot.x.to.as_deref(), Some("40 Ω"));
+    assert_eq!(worksheet.write(), text);
+    for (wrong, message) in [
+        ("@plot 1,1\n", "size"),
+        ("@plot 1,1 10x10\nlabel a\n", "without a curve"),
+        ("@plot 1,1 10x10\nbar 1\n", "nothing a plot has"),
+        ("@plot 1,1 10x10\ncurve 1\nstyle 9\n", "no style"),
+        ("@plot 1,1 10x10\nx up\n", "about an axis"),
+    ] {
+        let error = Worksheet::read(&format!("# mathgui 1\n{wrong}")).expect_err(wrong);
+        assert!(error.message.contains(message), "{}", error.message);
+    }
+}
+
+/// Formulas of plots, their variable `t` or none.
+fn graphs() -> impl Strategy<Value = Graph> {
+    let point = prop_oneof![
+        exprs().prop_map(Point::At),
+        (exprs(), exprs()).prop_map(|(x, y)| Point::Pair(x, y)),
+    ];
+    let shape = prop_oneof![
+        exprs().prop_map(Shape::Value),
+        (exprs(), exprs()).prop_map(|(x, y)| Shape::Pair(x, y)),
+        prop::collection::vec(point, 2..4).prop_map(Shape::Arrows),
+    ];
+    let each = prop::option::of(exprs().prop_map(|values: Expr| Loop {
+        name: "t_1".into(),
+        values,
+    }));
+    (shape, each).prop_map(|(shape, each)| Graph { shape, each })
+}
+
+proptest! {
+    #[test]
+    fn printed_formulas_of_plots_read_as_the_same(graph in graphs()) {
+        let text = graph.to_string();
+        prop_assert_eq!(parse_graph(&text), Ok(graph), "{}", text);
+    }
+
+    #[test]
+    fn plots_are_written_and_read_back(
+        texts in prop::collection::vec("[a-z@#(][ -~]{0,12}[a-z)]", 4),
+        line in prop::option::of(prop::sample::select(Line::ALL.to_vec())),
+        color in prop::option::of(1u8..=8),
+        (log, equal, grid) in (any::<bool>(), any::<Option<bool>>(), any::<bool>()),
+    ) {
+        let [formula, label, limit, name] = &texts[..] else { unreachable!() };
+        let mut plot = Plot::new(320.0, 200.0);
+        plot.curves = vec![
+            Curve { formula: formula.clone(), label: Some(label.clone()), line, color },
+            Curve::default(),
+        ];
+        plot.y = Axis { from: Some(limit.clone()), name: Some(name.clone()), log, ..Axis::default() };
+        (plot.equal, plot.grid) = (equal, grid);
+        let region = Region { x: 8.0, y: 16.0, content: Content::Plot(Box::new(plot)) };
+        let worksheet = Worksheet { regions: vec![region], ..Worksheet::default() };
+        prop_assert_eq!(Worksheet::read(&worksheet.write()), Ok(worksheet));
+    }
+
+    /// The axes hold every curve that has no pole, and tracing never panics.
+    #[test]
+    fn any_formula_can_be_traced(graph in graphs(), log in any::<bool>()) {
+        let traced = traced_as(&["x := 2", "t_1 := 3"], &[&graph.to_string()], |plot| plot.y.log = log);
+        for scale in [&traced.x, &traced.y] {
+            prop_assert!(scale.from < scale.to, "{} {:?}", graph, scale);
+            prop_assert!(scale.ticks().0.len() < 50);
+        }
+    }
+}

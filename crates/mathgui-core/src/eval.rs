@@ -140,6 +140,16 @@ impl Scope {
         }
     }
 
+    /// What `expr` gives after the statements run so far, with a value for each of `names`.
+    pub(crate) fn value(&self, expr: &Expr, names: &[(&str, Value)]) -> Result<Value, EvalError> {
+        let context = Context {
+            before: self.definitions.len(),
+            params: names,
+            function: None,
+        };
+        self.eval(expr, context)
+    }
+
     fn define(&mut self, name: &str, definition: Definition) {
         let index = self.definitions.len();
         self.definitions.push(definition);
@@ -823,7 +833,7 @@ fn range(from: Scalar, to: Scalar, step: Option<Scalar>) -> Result<Value, EvalEr
 
 /// How far apart two values may be, relative to the larger, and still be equal: `0.1 + 0.2`
 /// and `0.3` differ only by rounding.
-const ROUNDING: f64 = 1e-12;
+pub(crate) const ROUNDING: f64 = 1e-12;
 
 /// Whether `left` and `right`, of one dimension, compare as `comparison` says.
 fn compare(comparison: Comparison, left: Scalar, right: Scalar) -> Result<bool, EvalError> {

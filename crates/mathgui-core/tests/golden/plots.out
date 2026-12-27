@@ -1,0 +1,52 @@
+U := 325 V
+u(t) := U*sin((2*π*50 Hz)*t)
+plot
+  u(t) for t in 0..20 ms  x: 0 to 20 ms, y: -325 to 325 V
+  axes  x: 0 to 20 ms, y: -400 to 400 V
+plot
+  1/x for x in -5..5  x: -5 to 5, y: -1.97619 to 1.92857
+  tan(x) for x in 0..10  x: 0 to 10, y: -5.66541 to 5.90123
+  floor(x) for x in 0..3.5  x: 0 to 3.5, y: 0 to 3
+  sqrt(x) for x in -1..4  x: -1 to 4, y: 0 to 2
+  ln(x) for x in 0..5  x: 0 to 5, y: -4.21871 to 1.60944
+  axes  x: -5 to 10, y: -10 to 10
+Z_R := 30 Ω
+Z_L := 1i*2*π*50 Hz*0.2 H
+plot
+  0 -> Z_R -> Z_R + Z_L  x: 0 to 30 Ω, y: 0 to 62.8319 Ω
+  0 -> Z_R + Z_L  x: 0 to 30 Ω, y: 0 to 62.8319 Ω
+  axes  x: 0 to 100 Ω, y: 0 to 80 Ω
+U_abc := [230∠0° V; 230∠-120° V; 230∠120° V]
+plot
+  0 -> U for U in U_abc  x: -115 to 230 V, y: -0.199186 to 0.199186 kV
+  axes  x: -200 to 300 V, y: -0.2 to 0.2 kV
+plot
+  (3 N, 4 N) -> [5; 1] N  x: 3 to 5 N, y: 1 to 4 N
+  5 m -> 0  error: its x values are in m, but the plot's in N
+  axes  x: 3 to 5 N, y: 1 to 4 N
+v := [1; 4; 9; 16]
+plot
+  v  x: 1 to 4, y: 1 to 16
+  (v, 2*v)  x: 1 to 16, y: 2 to 32
+  n^2 for n in 1..4 step 1  x: 1 to 4, y: 1 to 16
+  (cos(φ), sin(φ)) for φ in 0..2*π  x: -1 to 1, y: -1 to 1
+  axes  x: -5 to 20, y: -10 to 40
+plot
+  1/(1 + ω*1 ms) for ω in 1 Hz..100000 Hz  x: 1 to 100000 Hz, y: 0.00990099 to 0.999001
+  axes  x: 1 to 100000 Hz, y: 0.005 to 1
+plot
+  sqrt(x) for x in -4..-1  error: its values are complex: draw abs(z), arg(z) or Re(z), or the points (Re(z), Im(z))
+  w(x) for x in 0..1  error: w is defined only further down
+  x^2 for x in 0..1 m  x: 0 to 1 m, y: 0 to 1 m^2
+  x for x in 0..1  error: its x values are in no unit, but the plot's in m
+  5  error: a curve needs a variable, such as f(x) for x in 0..10
+  2 + 3i  error: a complex number is drawn as an arrow: 0 -> z
+  0 -> U_abc  error: an arrow's end is a number or a vector of 2, not a column vector of 3; for an arrow to each number of a vector, write 0 -> z for z in v
+  x = 2  error: a plot's formula is an expression, such as f(x) for x in 0..10; define above the plot (column 3)
+  x for x in 3..1  error: the range is empty: it ends before it begins
+  [x; x] for x in 0..1  error: a curve needs a number for each x, not a column vector of 2
+  axes  x: 0 to 1 m, y: 0 to 1 m^2
+  axes  error: x: a limit is in s, but the values in m
+  axes  error: y unit: the values are in m^2, which can't be shown in V
+  axes  error: y: a limit is in no unit, but the values in m^2
+w(x) := x

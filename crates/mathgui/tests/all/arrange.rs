@@ -16,14 +16,18 @@ use crate::ui::{
 
 /// A window with a formula at each of the places, none selected.
 pub fn window_with(formulas: &[(f32, f32, &str)]) -> Harness<'static, App> {
-    let mut harness = window_in(FormulaMode::Graphical);
     let regions: Vec<Region> = formulas.iter().map(|&(x, y, t)| math(x, y, t)).collect();
-    let dir = crate::ui::scratch(&format!("arrange-{:?}", std::thread::current().id()));
-    let path = dir.join("sheet.mgw");
-    let worksheet = Worksheet {
+    window_of(&Worksheet {
         regions,
         ..Worksheet::default()
-    };
+    })
+}
+
+/// A window with `worksheet` opened from a file.
+fn window_of(worksheet: &Worksheet) -> Harness<'static, App> {
+    let mut harness = window_in(FormulaMode::Graphical);
+    let dir = crate::ui::scratch(&format!("arrange-{:?}", std::thread::current().id()));
+    let path = dir.join("sheet.mgw");
     std::fs::write(&path, worksheet.write()).expect("written");
     harness.state_mut().open(&path);
     let _ = std::fs::remove_dir_all(dir);
@@ -434,4 +438,21 @@ pub fn right_click(harness: &mut Harness<'_, App>, at: Pos2) {
         harness.step();
     }
     harness.run_steps(2);
+}
+
+#[test]
+fn a_plot_is_selected_moved_and_kept_as_it_is() {
+    let text = "# mathgui 1\n@plot 72,96 320x200\ncurve x^2 for x in 0..3\ny log\n";
+    let worksheet = Worksheet::read(text).expect("a worksheet");
+    let mut harness = window_of(&worksheet);
+    let at = center(&harness, 0);
+    click(&mut harness, at);
+    assert_eq!(selected(&harness), [0]);
+    // It has no text to edit.
+    press(&mut harness, Key::Enter);
+    press(&mut harness, Key::ArrowDown);
+    assert_eq!(places(&harness), [(72.0, 104.0)]);
+    assert_eq!(regions(&harness)[0].content, worksheet.regions[0].content);
+    press_command(&mut harness, command(), Key::Z);
+    assert_eq!(harness.state().sheet().worksheet().write(), text);
 }

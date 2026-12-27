@@ -192,10 +192,7 @@ impl Sheet {
             self.select_next(next);
         } else if edit {
             if let [index] = self.selected()[..]
-                && !matches!(
-                    self.state.worksheet.regions[index].content,
-                    Content::Picture(_)
-                )
+                && self.state.worksheet.regions[index].content.size().is_none()
             {
                 self.clicked = Some((self.state.ids[index], None));
             }
@@ -319,7 +316,7 @@ impl Sheet {
                     top: rect.top(),
                     right: rect.right(),
                     bottom: rect.bottom(),
-                    baseline: (!matches!(content, Content::Picture(_))).then_some(at.y),
+                    baseline: content.size().is_none().then_some(at.y),
                 })
             })
             .collect();
@@ -476,7 +473,7 @@ fn tint(active: Color32) -> Color32 {
 /// for its line to be on the page.
 pub(super) fn top(content: &Content) -> f32 {
     match content {
-        Content::Picture(_) => 0.0,
+        Content::Picture(_) | Content::Plot(_) => 0.0,
         Content::Math(_) | Content::Text(_) => 2.0 * GRID,
     }
 }

@@ -10,6 +10,7 @@ mod matrices;
 mod pages;
 mod parts;
 mod piecewise;
+mod plots;
 mod ranges;
 mod rows;
 mod space;

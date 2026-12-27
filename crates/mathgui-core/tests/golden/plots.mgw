@@ -1,0 +1,61 @@
+# mathgui 1
+@math 72,72
+U := 325 V
+@math 72,96
+u(t) := U*sin(2*π*(50 Hz)*t)
+@plot 72,100 320x200
+curve u(t) for t in 0..20 ms
+@plot 72,320 320x200
+curve 1/x for x in -5..5
+curve tan(x) for x in 0..10
+curve floor(x) for x in 0..3.5
+curve sqrt(x) for x in -1..4
+curve ln(x) for x in 0..5
+@math 72,530
+Z_R := 30 Ω
+@math 72,550
+Z_L := 1i*2*π*50 Hz*0.2 H
+@plot 72,560 320x200
+curve 0 -> Z_R -> Z_R + Z_L
+label parts
+curve 0 → Z_R + Z_L
+label $Z$
+style dashed 3
+x to 100 Ω
+@math 72,770
+U_abc := [230∠0° V; 230∠-120° V; 230∠120° V]
+@plot 72,780 320x200
+curve 0->U for U in U_abc
+y unit kV
+@plot 72,990 320x200
+curve (3 N, 4 N) -> [5; 1] N
+curve 5 m -> 0
+@math 72,1200
+v := [1; 4; 9; 16]
+@plot 72,1210 320x200
+curve v
+curve (v, 2*v)
+curve n^2 for n in 1..4 step 1
+curve (cos(φ), sin(φ)) for φ in 0..2*π
+@plot 72,1420 320x200
+curve 1/(1 + ω*1 ms) for ω in 1 Hz..1e5 Hz
+x log
+y log
+@plot 72,1640 320x200
+curve sqrt(x) for x in -4..-1
+curve w(x) for x in 0..1
+curve x^2 for x in 0..1 m
+curve x for x in 0..1
+curve 5
+curve 2 + 3i
+curve 0 -> U_abc
+curve x = 2
+curve
+curve x for x in 3..1
+curve [x; x] for x in 0..1
+x from 2 s
+y from 3
+y to 1
+y unit V
+@math 72,1900
+w(x) := x

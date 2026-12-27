@@ -1,13 +1,14 @@
-//! A worksheet: math, text and picture regions at places on the page, its file format, and
+//! A worksheet: math, text, picture and plot regions at places on the page, its file format, and
 //! its evaluation, top to bottom, then left to right.
 //!
 //! The file is UTF-8 text: a first line `# mathgui 1`, then `@page letter` where the pages
 //! aren't A4, `@break 2` for each page (from 1) that begins after a page break and
 //! `@footer center {page} / {pages}` for each text of the header and the footer (at the left,
 //! in the center or at the right; see [`crate::headers`]), then each region as a line
-//! `@math x,y`, `@text x,y` or `@picture x,y WxH format` (its place and a picture's size in
-//! points) followed by its content. A math region holds one line in text mode's syntax; a
-//! text region any number; a picture its file's bytes in Base64, 76 characters a line. A
+//! `@math x,y`, `@text x,y`, `@picture x,y WxH format` or `@plot x,y WxH` (its place and a
+//! picture's or plot's size in points) followed by its content. A math region holds one line in text mode's syntax; a
+//! text region any number; a picture its file's bytes in Base64, 76 characters a line; a
+//! plot what it draws and how, a line for each thing (see [`crate::plot`]). A
 //! content line that begins with `@` is written with another `@` before it.
 //!
 //! ```text
@@ -32,7 +33,8 @@ use crate::eval::{EvalError, Scope};
 use crate::headers::{Edge, Side, Slot};
 use crate::pages::{LAST_PAGE, PageSize};
 use crate::parse::parse;
-use crate::value::{Value, format, format_as};
+use crate::plot::{Extent, Plot, Scale, Traced};
+use crate::value::{Value, format, format_as, format_real};
 
 const HEADER: &str = "# mathgui 1";
 
@@ -48,7 +50,7 @@ pub struct Worksheet {
 }
 
 /// A region: its place on the page, in points, and what it holds. A formula's or text's
-/// place is where its (first) baseline begins; a picture's is its left top corner.
+/// place is where its (first) baseline begins; a picture's or plot's is its left top corner.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Region {
     pub x: f32,
@@ -62,6 +64,19 @@ pub enum Content {
     Math(String),
     Text(String),
     Picture(Picture),
+    Plot(Box<Plot>),
+}
+
+impl Content {
+    /// The size on the page, in points, of what is a box placed by its left top corner: a
+    /// picture or a plot. A formula's and a text's is that of what they are laid out as.
+    pub fn size(&self) -> Option<(f32, f32)> {
+        match self {
+            Content::Math(_) | Content::Text(_) => None,
+            Content::Picture(picture) => Some((picture.width, picture.height)),
+            Content::Plot(plot) => Some((plot.width, plot.height)),
+        }
+    }
 }
 
 /// A picture: its file's bytes, unchanged, and its size on the page in points.
@@ -120,6 +135,15 @@ impl Format {
 pub struct FileError {
     pub line: usize,
     pub message: String,
+}
+
+/// What the regions of a worksheet gave.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Results {
+    /// Of the math regions that aren't empty, in the order they are evaluated.
+    pub outcomes: Vec<Outcome>,
+    /// Of the plots, by the region's index in [`Worksheet::regions`], in the same order.
+    pub plots: Vec<(usize, Traced)>,
 }
 
 /// What a math region gave: its statement, or none where it doesn't parse; its value if it
@@ -277,6 +301,13 @@ impl Worksheet {
                     }
                     continue;
                 }
+                Content::Plot(plot) => {
+                    let (w, h) = (plot.width, plot.height);
+                    let _ = writeln!(text, "@plot {x},{y} {w}x{h}");
+                    // Each line begins with a word, never with `@`.
+                    text.push_str(&plot.lines());
+                    continue;
+                }
             };
             for line in content.lines() {
                 if line.starts_with('@') {
@@ -300,64 +331,82 @@ impl Worksheet {
         order
     }
 
-    /// Evaluates the math regions in [`Worksheet::order`], each after the definitions
-    /// before it; empty ones are left out.
-    pub fn evaluate(&self) -> Vec<Outcome> {
-        let parsed: Vec<(usize, &str, Result<Statement, String>)> = self
-            .order()
-            .into_iter()
-            .filter_map(|region| match &self.regions[region].content {
+    /// Evaluates the math regions and plots in [`Worksheet::order`], each after the
+    /// definitions before it; empty formulas are left out.
+    pub fn evaluate(&self) -> Results {
+        let order = self.order();
+        // Of the formulas that aren't empty, the statement, or why there is none.
+        let parsed: Vec<Option<Result<Statement, String>>> = order
+            .iter()
+            .map(|&region| match &self.regions[region].content {
                 Content::Math(text) if !text.trim().is_empty() => {
-                    let statement = parse(text).map_err(|error| {
+                    Some(parse(text).map_err(|error| {
                         let column = text[..error.span.start].chars().count() + 1;
                         format!("{error} (column {column})")
-                    });
-                    Some((region, text.as_str(), statement))
+                    }))
                 }
                 _ => None,
             })
             .collect();
         let defined_after = |at: usize, name: &str| {
-            parsed[at + 1..].iter().any(|(.., statement)| {
-                matches!(statement, Ok(Statement::Define { name: n, .. }) if n == name)
+            parsed[at + 1..].iter().any(|statement| {
+                matches!(statement, Some(Ok(Statement::Define { name: n, .. })) if n == name)
             })
         };
+        let explain = |at: usize, error: EvalError| match error {
+            EvalError::Undefined(name) if defined_after(at, &name) => {
+                format!("{name} is defined only further down")
+            }
+            error => error.to_string(),
+        };
         let mut scope = Scope::new();
-        parsed
-            .iter()
-            .enumerate()
-            .map(|(at, (region, _, statement))| match statement {
-                Ok(statement) => Outcome {
-                    region: *region,
-                    statement: Some(statement.clone()),
-                    result: scope.run(statement).map_err(|error| match error {
-                        EvalError::Undefined(name) if defined_after(at, &name) => {
-                            format!("{name} is defined only further down")
-                        }
-                        error => error.to_string(),
-                    }),
-                },
-                Err(message) => Outcome {
-                    region: *region,
-                    statement: None,
-                    result: Err(message.clone()),
-                },
-            })
-            .collect()
+        let mut results = Results::default();
+        for (at, (&region, statement)) in order.iter().zip(&parsed).enumerate() {
+            if let Content::Plot(plot) = &self.regions[region].content {
+                let traced = plot.trace(&scope, |error| explain(at, error));
+                results.plots.push((region, traced));
+            }
+            let (statement, result) = match statement {
+                None => continue,
+                Some(Ok(statement)) => (
+                    Some(statement.clone()),
+                    scope.run(statement).map_err(|error| explain(at, error)),
+                ),
+                Some(Err(message)) => (None, Err(message.clone())),
+            };
+            results.outcomes.push(Outcome {
+                region,
+                statement,
+                result,
+            });
+        }
+        results
     }
 
     /// What `mathgui eval` prints: a line per math region in the order they are
     /// evaluated, the statement as text mode prints it and its value, in its display unit
     /// if it has one (`f(2) = 5`, `v = 3.6 km/h`), or the text as written and why it fails
-    /// (`x := 1/0  error: division by zero`).
+    /// (`x := 1/0  error: division by zero`). A plot has a line, `plot`, one for each of its
+    /// curves with how much of the axes it takes, and one with the axes' limits.
     pub fn report(&self) -> String {
         let mut report = String::new();
-        for outcome in self.evaluate() {
+        let results = self.evaluate();
+        let mut outcomes = results.outcomes.iter().peekable();
+        let mut plots = results.plots.iter().peekable();
+        for region in self.order() {
+            if let Some((_, traced)) = plots.next_if(|(index, _)| *index == region)
+                && let Content::Plot(plot) = &self.regions[region].content
+            {
+                report_plot(&mut report, plot, traced);
+            }
+            let Some(outcome) = outcomes.next_if(|outcome| outcome.region == region) else {
+                continue;
+            };
             let written = match &outcome.statement {
                 Some(statement) => statement.to_string(),
                 None => match &self.regions[outcome.region].content {
                     Content::Math(text) | Content::Text(text) => text.trim().to_owned(),
-                    Content::Picture(_) => String::new(),
+                    Content::Picture(_) | Content::Plot(_) => String::new(),
                 },
             };
             let _ = match (&outcome.statement, &outcome.result) {
@@ -379,6 +428,45 @@ impl Worksheet {
     }
 }
 
+/// Adds the lines of `plot`, which gave `traced`, to `report`.
+fn report_plot(report: &mut String, plot: &Plot, traced: &Traced) {
+    // Writing to a String can't fail.
+    let _ = writeln!(report, "plot");
+    let span = |scale: &Scale, from: f64, to: f64| {
+        let unit = scale
+            .unit
+            .as_ref()
+            .map_or(String::new(), |unit| format!(" {unit}"));
+        format!("{} to {}{unit}", format_real(from), format_real(to))
+    };
+    let shown = |scale: &Scale, e: Extent| span(scale, scale.shown(e.from), scale.shown(e.to));
+    for (curve, trace) in plot.curves.iter().zip(&traced.traces) {
+        let _ = match trace {
+            None => continue,
+            Some(Ok(trace)) => writeln!(
+                report,
+                "  {}  x: {}, y: {}",
+                trace.graph,
+                shown(&traced.x, trace.x),
+                shown(&traced.y, trace.y)
+            ),
+            Some(Err(message)) => {
+                writeln!(report, "  {}  error: {message}", curve.formula.trim())
+            }
+        };
+    }
+    let (x, y) = (&traced.x, &traced.y);
+    let _ = writeln!(
+        report,
+        "  axes  x: {}, y: {}",
+        span(x, x.from, x.to),
+        span(y, y.from, y.to)
+    );
+    for message in &traced.axis_errors {
+        let _ = writeln!(report, "  axes  error: {message}");
+    }
+}
+
 impl Outcome {
     /// The value as the region shows it after its formula, in the unit and form the
     /// statement asks for (`3.6 km/h`, `5∠30°`); none for a definition, an expression or an error.
@@ -394,7 +482,8 @@ impl Outcome {
 /// How many Base64 characters a line of a picture's data holds.
 const BASE64_LINE: usize = 76;
 
-/// What a region header says a region is: a picture with its size and format.
+/// What a region header says a region is: a picture with its size and format, a plot with its
+/// size.
 #[derive(Clone, Copy, Debug)]
 enum Kind {
     Math,
@@ -403,6 +492,10 @@ enum Kind {
         width: f32,
         height: f32,
         format: Format,
+    },
+    Plot {
+        width: f32,
+        height: f32,
     },
 }
 
@@ -416,16 +509,20 @@ fn header(line: &str) -> Result<(Kind, f32, f32), String> {
         .split_once(',')
         .and_then(|(x, y)| Some((coordinate(x)?, coordinate(y)?)))
         .ok_or_else(|| format!("{place} is not a place, x,y"))?;
+    let mut size = |what: &str| {
+        let size = words
+            .next()
+            .ok_or_else(|| format!("a {what} without its size, WxH"))?;
+        let length = |text: &str| coordinate(text).filter(|&v| v > 0.0);
+        size.split_once('x')
+            .and_then(|(w, h)| Some((length(w)?, length(h)?)))
+            .ok_or_else(|| format!("{size} is not a size, WxH"))
+    };
     let kind = match kind {
         "@math" => Kind::Math,
         "@text" => Kind::Text,
         "@picture" => {
-            let size = words.next().ok_or("a picture without its size, WxH")?;
-            let length = |text: &str| coordinate(text).filter(|&v| v > 0.0);
-            let (width, height) = size
-                .split_once('x')
-                .and_then(|(w, h)| Some((length(w)?, length(h)?)))
-                .ok_or_else(|| format!("{size} is not a size, WxH"))?;
+            let (width, height) = size("picture")?;
             let name = words.next().ok_or("a picture without its format")?;
             let format = Format::from_name(name)
                 .ok_or_else(|| format!("{name} is not a picture format (png, jpeg or svg)"))?;
@@ -434,6 +531,10 @@ fn header(line: &str) -> Result<(Kind, f32, f32), String> {
                 height,
                 format,
             }
+        }
+        "@plot" => {
+            let (width, height) = size("plot")?;
+            Kind::Plot { width, height }
         }
         other => return Err(format!("{other} is not a kind of region")),
     };
@@ -454,7 +555,7 @@ struct Reading<'a> {
 
 impl Reading<'_> {
     /// The region read: a math region's one line, a text region's lines without the
-    /// empty ones at its end, or a picture's data.
+    /// empty ones at its end, a picture's data, or what a plot draws.
     fn finish(self) -> Result<Region, FileError> {
         let error = |message: &str| FileError {
             line: self.line,
@@ -495,6 +596,13 @@ impl Reading<'_> {
                     format,
                     data: data.into(),
                 })
+            }
+            Kind::Plot { width, height } => {
+                let mut plot = Plot::new(width, height);
+                for line in self.lines {
+                    plot.read_line(line).map_err(|e| error(&e))?;
+                }
+                Content::Plot(Box::new(plot))
             }
         };
         Ok(Region {

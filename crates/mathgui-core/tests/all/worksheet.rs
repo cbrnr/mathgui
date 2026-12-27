@@ -58,9 +58,9 @@ fn says_why_a_file_is_not_a_worksheet() {
         ),
         ("# mathgui 1\nx := 1\n", 2, "text outside a region"),
         (
-            "# mathgui 1\n@plot 1,2\n",
+            "# mathgui 1\n@chart 1,2\n",
             2,
-            "@plot is not a kind of region",
+            "@chart is not a kind of region",
         ),
         ("# mathgui 1\n@math\n", 2, "a region without its place, x,y"),
         ("# mathgui 1\n@math 1;2\n", 2, "1;2 is not a place, x,y"),

@@ -38,6 +38,8 @@ impl Sheet {
             let at = pos2(region.x, region.y);
             let page = worksheet.page_of(region.y);
             placed.push(match &region.content {
+                // Not drawn yet.
+                Content::Plot(_) => continue,
                 Content::Picture(picture) => Placed {
                     page,
                     rect: Rect::from_min_size(at, vec2(picture.width, picture.height)),

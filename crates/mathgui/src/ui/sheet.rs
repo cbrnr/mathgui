@@ -554,7 +554,7 @@ impl Sheet {
             Some(Content::Math(_)) => Target::FormulaText,
             Some(Content::Text(_)) => Target::Text,
             None if self.point.is_some() => Target::Point,
-            Some(Content::Picture(_)) | None => Target::None,
+            Some(Content::Picture(_) | Content::Plot(_)) | None => Target::None,
         }
     }
 
@@ -1091,6 +1091,9 @@ impl Sheet {
         if let Content::Picture(_) = self.state.worksheet.regions[index].content {
             self.picture_region(ui, index, colors);
             None
+        } else if let Content::Plot(_) = self.state.worksheet.regions[index].content {
+            self.plot_region(ui, index, colors);
+            None
         } else if editing && self.editor.is_some() {
             self.graphical_region(ui, index, colors);
             None
@@ -1136,7 +1139,9 @@ impl Sheet {
                 Typeset::math(&self.fonts, &self.rows_for(id, text), shown, self.imaginary)
             }
             Content::Text(text) => Typeset::text(&self.fonts, text, self.imaginary),
-            Content::Picture(_) => Typeset::text(&self.fonts, "", self.imaginary),
+            Content::Picture(_) | Content::Plot(_) => {
+                Typeset::text(&self.fonts, "", self.imaginary)
+            }
         }
     }
 
@@ -1593,6 +1598,40 @@ impl Sheet {
         self.scale(&corner, id, index);
     }
 
+    /// Plot `index`, so far as an empty box. A click selects it; a drag moves it.
+    fn plot_region(&mut self, ui: &mut Ui, index: usize, colors: &Colors) {
+        let id = self.state.ids[index];
+        let region = &self.state.worksheet.regions[index];
+        let Some((width, height)) = region.content.size() else {
+            return;
+        };
+        let at = self.on_screen(pos2(region.x, region.y));
+        let rect = Rect::from_min_size(at, vec2(width, height) * self.zoom);
+        self.drawn.push(self.drawn_at(index, rect, rect));
+        let handle = ui.interact(
+            rect.expand(EDGE * self.zoom),
+            Id::unique(("mathgui region", id)),
+            Sense::click_and_drag(),
+        );
+        handle.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, "Plot"));
+        let selected = self.is_selected(id);
+        if handle.hovered() || handle.dragged() {
+            ui.ctx().set_cursor_icon(CursorIcon::Move);
+        }
+        let color = if selected {
+            colors.active
+        } else {
+            colors.hover
+        };
+        ui.painter()
+            .rect_stroke(rect, 0.0, Stroke::new(1.0, color), StrokeKind::Outside);
+        self.right_click(id, &[&handle]);
+        if handle.clicked() || handle.drag_started() && !selected {
+            self.select_clicked(id, ui.input(|i| i.modifiers.shift));
+        }
+        self.drag(&handle, id);
+    }
+
     /// Scales picture `index` (`id`) with a drag of its `corner`, keeping its proportions:
     /// the larger of the two scales the pointer asks for wins. Undo takes the whole drag
     /// back.
@@ -1908,7 +1947,7 @@ impl Sheet {
             return;
         };
         let region = &self.state.worksheet.regions[index];
-        if matches!(region.content, Content::Picture(_)) || !text(region).trim().is_empty() {
+        if region.content.size().is_some() || !text(region).trim().is_empty() {
             return;
         }
         self.change(Some(group), |state| {
@@ -2252,11 +2291,11 @@ fn editor_id(id: u64) -> Id {
     Id::unique(("mathgui editor", id))
 }
 
-/// A region's text, a formula's or a text region's; none for a picture.
+/// A region's text, a formula's or a text region's; none for a picture or a plot.
 fn text(region: &Region) -> &str {
     match &region.content {
         Content::Math(text) | Content::Text(text) => text,
-        Content::Picture(_) => "",
+        Content::Picture(_) | Content::Plot(_) => "",
     }
 }
 

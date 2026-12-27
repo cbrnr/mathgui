@@ -5,7 +5,7 @@
 
 use std::fmt::{self, Display, Formatter, Write as _};
 
-use crate::ast::{Condition, Expr, Form, Index, Op, Statement, Unit};
+use crate::ast::{Condition, Expr, Form, Graph, Index, Op, Point, Shape, Statement, Unit};
 use crate::commands::ANGLE;
 use crate::units;
 
@@ -256,6 +256,30 @@ impl Display for Statement {
                 write_shown(f, form)
             }
             Statement::Expr(expr) => write!(f, "{expr}"),
+        }
+    }
+}
+
+impl Display for Graph {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        match &self.shape {
+            Shape::Value(value) => write!(f, "{value}")?,
+            Shape::Pair(x, y) => write!(f, "({x}, {y})")?,
+            Shape::Arrows(points) => {
+                for (i, point) in points.iter().enumerate() {
+                    if i > 0 {
+                        f.write_str(" -> ")?;
+                    }
+                    match point {
+                        Point::At(value) => write!(f, "{value}")?,
+                        Point::Pair(x, y) => write!(f, "({x}, {y})")?,
+                    }
+                }
+            }
+        }
+        match &self.each {
+            Some(each) => write!(f, " for {} in {}", each.name, each.values),
+            None => Ok(()),
         }
     }
 }

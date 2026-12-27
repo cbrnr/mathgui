@@ -42,14 +42,19 @@
 //!   `product(…)` multiplies it; without `for` they are functions of a vector. `∈` is read
 //!   as `in`.
 //! - `A⊤` is read as `transpose(A)`, `⊙` as `.*` and `⊘` as `./`.
+//! - A plot's formulas ([`parse_graph`]) have points `(x, y)` and arrows `a -> b` (`→` is
+//!   read too) besides, and a `for` without brackets: `u(t) for t in 0..20 ms`.
 //! - `·` and `×` are read as `*`, `÷` as `/`, `−` as `-`, `≔` as `:=`.
 
 use std::fmt;
 use std::ops::Range;
 
-use crate::ast::{Big, Case, Comparison, Condition, Expr, Form, Index, Loop, Op, Statement, Unit};
+use crate::ast::{
+    Big, Case, Comparison, Condition, Expr, Form, Graph, Index, Loop, Op, Point, Shape, Statement,
+    Unit,
+};
 use crate::builtins;
-use crate::commands::{ANGLE, EACH_OVER, EACH_TIMES, ELEMENT_OF, RANGE, TRANSPOSE, command};
+use crate::commands::{ANGLE, ARROW, EACH_OVER, EACH_TIMES, ELEMENT_OF, RANGE, TRANSPOSE, command};
 use crate::units;
 
 /// Why text doesn't parse, and where: `span` is a range of bytes in the text.
@@ -142,6 +147,47 @@ pub fn parse_expr(text: &str) -> Result<Expr, ParseError> {
     Ok(expr)
 }
 
+/// Reads a plot's formula: `f(x) for x in 0..10`, `(U, I)`, `0 -> Z_R -> Z`.
+pub fn parse_graph(text: &str) -> Result<Graph, ParseError> {
+    let mut parser = Parser::new(text)?;
+    if parser.peek() == &Token::End {
+        return Err(parser.error("the formula is empty"));
+    }
+    // The variable is known before what uses it is read.
+    parser.params = parser.loop_names();
+    let first = parser.point()?;
+    let shape = if parser.peek() == &Token::Arrow {
+        let mut points = vec![first];
+        while parser.peek() == &Token::Arrow {
+            parser.next();
+            points.push(parser.point()?);
+        }
+        Shape::Arrows(points)
+    } else {
+        match first {
+            Point::At(value) => Shape::Value(value),
+            Point::Pair(x, y) => Shape::Pair(x, y),
+        }
+    };
+    let each = match parser.peek() {
+        Token::For => Some(parser.one_loop()?),
+        _ => None,
+    };
+    match parser.peek() {
+        Token::End => Ok(Graph { shape, each }),
+        Token::For => Err(parser.error("a plot's formula has one for")),
+        Token::Comma => Err(parser.error("a point is written in parentheses: (x, y)")),
+        Token::Equals | Token::Define => Err(parser.error(
+            "a plot's formula is an expression, such as f(x) for x in 0..10; define above the plot",
+        )),
+        Token::Arrow => Err(parser.error("for comes last, after the arrows")),
+        _ => Err(match parser.end() {
+            Err(error) => error,
+            Ok(()) => parser.error("the formula goes on"),
+        }),
+    }
+}
+
 /// Reads a unit: `km/h`, `kg*m/s^2`, `°C`.
 pub fn parse_unit(text: &str) -> Result<Unit, ParseError> {
     let mut parser = Parser::new(text)?;
@@ -199,6 +245,8 @@ enum Token {
     Semicolon,
     /// `..`, between the ends of a range.
     Range,
+    /// `->`, between the ends of an arrow.
+    Arrow,
     For,
     If,
     Otherwise,
@@ -260,6 +308,7 @@ impl fmt::Display for Token {
             Token::CloseBrace => "}",
             Token::Semicolon => ";",
             Token::Range => "..",
+            Token::Arrow => "->",
             Token::For => "for",
             Token::If => "if",
             Token::Otherwise => "otherwise",
@@ -279,12 +328,14 @@ fn tokens(text: &str) -> Result<Vec<(Token, Range<usize>)>, ParseError> {
     while let Some((start, c)) = chars.next() {
         let single = match c {
             '+' => Some(Token::Plus),
+            '-' if chars.next_if(|&(_, c)| c == '>').is_some() => Some(Token::Arrow),
             '-' | '\u{2212}' => Some(Token::Minus),
             '*' | '\u{00B7}' | '\u{22C5}' | '\u{00D7}' => Some(Token::Star),
             '/' | '\u{00F7}' => Some(Token::Slash),
             '^' => Some(Token::Caret),
             ANGLE | '@' => Some(Token::Angle),
             RANGE => Some(Token::Range),
+            ARROW => Some(Token::Arrow),
             ELEMENT_OF => Some(Token::Name("in".into())),
             EACH_TIMES => Some(Token::EachStar),
             EACH_OVER => Some(Token::EachSlash),
@@ -605,6 +656,7 @@ impl Parser {
                 Err(self
                     .error("for belongs in brackets, after a single element: [t^2 for t in 0..10]"))
             }
+            Token::Arrow => Err(self.error("an arrow is a plot's, not a formula's")),
             Token::Semicolon => {
                 Err(self.error("; belongs in a matrix, such as [1; 2], or a piecewise definition"))
             }
@@ -626,6 +678,62 @@ impl Parser {
             }
             token => Err(self.error(format!("{token} has no meaning here"))),
         }
+    }
+
+    /// A point of a plot: a pair, or what an expression gives.
+    fn point(&mut self) -> Result<Point, ParseError> {
+        if !self.pair_follows() {
+            return Ok(Point::At(match self.last_token() {
+                Some(after) => {
+                    let at = self.span().start;
+                    let value = self.prefix_after(&after, 0)?;
+                    self.with(value, at, 0)?
+                }
+                None => self.expr(0)?,
+            }));
+        }
+        self.next();
+        let x = self.expr(0)?;
+        let comma = self.next();
+        let at = self.span().start;
+        let y = self.prefix_after(&comma, 0)?;
+        let y = self.with(y, at, 0)?;
+        if self.peek() == &Token::Comma {
+            return Err(self.error("a point has an x and a y, no more"));
+        }
+        self.close()?;
+        match self.peek() {
+            Token::Arrow | Token::For | Token::End => Ok(Point::Pair(x, y)),
+            Token::Name(name) if units::is_unit(name) => Err(self.error(format!(
+                "each part of a point has its own unit: (3 {name}, 4 {name})"
+            ))),
+            _ => Err(self.error("nothing can be done with a point but draw it")),
+        }
+    }
+
+    /// The token before the next one.
+    fn last_token(&self) -> Option<Token> {
+        Some(self.tokens[self.at.checked_sub(1)?].0.clone())
+    }
+
+    /// Whether what comes next is a pair: parentheses with a comma that is in no others.
+    fn pair_follows(&self) -> bool {
+        if self.peek() != &Token::Open {
+            return false;
+        }
+        let mut depth = 0;
+        for (token, _) in &self.tokens[self.at..] {
+            match token {
+                Token::Open | Token::EachOpen | Token::OpenBracket | Token::OpenBrace => depth += 1,
+                Token::Close | Token::CloseBracket | Token::CloseBrace => depth -= 1,
+                Token::Comma if depth == 1 => return true,
+                _ => {}
+            }
+            if depth == 0 {
+                return false;
+            }
+        }
+        false
     }
 
     /// Counts one more level of nesting, refused past [`MAX_DEPTH`]; the caller counts it

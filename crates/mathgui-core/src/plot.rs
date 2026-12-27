@@ -1,0 +1,250 @@
+//! A plot: curves, points and arrows on one pair of axes. What it draws are formulas, which
+//! see the definitions above it ([`crate::ast::Graph`], read by [`crate::parse::parse_graph`]):
+//!
+//! - `u(t) for t in 0..20 ms`, a curve: without a step a range is continuous here. With a
+//!   step, or through a vector, there is a point for each value.
+//! - `(x, y)`, a point, of two vectors a point for each pair of elements; with a `for` a
+//!   curve through the points.
+//! - `v`, a vector over its indexes.
+//! - `0 -> Z_R -> Z`, arrows between points: numbers in the complex plane, pairs, or vectors
+//!   of two real elements.
+//!
+//! [`Plot::trace`] samples them into lines, points and arrows in SI units, and finds the axes'
+//! limits. In a worksheet's file each thing a plot holds is a line that begins with what it
+//! is; what is automatic is left out:
+//!
+//! ```text
+//! @plot 72,400 320x200
+//! curve 0 -> Z_R -> Z
+//! label parts
+//! style dashed 3
+//! x to 40 Ω
+//! x unit Ω
+//! y name Reactance
+//! y log
+//! equal off
+//! grid off
+//! ```
+
+mod axis;
+mod sample;
+
+use std::fmt::Write as _;
+
+pub use axis::{Name, Scale, Tick};
+pub use sample::{Drawing, Extent, Trace, Traced};
+
+/// How many colors curves choose from.
+pub const COLORS: u8 = 8;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Plot {
+    /// Its size on the page, in points.
+    pub width: f32,
+    pub height: f32,
+    pub curves: Vec<Curve>,
+    pub x: Axis,
+    pub y: Axis,
+    /// Whether both axes have one scale, so that angles are true; if it isn't said, they do
+    /// in a plot with arrows.
+    pub equal: Option<bool>,
+    pub grid: bool,
+}
+
+/// A formula of a plot, and how it is drawn.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Curve {
+    /// As text mode writes it, even if it doesn't parse.
+    pub formula: String,
+    /// What the legend says in place of the formula, in Markdown's inline parts.
+    pub label: Option<String>,
+    /// How it is drawn; if it isn't said, a line where the variable is continuous, and else
+    /// points.
+    pub line: Option<Line>,
+    /// One of the [`COLORS`], from 1; if it isn't said, by its place among the curves.
+    pub color: Option<u8>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Line {
+    Solid,
+    Dashed,
+    Points,
+    /// A line with its points.
+    Both,
+}
+
+impl Line {
+    pub const ALL: [Line; 4] = [Line::Solid, Line::Dashed, Line::Points, Line::Both];
+
+    /// The name the file has.
+    pub fn name(self) -> &'static str {
+        match self {
+            Line::Solid => "line",
+            Line::Dashed => "dashed",
+            Line::Points => "points",
+            Line::Both => "both",
+        }
+    }
+}
+
+/// What is said about an axis; all else is automatic.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Axis {
+    /// The formulas of its limits, as text mode writes them.
+    pub from: Option<String>,
+    pub to: Option<String>,
+    /// The unit its numbers are in, as text mode writes it.
+    pub unit: Option<String>,
+    /// In Markdown's inline parts.
+    pub name: Option<String>,
+    /// Whether it is logarithmic.
+    pub log: bool,
+}
+
+impl Plot {
+    /// An empty plot of a size in points.
+    pub fn new(width: f32, height: f32) -> Plot {
+        Plot {
+            width,
+            height,
+            curves: Vec::new(),
+            x: Axis::default(),
+            y: Axis::default(),
+            equal: None,
+            grid: true,
+        }
+    }
+
+    /// Reads one of the lines a worksheet's file has for a plot.
+    pub(crate) fn read_line(&mut self, line: &str) -> Result<(), String> {
+        let (word, rest) = first_word(line);
+        match word {
+            "" => {}
+            "curve" => self.curves.push(Curve {
+                formula: rest.to_owned(),
+                ..Curve::default()
+            }),
+            "label" | "style" => {
+                let curve = self
+                    .curves
+                    .last_mut()
+                    .ok_or_else(|| format!("a {word} without a curve before it"))?;
+                if word == "label" {
+                    curve.label = Some(rest.to_owned());
+                } else {
+                    curve.read_style(rest)?;
+                }
+            }
+            "x" => self.x.read(rest)?,
+            "y" => self.y.read(rest)?,
+            "equal" => self.equal = Some(switch(rest)?),
+            "grid" => self.grid = switch(rest)?,
+            _ => return Err(format!("{word} is nothing a plot has")),
+        }
+        Ok(())
+    }
+
+    /// The lines a worksheet's file has for it.
+    pub(crate) fn lines(&self) -> String {
+        let mut text = String::new();
+        // Writing to a String can't fail. Each thing keeps to its line.
+        let mut line = |words: &str, rest: &str| {
+            let rest = rest.replace(['\n', '\r'], " ");
+            let _ = writeln!(text, "{}", format!("{words} {}", rest.trim()).trim_end());
+        };
+        for curve in &self.curves {
+            line("curve", &curve.formula);
+            if let Some(label) = &curve.label {
+                line("label", label);
+            }
+            let color = curve.color.map(|c| c.to_string());
+            let style: Vec<&str> = curve
+                .line
+                .map(Line::name)
+                .into_iter()
+                .chain(color.as_deref())
+                .collect();
+            if !style.is_empty() {
+                line("style", &style.join(" "));
+            }
+        }
+        for (name, axis) in [("x", &self.x), ("y", &self.y)] {
+            let said = [
+                ("from", &axis.from),
+                ("to", &axis.to),
+                ("unit", &axis.unit),
+                ("name", &axis.name),
+            ];
+            for (what, value) in said {
+                if let Some(value) = value {
+                    line(&format!("{name} {what}"), value);
+                }
+            }
+            if axis.log {
+                line(name, "log");
+            }
+        }
+        if let Some(equal) = self.equal {
+            line("equal", if equal { "on" } else { "off" });
+        }
+        if !self.grid {
+            line("grid", "off");
+        }
+        text
+    }
+}
+
+impl Curve {
+    /// Reads a style: a line's name, a color's number, or both.
+    fn read_style(&mut self, text: &str) -> Result<(), String> {
+        for word in text.split_whitespace() {
+            if let Some(line) = Line::ALL.into_iter().find(|l| l.name() == word) {
+                self.line = Some(line);
+            } else if let Some(color) = word.parse().ok().filter(|c| (1..=COLORS).contains(c)) {
+                self.color = Some(color);
+            } else {
+                return Err(format!(
+                    "{word} is no style (line, dashed, points, both, or a color from 1 to {COLORS})"
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Axis {
+    /// Reads what a line says about the axis after its name: `to 40 Ω`.
+    fn read(&mut self, text: &str) -> Result<(), String> {
+        let (word, rest) = first_word(text);
+        let said = Some(rest.to_owned()).filter(|rest| !rest.is_empty());
+        match word {
+            "from" => self.from = said,
+            "to" => self.to = said,
+            "unit" => self.unit = said,
+            "name" => self.name = Some(rest.to_owned()),
+            "log" if rest.is_empty() => self.log = true,
+            _ => {
+                return Err(format!(
+                    "{text} says nothing about an axis (from, to, unit, name or log)"
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The first word of `text`, and what follows it.
+fn first_word(text: &str) -> (&str, &str) {
+    let text = text.trim();
+    let (word, rest) = text.split_once(char::is_whitespace).unwrap_or((text, ""));
+    (word, rest.trim())
+}
+
+fn switch(text: &str) -> Result<bool, String> {
+    match text {
+        "on" => Ok(true),
+        "off" => Ok(false),
+        _ => Err(format!("{text} is neither on nor off")),
+    }
+}

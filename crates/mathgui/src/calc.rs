@@ -44,7 +44,7 @@ impl Calculator {
                         request = newer;
                     }
                     let (generation, worksheet) = request;
-                    let outcomes = worksheet.evaluate();
+                    let outcomes = worksheet.evaluate().outcomes;
                     let results = Results {
                         generation,
                         worksheet,
@@ -74,7 +74,7 @@ impl Calculator {
         if self.inline {
             self.latest = Some(Results {
                 generation: self.requested,
-                outcomes: worksheet.evaluate(),
+                outcomes: worksheet.evaluate().outcomes,
                 worksheet,
             });
         } else {

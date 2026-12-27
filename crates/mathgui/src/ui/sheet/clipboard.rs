@@ -60,7 +60,7 @@ impl Sheet {
                     .filter_map(|region| match &region.content {
                         Content::Math(text) => Some(text.as_str()),
                         Content::Text(text) if !math => Some(text.as_str()),
-                        Content::Text(_) | Content::Picture(_) => None,
+                        Content::Text(_) | Content::Picture(_) | Content::Plot(_) => None,
                     })
                     .collect();
                 *text = if math {
@@ -102,7 +102,7 @@ impl Sheet {
                 let first = regions
                     .iter()
                     .map(|r| match r.content {
-                        Content::Picture(_) => r.y + lift,
+                        Content::Picture(_) | Content::Plot(_) => r.y + lift,
                         Content::Math(_) | Content::Text(_) => r.y,
                     })
                     .fold(f32::INFINITY, f32::min);
