@@ -2026,3 +2026,74 @@ fn the_middle_button_pans_the_worksheet_and_the_left_one_does_not() {
     );
     assert_eq!(harness.state().sheet().on_screen(Pos2::ZERO), corner);
 }
+
+/// How many glyphs and other texts the last frame drew inside `rect`.
+fn texts_in(harness: &Harness<'_, App>, rect: egui::Rect) -> usize {
+    let shapes = harness.output().shapes.iter();
+    shapes
+        .filter(|clipped| match &clipped.shape {
+            egui::Shape::Text(text) => {
+                rect.contains(text.visual_bounding_rect().center())
+                    && clipped.clip_rect.intersects(rect)
+            }
+            _ => false,
+        })
+        .count()
+}
+
+/// Where region `index` was last drawn.
+fn rect_of(harness: &Harness<'_, App>, index: usize) -> egui::Rect {
+    let rect = harness.state().sheet().region_rect(index);
+    rect.expect("the region is on the page")
+}
+
+#[test]
+fn a_region_out_of_sight_is_drawn_once_scrolled_to_with_its_newest_result() {
+    let mut harness = window();
+    let region = |y: f32, text: &str| Region {
+        x: 72.0,
+        y,
+        content: Content::Math(text.into()),
+    };
+    let worksheet = Worksheet {
+        regions: vec![region(72.0, "x := 1"), region(3000.0, "x =")],
+        ..Worksheet::default()
+    };
+    let name = format!("mathgui-test-{}-scrolled.mgw", std::process::id());
+    let file = std::env::temp_dir().join(name);
+    std::fs::write(&file, worksheet.write()).expect("the file is written");
+    harness.state_mut().open(&file);
+    std::fs::remove_file(&file).expect("the file is removed");
+    calculate(&mut harness);
+    let short = rect_of(&harness, 1);
+    assert_eq!(texts_in(&harness, short), 0, "it is out of sight");
+
+    // A definition changed: the region below is laid out again, its text unchanged.
+    let first = rect_of(&harness, 0);
+    click(&mut harness, first.center());
+    press(&mut harness, Key::End);
+    type_text(&mut harness, "23456");
+    press(&mut harness, Key::Escape);
+    calculate(&mut harness);
+    let long = rect_of(&harness, 1);
+    assert!(long.width() > short.width() + 20.0, "{long:?} {short:?}");
+
+    harness.hover_at(pos2(500.0, 400.0));
+    for _ in 0..200 {
+        if rect_of(&harness, 1).top() < 500.0 {
+            break;
+        }
+        harness.event(Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: vec2(0.0, -100.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+            modifiers: Modifiers::NONE,
+        });
+        harness.step();
+    }
+    harness.run_steps(5);
+    let shown = rect_of(&harness, 1);
+    // x = 123456, a glyph each.
+    assert_eq!(texts_in(&harness, shown), 8);
+}

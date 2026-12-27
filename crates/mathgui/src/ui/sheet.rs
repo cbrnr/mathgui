@@ -31,8 +31,9 @@ mod pages;
 mod selection;
 mod space;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
+use std::rc::Rc;
 
 use eframe::egui::text::{CCursor, CCursorRange};
 use eframe::egui::text_edit::TextEditState;
@@ -139,6 +140,19 @@ struct Drawn {
     extent: Rect,
 }
 
+/// A region laid out to be shown, kept from frame to frame, with what it was laid out from.
+struct Laid {
+    /// Its text and index, the results shown (their number) and the imaginary unit's letter:
+    /// it is laid out again once one of them differs.
+    text: String,
+    index: usize,
+    results: Option<u64>,
+    imaginary: ImaginaryUnit,
+    /// What it shows after its text.
+    shown: Shown,
+    typeset: Typeset,
+}
+
 pub struct Sheet {
     state: State,
     history: History<State>,
@@ -176,6 +190,8 @@ pub struct Sheet {
     pages: usize,
     /// Where each region was last drawn.
     drawn: Vec<Drawn>,
+    /// The regions laid out, by id: scrolling lays out none again.
+    laid: HashMap<u64, Rc<Laid>>,
     /// What formulas and text are measured with.
     fonts: Fonts,
     /// The structural editor of the region edited in graphical mode.
@@ -245,6 +261,7 @@ impl Sheet {
             pages_at: Pos2::ZERO,
             pages: 1,
             drawn: Vec::new(),
+            laid: HashMap::new(),
             fonts: Fonts::embedded(),
             editor: None,
             mode: FormulaMode::default(),
@@ -294,6 +311,7 @@ impl Sheet {
         self.editor = None;
         self.modes.clear();
         self.trees.clear();
+        self.laid.clear();
         self.dragging = None;
         self.scaling = None;
         self.clear_selection();
@@ -500,6 +518,8 @@ impl Sheet {
         let root = editor.root().clone();
         let text = formula_text(&root);
         self.trees.insert((id, text.clone()), root);
+        // The same text may stand for another tree now.
+        self.laid.remove(&id);
         self.change(Some(group), |state| {
             state.worksheet.regions[index].content = Content::Math(text);
         });
@@ -879,6 +899,11 @@ impl Sheet {
             self.reveal_point = false;
             self.draw_marquee(ui.painter(), &colors);
             self.pictures.forget_unused();
+            // Those of regions removed.
+            if self.laid.len() > self.state.ids.len() {
+                let ids: HashSet<u64> = self.state.ids.iter().copied().collect();
+                self.laid.retain(|id, _| ids.contains(id));
+            }
             let dropped = ui
                 .ctx()
                 .input(|i| (i.pointer.latest_pos(), i.raw.dropped_files.clone()));
@@ -1078,6 +1103,33 @@ impl Sheet {
         }
     }
 
+    /// Region `index` laid out with what it shows after it, as in the last frame unless
+    /// something it was laid out from changed.
+    fn laid(&mut self, index: usize) -> Rc<Laid> {
+        let id = self.state.ids[index];
+        let text = text(&self.state.worksheet.regions[index]);
+        let results = self.calculator.latest().map(|r| r.generation);
+        if let Some(laid) = self.laid.get(&id)
+            && laid.text == text
+            && laid.index == index
+            && laid.results == results
+            && laid.imaginary == self.imaginary
+        {
+            return laid.clone();
+        }
+        let shown = self.shown(index);
+        let laid = Rc::new(Laid {
+            text: text.to_owned(),
+            index,
+            results,
+            imaginary: self.imaginary,
+            typeset: self.typeset(index, &shown),
+            shown,
+        });
+        self.laid.insert(id, laid.clone());
+        laid
+    }
+
     /// Region `index` typeset (see [`Typeset`]), and the edge around it to drag it by. A
     /// click on it edits its text, the caret at the end; a click on a link opens it. A click
     /// on the edge, or with Shift anywhere, selects it.
@@ -1085,9 +1137,9 @@ impl Sheet {
         let zoom = self.zoom;
         let ctx = ui.ctx().clone();
         let id = self.state.ids[index];
+        let kept = self.laid(index);
+        let (shown, laid) = (&kept.shown, &kept.typeset);
         let region = &self.state.worksheet.regions[index];
-        let shown = self.shown(index);
-        let laid = self.typeset(index, &shown);
         let at = self.on_screen(pos2(region.x, region.y)) - vec2(0.0, laid.baseline() * zoom);
         let size = laid.size();
         let rect = Rect::from_min_size(
@@ -1111,8 +1163,7 @@ impl Sheet {
             Sense::click()
         };
         let body = ui.interact(rect, Id::unique(("mathgui body", id)), sense);
-        let label = text(region).to_owned();
-        body.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &label));
+        body.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, text(region)));
         // Where the pointer is on the region, in points at 100 % from its left top.
         let pointer = |response: &egui::Response| {
             response
@@ -1120,7 +1171,7 @@ impl Sheet {
                 .or(response.hover_pos())
                 .map(|p| (p - at) / zoom)
         };
-        let link = match &laid {
+        let link = match laid {
             Typeset::Text(text) => {
                 pointer(&body).and_then(|p| text.link_at(p.x, p.y).map(|l| l.url.clone()))
             }
@@ -1145,9 +1196,11 @@ impl Sheet {
                 StrokeKind::Inside,
             );
         }
-        let inks = self.inks(&shown, colors);
-        laid.paint(ui.painter(), at, zoom, &inks);
-        if let Shown::Error(message) = &shown
+        // Glyphs may reach a little past the region.
+        if ui.is_rect_visible(outer.expand(FONT_SIZE * zoom)) {
+            laid.paint(ui.painter(), at, zoom, &self.inks(shown, colors));
+        }
+        if let Shown::Error(message) = shown
             && (body.hovered() || handle.hovered())
         {
             egui::Tooltip::always_open(
@@ -1173,7 +1226,7 @@ impl Sheet {
                 } else {
                     pointer(&body)
                 };
-                let caret = match &laid {
+                let caret = match laid {
                     Typeset::Math { formula, result }
                         if graphical && (body.clicked() || body.drag_started()) =>
                     {
