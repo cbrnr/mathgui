@@ -2,16 +2,17 @@
 //! the grid and what editing shows.
 
 use eframe::egui::{Color32, Rect, Vec2, pos2, vec2};
+use mathgui_core::headers::{Edge, Side, Slot, Values};
 use mathgui_core::worksheet::{Content, Picture};
 
-use super::{Colors, Sheet, Typeset};
+use super::{Colors, Sheet, Shown, Typeset};
 use crate::pdf::{self, Piece};
 
 /// The most pages a file gets: a region moved far down by hand in a worksheet's file would
 /// ask for any number.
 const MOST_PAGES: usize = 2000;
 
-/// A region laid out for the file: its place on the page, and what is there.
+/// A region, header or footer laid out for the file: its place on the page, and what is there.
 struct Placed<'a> {
     /// The page it begins on.
     page: usize,
@@ -25,7 +26,7 @@ enum Looks<'a> {
 }
 
 impl Sheet {
-    /// The worksheet as a PDF file titled `title`, with the results last computed (see
+    /// The worksheet as a PDF file titled `title`, its headers and footers too, with the results last computed (see
     /// [`Sheet::calculated`]). A region that reaches past its page's end goes on on the next,
     /// so nothing of it is lost. Pages at the end with nothing on them are left out. Why not,
     /// if it can't be written.
@@ -62,25 +63,52 @@ impl Sheet {
             let reaches = p.rect.bottom() - past > top && p.rect.top() < top + size.length();
             p.page == page || reaches
         };
-        let last = placed
-            .iter()
-            .map(|p| p.page.max(worksheet.page_of(p.rect.bottom() - past)))
-            .max()
-            .unwrap_or(0);
+        let last = self.last_used(placed.iter().map(|p| p.rect.bottom()));
         if last >= MOST_PAGES {
             return Err(format!("it has more than {MOST_PAGES} pages"));
         }
+        let date = super::headers::today();
+        let headers: Vec<Vec<Placed<'_>>> = (0..=last)
+            .map(|page| {
+                let values = Values {
+                    page: page + 1,
+                    pages: last + 1,
+                    title,
+                    date: &date,
+                };
+                self.placed_headers(page, &values, &colors)
+            })
+            .collect();
         let pages: Vec<Vec<Piece<'_>>> = (0..=last)
             .map(|page| {
                 let up = vec2(0.0, worksheet.page_top(page));
-                placed
+                let regions = placed.iter().filter(|p| on_page(p, page));
+                // Below the regions, as on the screen.
+                headers[page]
                     .iter()
-                    .filter(|p| on_page(p, page))
+                    .chain(regions)
                     .flat_map(|p| p.pieces(up))
                     .collect()
             })
             .collect();
         pdf::write(title, size, &pages)
+    }
+
+    /// The header and footer of `page`, with `values`.
+    fn placed_headers(&self, page: usize, values: &Values<'_>, colors: &Colors) -> Vec<Placed<'_>> {
+        let top = vec2(0.0, self.state.worksheet.page_top(page));
+        Edge::ALL
+            .into_iter()
+            .flat_map(|edge| Side::ALL.map(|side| Slot { edge, side }))
+            .filter_map(|slot| {
+                let (at, typeset) = self.lay_header(slot, values)?;
+                Some(Placed {
+                    page,
+                    rect: Rect::from_min_size(at + top, typeset.size()),
+                    looks: Looks::Typeset(typeset, self.inks(&Shown::Nothing, colors)),
+                })
+            })
+            .collect()
     }
 }
 

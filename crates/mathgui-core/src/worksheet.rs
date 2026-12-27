@@ -2,8 +2,9 @@
 //! its evaluation, top to bottom, then left to right.
 //!
 //! The file is UTF-8 text: a first line `# mathgui 1`, then `@page letter` where the pages
-//! aren't A4 and `@break 2` for each page (from 1) that begins after a page break, then each
-//! region as a line
+//! aren't A4, `@break 2` for each page (from 1) that begins after a page break and
+//! `@footer center {page} / {pages}` for each text of the header and the footer (at the left,
+//! in the center or at the right; see [`crate::headers`]), then each region as a line
 //! `@math x,y`, `@text x,y` or `@picture x,y WxH format` (its place and a picture's size in
 //! points) followed by its content. A math region holds one line in text mode's syntax; a
 //! text region any number; a picture its file's bytes in Base64, 76 characters a line. A
@@ -19,7 +20,7 @@
 //! iVBORw0KGgoAAAANSUhEUgAA…
 //! ```
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::sync::Arc;
 
@@ -28,6 +29,7 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 
 use crate::ast::Statement;
 use crate::eval::{EvalError, Scope};
+use crate::headers::{Edge, Side, Slot};
 use crate::pages::{LAST_PAGE, PageSize};
 use crate::parse::parse;
 use crate::value::{Value, format, format_as};
@@ -39,6 +41,9 @@ pub struct Worksheet {
     pub page_size: PageSize,
     /// The pages (from 0, which is never among them) that begin after a page break.
     pub breaks: BTreeSet<usize>,
+    /// The texts of the header and the footer, each a line and none of them empty (see
+    /// [`Worksheet::set_header`]).
+    pub headers: BTreeMap<Slot, String>,
     pub regions: Vec<Region>,
 }
 
@@ -183,10 +188,28 @@ impl Worksheet {
         Ok(worksheet)
     }
 
-    /// Reads `line` if it is about the pages: their size, or a page break. Whether it is.
+    /// Puts `text` in the header's or footer's `slot`, on one line; an empty one leaves
+    /// nothing there.
+    pub fn set_header(&mut self, slot: Slot, text: &str) {
+        let text = text.replace(['\n', '\r'], " ");
+        if text.trim().is_empty() {
+            self.headers.remove(&slot);
+        } else {
+            self.headers.insert(slot, text);
+        }
+    }
+
+    /// Reads `line` if it is about the pages: their size, a page break, or a text of the
+    /// header or footer. Whether it is.
     fn read_pages(&mut self, line: &str) -> Result<bool, String> {
         let mut words = line.split_whitespace();
         let kind = words.next();
+        let edge = Edge::ALL
+            .into_iter()
+            .find(|e| kind.and_then(|k| k.strip_prefix('@')) == Some(e.name()));
+        if let Some(edge) = edge {
+            return self.read_header(edge, line).map(|()| true);
+        }
         let value = words.next().unwrap_or_default();
         match kind {
             Some("@page") => {
@@ -206,6 +229,18 @@ impl Worksheet {
         }
     }
 
+    /// Reads a header's or footer's `line`: `@header left` and the text there.
+    fn read_header(&mut self, edge: Edge, line: &str) -> Result<(), String> {
+        let rest = line[1 + edge.name().len()..].trim_start();
+        let (side, text) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+        let side = Side::ALL
+            .into_iter()
+            .find(|s| s.name() == side)
+            .ok_or_else(|| format!("{side} is not a side (left, center or right)"))?;
+        self.set_header(Slot { edge, side }, text.trim());
+        Ok(())
+    }
+
     /// The worksheet as its file's text.
     pub fn write(&self) -> String {
         let mut text = format!("{HEADER}\n");
@@ -215,6 +250,10 @@ impl Worksheet {
         }
         for page in &self.breaks {
             let _ = writeln!(text, "@break {}", page + 1);
+        }
+        for (slot, header) in &self.headers {
+            let (edge, side) = (slot.edge.name(), slot.side.name());
+            let _ = writeln!(text, "@{edge} {side} {}", header.trim());
         }
         for region in &self.regions {
             let (x, y) = (region.x, region.y);

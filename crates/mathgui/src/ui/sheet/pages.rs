@@ -62,7 +62,7 @@ impl Sheet {
     }
 
     /// Where `page` is on the screen.
-    fn paper_rect(&self, page: usize) -> Rect {
+    pub(super) fn paper_rect(&self, page: usize) -> Rect {
         let paper = paper(self.page_size());
         let top = page as f32 * (paper.y + GAP);
         Rect::from_min_size(
@@ -80,7 +80,7 @@ impl Sheet {
     }
 
     /// The page shown at the height of `at` on the screen, or whose gap below it is.
-    fn page_at(&self, at: Pos2) -> usize {
+    pub(super) fn page_at(&self, at: Pos2) -> usize {
         let paper = paper(self.page_size());
         let page = (at.y - self.pages_at.y) / self.zoom / (paper.y + GAP);
         (page.floor().max(0.0) as usize).min(self.pages.saturating_sub(1))

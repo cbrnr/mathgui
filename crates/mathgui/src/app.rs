@@ -267,6 +267,14 @@ impl App {
         }
     }
 
+    /// What the worksheet's headers and footers, and its PDF file, call it: its file's name
+    /// without the extension.
+    fn worksheet_title(&self) -> String {
+        let name = document::name(self.path.as_deref());
+        let title = Path::new(&name).with_extension("");
+        title.to_string_lossy().into_owned()
+    }
+
     /// Opens the worksheet in the file at `path`, or tells why it can't. Changes to the one
     /// shown are lost: ask first ([`Pending::Open`]).
     pub fn open(&mut self, path: &Path) {
@@ -371,11 +379,9 @@ impl App {
         let Some(path) = self.exporting.take() else {
             return;
         };
-        let name = document::name(self.path.as_deref());
-        let title = Path::new(&name).with_extension("");
         let written = self
             .sheet
-            .pdf(&title.to_string_lossy())
+            .pdf(&self.worksheet_title())
             .map_err(|reason| anyhow::anyhow!("cannot export the worksheet: {reason}"))
             .and_then(|data| document::write_data(&path, &data));
         if let Err(error) = written {
@@ -541,7 +547,7 @@ impl App {
             overlay: self.windows.active().is_some(),
             active: self.sheet.active(),
             selected: self.sheet.selected().len(),
-            editing: self.sheet.editing().is_some(),
+            editing: self.sheet.editing().is_some() || self.sheet.header_edited().is_some(),
             space: self.sheet.can_space(),
             broken: self.sheet.can_remove_page_break(),
             undo: self.sheet.can_undo(),
@@ -710,6 +716,7 @@ impl App {
             self.sheet.palette(&ctx, insert);
         }
         self.sheet.set_mode(self.options.settings.formula_mode);
+        self.sheet.set_title(&self.worksheet_title());
         self.sheet.set_grid(self.options.settings.grid);
         self.sheet.set_imaginary(self.options.settings.imaginary);
         self.sheet
@@ -787,6 +794,8 @@ impl App {
             Action::RemoveSpace => self.sheet.remove_space(),
             Action::InsertPageBreak => self.sheet.insert_page_break(),
             Action::RemovePageBreak => self.sheet.remove_page_break(),
+            Action::EditHeader(edge) => self.sheet.edit_header(ctx, edge),
+            Action::InsertField(field) => self.sheet.insert_field(ctx, field),
             Action::Shortcuts => self.shortcuts_open = !self.shortcuts_open,
             Action::Tour => self.after_saving(ctx, Pending::Tour),
             Action::About => {
@@ -926,7 +935,7 @@ struct AppMenuState {
     active: bool,
     /// How many regions are selected.
     selected: usize,
-    /// Whether a region is edited.
+    /// Whether a region, header or footer is edited.
     editing: bool,
     /// Whether there is a place to insert or remove space at.
     space: bool,
@@ -962,6 +971,7 @@ impl MenuState for AppMenuState {
             Action::InsertSpace | Action::RemoveSpace | Action::InsertPageBreak => {
                 !self.overlay && self.space
             }
+            Action::EditHeader(_) | Action::InsertField(_) => !self.overlay,
             Action::RemovePageBreak => !self.overlay && self.broken,
             Action::Arrange(how) => !self.overlay && self.selected >= how.least(),
             Action::ZoomIn => self.zoom < ZOOMS[ZOOMS.len() - 1] - 1e-3,

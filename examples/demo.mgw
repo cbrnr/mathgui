@@ -1,4 +1,5 @@
 # mathgui 1
+@footer center {page} / {pages}
 @break 2
 @break 3
 @break 4
@@ -218,6 +219,12 @@ Settings (⌘,) have the page size, A4 or Letter.
 
 Insert → Page Break starts a new page at the caret.
 Backspace at the top of that page removes it.
+@text 456,2544
+The number at the bottom of each page is
+its footer: click it to change it.
+
+The Insert menu edits the header and footer,
+and has the date and title for them, too.
 @text 72,2696
 ## 11  Example: throwing a ball
 @text 72,2728

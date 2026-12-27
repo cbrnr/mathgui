@@ -15,6 +15,7 @@ use mathgui_core::worksheet::Content;
 
 use crate::menu::ContextMenu;
 
+use super::headers::slot_id;
 use super::pages::right;
 use super::{Colors, GRID, Sheet, State, editor_id, snap, text};
 
@@ -138,6 +139,14 @@ impl Sheet {
                 CCursor::new(chars),
             )));
             state.store(ctx, editor_id(id));
+        } else if let Some(slot) = self.header_edited() {
+            let chars = self.header_text(slot).chars().count();
+            let mut state = TextEditState::load(ctx, slot_id(slot)).unwrap_or_default();
+            state.cursor.set_char_range(Some(CCursorRange::two(
+                CCursor::new(0),
+                CCursor::new(chars),
+            )));
+            state.store(ctx, slot_id(slot));
         } else {
             self.point = None;
             self.marquee = None;

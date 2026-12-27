@@ -3,6 +3,7 @@
 mod arrange;
 mod editor;
 mod eval;
+mod headers;
 mod history;
 mod markdown;
 mod matrices;

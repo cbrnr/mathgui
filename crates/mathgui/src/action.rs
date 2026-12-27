@@ -1,6 +1,7 @@
 //! What the user can ask for with a key or a menu item.
 
 use mathgui_core::arrange::Arrangement;
+use mathgui_core::headers::{Edge, Field};
 
 use crate::keymap::Platform;
 
@@ -76,6 +77,11 @@ pub enum Action {
     /// Takes away the page break before the page of the insertion point, or of the region
     /// edited or selected.
     RemovePageBreak,
+    /// Edits the header or the footer of the pages.
+    EditHeader(Edge),
+    /// Puts a field that fills itself in into the header or footer edited, or where it
+    /// usually goes.
+    InsertField(Field),
     /// Aligns or distributes the regions selected.
     Arrange(Arrangement),
 }
@@ -121,6 +127,14 @@ impl Action {
             Action::InsertPicture => "Picture…",
             Action::InsertPageBreak => "Page Break",
             Action::RemovePageBreak => "Remove Page Break",
+            Action::EditHeader(Edge::Header) => "Header",
+            Action::EditHeader(Edge::Footer) => "Footer",
+            Action::InsertField(field) => match field {
+                Field::Page => "Page Number",
+                Field::Pages => "Number of Pages",
+                Field::Title => "Title",
+                Field::Date => "Date",
+            },
             Action::Arrange(how) => match how {
                 Arrangement::Left => "Align Left",
                 Arrangement::Center => "Align Center",

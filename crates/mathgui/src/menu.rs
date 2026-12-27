@@ -4,6 +4,7 @@
 use eframe::egui::Key;
 
 use mathgui_core::arrange::Arrangement;
+use mathgui_core::headers::{Edge, Field};
 
 use crate::action::Action;
 use crate::keymap::{Chord, Keymap, Platform};
@@ -278,7 +279,18 @@ pub fn menu_bar(platform: Platform) -> Vec<Menu> {
     menus.push(Menu {
         title: "Insert",
         role: Role::Plain,
-        items: vec![a(Action::InsertPicture), a(Action::InsertPageBreak)],
+        items: vec![
+            a(Action::InsertPicture),
+            a(Action::InsertPageBreak),
+            Item::Separator,
+            a(Action::EditHeader(Edge::Header)),
+            a(Action::EditHeader(Edge::Footer)),
+            Item::Separator,
+            a(Action::InsertField(Field::Page)),
+            a(Action::InsertField(Field::Pages)),
+            a(Action::InsertField(Field::Title)),
+            a(Action::InsertField(Field::Date)),
+        ],
     });
     menus.push(Menu {
         title: "Arrange",

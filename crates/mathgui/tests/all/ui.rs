@@ -46,7 +46,7 @@ pub fn window_in(mode: FormulaMode) -> Harness<'static, App> {
 
 /// The window, a frame every `dt` seconds: a sixtieth for clicks that are to count as one
 /// double-click, which kittest's quarter of a second between frames nearly takes up.
-fn window_stepping(mode: FormulaMode, dt: f32) -> Harness<'static, App> {
+pub fn window_stepping(mode: FormulaMode, dt: f32) -> Harness<'static, App> {
     let mut harness = Harness::builder()
         .with_size(vec2(1100.0, 800.0))
         .with_step_dt(dt)
@@ -1075,7 +1075,7 @@ fn pause(harness: &mut Harness<'_, App>) {
 }
 
 /// Clicks twice at `at` in a window stepping fast enough (`window_stepping`).
-fn double_click(harness: &mut Harness<'_, App>, at: Pos2) {
+pub fn double_click(harness: &mut Harness<'_, App>, at: Pos2) {
     pause(harness);
     for _ in 0..2 {
         harness.drag_at(at);
@@ -1221,6 +1221,20 @@ fn an_at_sign_types_polar_form_in_both_modes() {
             Shown::Value("5∠30° V".into())
         );
     }
+}
+
+#[test]
+fn a_menu_over_the_page_leaves_the_keyboard_with_the_text_edited() {
+    let mut harness = window();
+    click_page(&mut harness, pos2(72.0, 200.0));
+    type_text(&mut harness, "x := 1");
+    let view = harness.get_by_label("View").rect().center();
+    click(&mut harness, view);
+    let grid = harness.get_by_label("Show Grid").rect().center();
+    click(&mut harness, grid);
+    assert_eq!(harness.state().sheet().editing(), Some(0));
+    type_text(&mut harness, "2");
+    assert_eq!(regions(&harness), [math(72.0, 200.0, "x := 12")]);
 }
 
 /// The window with the palette shown, formulas edited in `mode`.

@@ -4,6 +4,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use mathgui_core::headers::{Edge, Side, Slot};
 use mathgui_core::pages::PageSize;
 use mathgui_core::worksheet::{Content, FileError, Format, Picture, Region, Worksheet};
 use proptest::prelude::*;
@@ -213,6 +214,8 @@ fn the_pages_come_before_the_regions() {
         ("@page", " is not a page size (a4 or letter)"),
         ("@break 1", "1 is not a page after the first"),
         ("@break 2 3", "3 has no meaning here"),
+        ("@header top x", "top is not a side (left, center or right)"),
+        ("@footer", " is not a side (left, center or right)"),
     ] {
         let error = read(&format!("# mathgui 1\n{line}\n")).expect_err(line);
         assert_eq!((error.line, error.message.as_str()), (2, message));
@@ -245,15 +248,22 @@ fn regions() -> impl Strategy<Value = Region> {
     (place, content).prop_map(|((x, y), content)| Region { x, y, content })
 }
 
+fn slots() -> impl Strategy<Value = Slot> {
+    let edge = prop::sample::select(&Edge::ALL);
+    let side = prop::sample::select(&Side::ALL);
+    (edge, side).prop_map(|(edge, side)| Slot { edge, side })
+}
+
 proptest! {
     #[test]
     fn written_worksheets_read_back_the_same(
         regions in prop::collection::vec(regions(), 0..6),
         breaks in prop::collection::btree_set(1usize..20, 0..4),
         letter in any::<bool>(),
+        headers in prop::collection::btree_map(slots(), "[@a-z*{}] ?[@a-z*{}]", 0..6),
     ) {
         let page_size = if letter { PageSize::Letter } else { PageSize::A4 };
-        let worksheet = Worksheet { page_size, breaks, regions };
+        let worksheet = Worksheet { page_size, breaks, headers, regions };
         prop_assert_eq!(read(&worksheet.write()), Ok(worksheet));
     }
 }

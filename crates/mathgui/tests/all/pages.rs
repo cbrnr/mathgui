@@ -7,6 +7,7 @@ use egui_kittest::kittest::Queryable;
 use mathgui::action::Action;
 use mathgui::app::App;
 use mathgui::pdf::{Piece, write};
+use mathgui_core::headers::{Edge, Side, Slot};
 use mathgui_core::pages::PageSize;
 use mathgui_core::typeset::ImaginaryUnit;
 use mathgui_core::worksheet::{Content, Format, Picture, Region, Worksheet};
@@ -322,6 +323,21 @@ fn characters_the_texts_font_lacks_are_exported_in_others() {
         let path = std::path::Path::new(&dir).join("fonts.pdf");
         std::fs::write(path, &foreign).expect("written");
     }
+}
+
+#[test]
+fn headers_and_footers_are_exported_on_every_page() {
+    let mut sheet = tour();
+    sheet.headers.clear();
+    let without = export("no-headers", &sheet);
+    let slot = |edge, side| Slot { edge, side };
+    let link = "[p. {page} of {pages}](https://example.org/p)";
+    sheet.set_header(slot(Edge::Header, Side::Left), link);
+    sheet.set_header(slot(Edge::Footer, Side::Right), "{title}, {date}");
+    let with = export("headers", &sheet);
+    assert_eq!(count(&without, "https://example.org/p"), 0);
+    assert_eq!(count(&with, "https://example.org/p"), 4);
+    assert_eq!(count(&with, "/MediaBox"), 4);
 }
 
 #[test]

@@ -27,6 +27,7 @@
 
 mod clipboard;
 mod export;
+mod headers;
 mod pages;
 mod selection;
 mod space;
@@ -176,6 +177,12 @@ pub struct Sheet {
     /// The region whose text has the keyboard (its id), and the group its typing is undone
     /// in.
     editing: Option<(u64, u64)>,
+    /// The header or footer whose text has the keyboard.
+    header: Option<headers::Edited>,
+    /// Whether to scroll to it, as its editing began.
+    reveal_header: bool,
+    /// What headers and footers name the worksheet.
+    title: String,
     /// The last undo group given out.
     group: u64,
     /// The region Return ended this frame, for the insertion point to go below it.
@@ -211,6 +218,8 @@ pub struct Sheet {
     /// Where the worksheet is on screen: a press outside it (on the toolbar, the palette,
     /// the menus) leaves the keyboard with the text field that has it.
     area: Rect,
+    /// Whether a menu was open when the worksheet was last shown.
+    popup: bool,
     /// How far the worksheet was scrolled when last shown.
     scrolled: Vec2,
     /// Whether the worksheet is to be shown from its top, as one just put in place.
@@ -254,6 +263,9 @@ impl Sheet {
             reveal_point: false,
             caret: None,
             editing: None,
+            header: None,
+            reveal_header: false,
+            title: String::new(),
             group: 0,
             returned: None,
             dragging: None,
@@ -270,6 +282,7 @@ impl Sheet {
             clicked: None,
             ended: Vec::new(),
             area: Rect::NOTHING,
+            popup: false,
             scrolled: Vec2::ZERO,
             to_top: false,
             panning: false,
@@ -308,6 +321,7 @@ impl Sheet {
         self.history.clear();
         self.point = None;
         self.editing = None;
+        self.header = None;
         self.editor = None;
         self.modes.clear();
         self.trees.clear();
@@ -530,6 +544,9 @@ impl Sheet {
         if self.editor.is_some() {
             return Target::Graphical;
         }
+        if self.header.is_some() {
+            return Target::Text;
+        }
         match self
             .editing()
             .map(|i| &self.state.worksheet.regions[i].content)
@@ -551,6 +568,10 @@ impl Sheet {
             self.store_editor();
         } else if let Some((id, group)) = self.editing {
             self.insert_text(ctx, id, group, insert);
+        } else if let Some(edited) = self.header {
+            if !insert.structure {
+                self.insert_into_header(ctx, edited.slot, edited.group, insert.text, insert.back);
+            }
         } else if let Some(point) = self.point {
             match self.mode {
                 FormulaMode::Graphical => self.start_at(ctx, point, insert.keys),
@@ -584,20 +605,13 @@ impl Sheet {
         if evaluate && old.trim_end().ends_with('=') {
             return;
         }
-        let (start, end) = TextEditState::load(ctx, editor_id(id))
-            .and_then(|state| state.cursor.char_range())
-            .filter(|_| !evaluate)
-            .map_or((chars, chars), |r| {
-                let (a, b): (usize, usize) = (r.primary.index.into(), r.secondary.index.into());
-                (a.min(b).min(chars), a.max(b).min(chars))
-            });
-        let byte = |c: usize| old.char_indices().nth(c).map_or(old.len(), |(b, _)| b);
-        let new = format!(
-            "{}{}{}",
-            &old[..byte(start)],
-            insert.text,
-            &old[byte(end)..]
-        );
+        let selected = if evaluate {
+            chars..chars
+        } else {
+            selected_chars(ctx, editor_id(id), old)
+        };
+        let caret = selected.start + insert.text.chars().count() - insert.back;
+        let new = replaced(old, selected, insert.text);
         let content = if math {
             Content::Math(new)
         } else {
@@ -607,7 +621,6 @@ impl Sheet {
             state.worksheet.regions[index].content = content;
         });
         ctx.memory_mut(|m| m.request_focus(editor_id(id)));
-        let caret = start + insert.text.chars().count() - insert.back;
         caret_to(ctx, editor_id(id), caret);
     }
 
@@ -631,15 +644,17 @@ impl Sheet {
     pub fn active(&self) -> bool {
         self.point.is_some()
             || self.editing.is_some()
+            || self.header.is_some()
             || !self.selected.is_empty()
             || self.marquee.is_some()
     }
 
-    /// Takes away the insertion point, the keyboard from a region and the
+    /// Takes away the insertion point, the keyboard from a region, header or footer, and the
     /// selection.
     pub fn deselect(&mut self, ctx: &egui::Context) {
         self.point = None;
         self.clear_selection();
+        self.end_header(ctx);
         if let Some((id, group)) = self.end_graphical() {
             self.remove_if_empty(id, group);
             // Room above it is made as it is drawn next.
@@ -728,6 +743,10 @@ impl Sheet {
         self.scaling = None;
         self.marquee = None;
         self.selected.retain(|id| self.state.ids.contains(id));
+        if let Some(edited) = self.header {
+            let chars = self.header_text(edited.slot).chars().count();
+            caret_to(ctx, headers::slot_id(edited.slot), chars);
+        }
         if let Some((id, _)) = self.editing {
             match self.index(id) {
                 Some(index) if self.editor.is_some() => {
@@ -798,7 +817,7 @@ impl Sheet {
     pub fn show(&mut self, ui: &mut Ui, keys: bool) {
         self.calculator.poll();
         self.area = ui.max_rect();
-        if keys && self.editing.is_some() {
+        if keys && (self.editing.is_some() || self.header.is_some()) {
             self.paste_into_region(ui.ctx());
         }
         if keys && !ui.ctx().text_edit_focused() {
@@ -835,10 +854,19 @@ impl Sheet {
             // Files dragged over the window go on the page.
             let dropping = ui.ctx().input(|i| !i.raw.hovered_files.is_empty());
             self.show_pages(ui, &colors, dropping);
+            // Before the page's clicks: egui takes the keyboard from a field shown in the frame
+            // of the click that begins its editing.
+            self.show_headers(ui, &colors);
             let shift = ui.ctx().input(|i| i.modifiers.shift);
             self.drag_marquee(&response, shift);
+            let double = response
+                .double_clicked()
+                .then(|| response.interact_pointer_pos())
+                .flatten();
             // With Shift, a click that misses a region leaves the selection as it is.
-            if response.clicked()
+            if double.is_some_and(|at| self.double_click_header(ui.ctx(), at)) {
+                // The header or footer there is edited.
+            } else if response.clicked()
                 && !(shift && !self.selected.is_empty())
                 && let Some(at) = response.interact_pointer_pos()
             {
@@ -856,6 +884,7 @@ impl Sheet {
                 self.point = Some(self.point_at(self.place_at(at)));
                 self.menu = Some((at, ContextMenu::Page));
             }
+            let last = self.last_drawn();
             self.drawn.clear();
             let mut left = Vec::new();
             for index in 0..self.state.worksheet.regions.len() {
@@ -869,6 +898,10 @@ impl Sheet {
                     ui.scroll_to_rect(drawn.rect.expand(MARGIN), None);
                     self.reveal = None;
                 }
+            }
+            // Headers and footers count the pages by where the regions were.
+            if self.last_drawn() != last && !self.state.worksheet.headers.is_empty() {
+                ui.ctx().request_repaint();
             }
             // Once every region has its place this frame, to find room below.
             if let Some(index) = self.returned.take().and_then(|id| self.index(id)) {
@@ -914,6 +947,7 @@ impl Sheet {
             }
         });
         self.scrolled = shown.state.clamped_offset();
+        self.popup = egui::Popup::is_any_open(ui.ctx());
     }
 
     /// Pans the worksheet with a drag of the middle mouse button that began on it, as CAD
@@ -1245,6 +1279,18 @@ impl Sheet {
         self.drag(&handle, id);
     }
 
+    /// Whether the pointer is pressed or released outside the worksheet, or on a menu, also
+    /// one over the worksheet that the click just closed.
+    fn pressed_outside(&self, ctx: &egui::Context) -> bool {
+        let pressed = ctx.input(|i| {
+            (i.pointer.any_down() || i.pointer.any_released())
+                .then(|| i.pointer.latest_pos())
+                .flatten()
+        });
+        let popup = self.popup || egui::Popup::is_any_open(ctx);
+        pressed.is_some_and(|p| popup || !self.area.contains(p))
+    }
+
     /// Region `index` as its text, editable, an error below it, and the edge around it to
     /// drag it by. Returns the undo group of its typing when its text lost the keyboard.
     fn edited_region(&mut self, ui: &mut Ui, index: usize, colors: &Colors) -> Option<u64> {
@@ -1356,14 +1402,7 @@ impl Sheet {
         // egui takes the keyboard from the field at a press elsewhere; at one outside the
         // worksheet (the toolbar, the palette, a menu), it stays, for the button or menu
         // item to act on the field.
-        let pressed = ctx.input(|i| {
-            (i.pointer.any_down() || i.pointer.any_released())
-                .then(|| i.pointer.latest_pos())
-                .flatten()
-        });
-        let outside =
-            pressed.is_some_and(|p| !self.area.contains(p) || egui::Popup::is_any_open(&ctx));
-        let kept = outside && self.editing.is_some_and(|(i, _)| i == id);
+        let kept = self.pressed_outside(&ctx) && self.editing.is_some_and(|(i, _)| i == id);
         if kept && !response.has_focus() {
             ctx.memory_mut(|m| m.request_focus(editor_id(id)));
         }
@@ -2317,6 +2356,27 @@ fn units_apart(text: &str, font: &FontId, ink: Color32, unit: Color32) -> egui::
     }
     job.append(&text[at..], 0.0, format(ink));
     job
+}
+
+/// The characters of `text` selected in the text field `id` that holds it; its end, if the
+/// field has no caret yet.
+fn selected_chars(ctx: &egui::Context, id: Id, text: &str) -> Range<usize> {
+    let chars = text.chars().count();
+    TextEditState::load(ctx, id)
+        .and_then(|state| state.cursor.char_range())
+        .map_or(chars..chars, |range| {
+            let [start, end] = range
+                .sorted_cursors()
+                .map(|c| usize::from(c.index).min(chars));
+            start..end
+        })
+}
+
+/// `text` with `new` in place of its characters `chars`.
+fn replaced(text: &str, chars: Range<usize>, new: &str) -> String {
+    let byte = |c: usize| text.char_indices().nth(c).map_or(text.len(), |(b, _)| b);
+    let (start, end) = (byte(chars.start), byte(chars.end));
+    format!("{}{new}{}", &text[..start], &text[end..])
 }
 
 /// Puts the caret of the text field `id` after its `chars`th character.
