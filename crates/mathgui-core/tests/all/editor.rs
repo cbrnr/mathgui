@@ -509,7 +509,7 @@ enum Key {
 
 fn keys() -> impl Strategy<Value = Vec<Key>> {
     let key = prop_oneof![
-        4 => prop::sample::select(vec!['a', '1', '[', ']', ',', '.', '⊤', '+', '*', '/', '^', '_', '√', '\\', 'p', 'i', '(', ')', ':', '=', ' ', '-', '{', '}', ';', '<', 'f', 'o', 'r'])
+        4 => prop::sample::select(vec!['s', 't', 'e', 'a', '1', '[', ']', ',', '.', '⊤', '+', '*', '/', '^', '_', '√', '\\', 'p', 'i', '(', ')', ':', '=', ' ', '-', '{', '}', ';', '<', 'f', 'o', 'r'])
             .prop_map(Key::Char),
         1 => any::<bool>().prop_map(Key::Left),
         1 => any::<bool>().prop_map(Key::Right),

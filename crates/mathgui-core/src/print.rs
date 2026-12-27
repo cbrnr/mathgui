@@ -5,7 +5,7 @@
 
 use std::fmt::{self, Display, Formatter, Write as _};
 
-use crate::ast::{Condition, Expr, Form, Op, Statement, Unit};
+use crate::ast::{Condition, Expr, Form, Index, Op, Statement, Unit};
 use crate::commands::ANGLE;
 use crate::units;
 
@@ -62,7 +62,7 @@ impl Display for Expr {
             // `30°`: the degree sign, alone, follows its number without a space.
             Expr::Quantity(number, unit) => {
                 match **number {
-                    Expr::Number(_) | Expr::Imaginary(_) | Expr::Matrix(_) => {
+                    Expr::Number(_) | Expr::Imaginary(_) | Expr::Matrix(_) | Expr::Loops(..) => {
                         write!(f, "{number}")?;
                     }
                     _ if polar_quantity(number, unit) => write!(f, "{number}")?,
@@ -93,6 +93,25 @@ impl Display for Expr {
                 }
                 f.write_char(']')
             }
+            Expr::Loops(element, loops) => {
+                write!(f, "[{element}")?;
+                for each in loops {
+                    write!(f, " for {} in {}", each.name, each.values)?;
+                }
+                f.write_char(']')
+            }
+            Expr::Range(from, to, step) => {
+                operand_of(f, from, SUM, true)?;
+                f.write_str("..")?;
+                operand_of(f, to, SUM, true)?;
+                match step {
+                    Some(step) => {
+                        f.write_str(" step ")?;
+                        operand_of(f, step, SUM, true)
+                    }
+                    None => Ok(()),
+                }
+            }
             Expr::Index(value, indexes) => {
                 if takes_index(value) {
                     write!(f, "{value}[")?;
@@ -119,13 +138,22 @@ impl Display for Expr {
     }
 }
 
-/// `exprs` with commas between them.
-fn list(f: &mut Formatter<'_>, exprs: &[Expr]) -> fmt::Result {
-    for (i, expr) in exprs.iter().enumerate() {
+impl Display for Index {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        match self {
+            Index::At(expr) => write!(f, "{expr}"),
+            Index::All => f.write_str(".."),
+        }
+    }
+}
+
+/// `items` with commas between them.
+fn list(f: &mut Formatter<'_>, items: &[impl Display]) -> fmt::Result {
+    for (i, item) in items.iter().enumerate() {
         if i > 0 {
             f.write_str(", ")?;
         }
-        write!(f, "{expr}")?;
+        write!(f, "{item}")?;
     }
     Ok(())
 }
@@ -134,7 +162,12 @@ fn list(f: &mut Formatter<'_>, exprs: &[Expr]) -> fmt::Result {
 pub(crate) fn takes_index(value: &Expr) -> bool {
     matches!(
         value,
-        Expr::Name(_) | Expr::Call(..) | Expr::CallEach(..) | Expr::Matrix(_) | Expr::Index(..)
+        Expr::Name(_)
+            | Expr::Call(..)
+            | Expr::CallEach(..)
+            | Expr::Matrix(_)
+            | Expr::Loops(..)
+            | Expr::Index(..)
     )
 }
 
@@ -254,7 +287,7 @@ fn bare_angle(angle: &Expr) -> bool {
     match inner {
         // A matrix takes its unit whole: `[1; 2] rad*s`.
         Expr::Quantity(number, unit) => {
-            units::is_angle(unit) && !matches!(**number, Expr::Matrix(_))
+            units::is_angle(unit) && !matches!(**number, Expr::Matrix(_) | Expr::Loops(..))
         }
         Expr::Number(_)
         | Expr::Imaginary(_)
@@ -305,6 +338,7 @@ const ATOM: u8 = 10;
 
 fn tightness(expr: &Expr) -> u8 {
     match expr {
+        Expr::Range(..) => 0,
         Expr::Binary(Op::Add | Op::Sub, ..) => SUM,
         Expr::Binary(Op::Mul | Op::Div | Op::EachMul | Op::EachDiv, ..) => PRODUCT,
         Expr::Neg(_) => NEG,
@@ -318,6 +352,7 @@ fn tightness(expr: &Expr) -> u8 {
         | Expr::Call(..)
         | Expr::CallEach(..)
         | Expr::Matrix(_)
+        | Expr::Loops(..)
         | Expr::Index(..)
         | Expr::Piecewise { .. } => ATOM,
     }

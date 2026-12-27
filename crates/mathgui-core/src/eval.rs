@@ -16,7 +16,7 @@ use std::collections::HashMap;
 
 use num_complex::Complex64;
 
-use crate::ast::{Comparison, Condition, Expr, Form, Op, Statement, Unit};
+use crate::ast::{Comparison, Condition, Expr, Form, Index, Loop, Op, Statement, Unit};
 use crate::builtins::{self, Arity, Function, unit_text};
 use crate::matrix::Matrix;
 use crate::units;
@@ -80,7 +80,8 @@ enum Definition {
 }
 
 /// Where an expression is evaluated: the definitions before `before`, the parameters of
-/// the function whose body it is, and that function's name.
+/// the function whose body it is and the names of the loops around it, the innermost last,
+/// and that function's name.
 #[derive(Clone, Copy)]
 struct Context<'a> {
     before: usize,
@@ -223,9 +224,25 @@ impl Scope {
                 let value = self.eval(value, context)?;
                 let indexes = indexes
                     .iter()
-                    .map(|index| whole_index(&self.eval(index, context)?))
+                    .enumerate()
+                    .map(|(i, index)| match index {
+                        Index::At(index) => whole_indexes(&self.eval(index, context)?),
+                        Index::All => Ok((1..=length(&value, i, indexes.len())).collect()),
+                    })
                     .collect::<Result<Vec<_>, _>>()?;
-                element(&value, &indexes).map(Value::from)
+                elements(&value, &indexes)
+            }
+            Expr::Loops(element, loops) => self.loops(element, loops, context),
+            Expr::Range(from, to, step) => {
+                let end = |end: &Expr| match self.eval(end, context)? {
+                    Value::Scalar(scalar) => Ok(scalar),
+                    value => Err(other(format!(
+                        "a range goes from one number to another, not {}",
+                        value.describe()
+                    ))),
+                };
+                let step = step.as_deref().map(end).transpose()?;
+                range(end(from)?, end(to)?, step)
             }
             Expr::Piecewise { cases, otherwise } => {
                 for case in cases {
@@ -241,6 +258,56 @@ impl Scope {
                 }
             }
         }
+    }
+
+    /// What `element` gives for each value of its `loops`: a column, or for two a matrix, the
+    /// first going down and the second across.
+    fn loops(&self, element: &Expr, loops: &[Loop], context: Context) -> Result<Value, EvalError> {
+        let mut values = Vec::with_capacity(loops.len());
+        for each in loops {
+            let value = self.eval(&each.values, context)?;
+            if matches!(&value, Value::Matrix(m) if !m.is_vector()) {
+                return Err(other(format!(
+                    "{} goes through a vector, not {}",
+                    each.name,
+                    value.describe()
+                )));
+            }
+            values.push(value);
+        }
+        let one = Value::from(Scalar::real(0.0));
+        let rows = values.first().unwrap_or(&one).elements();
+        let columns = values.get(1).map(Value::elements);
+        let width = columns.map_or(1, <[Scalar]>::len);
+        if rows.len().saturating_mul(width) > MAX_ELEMENTS {
+            return Err(too_many());
+        }
+        let mut params = context.params.to_vec();
+        let outer = params.len();
+        params.extend(loops.iter().map(|each| (each.name.as_str(), one.clone())));
+        let mut elements = Vec::with_capacity(rows.len() * width);
+        for row in rows {
+            params[outer].1 = (*row).into();
+            for column in 0..width {
+                if let Some(columns) = columns {
+                    params[outer + 1].1 = columns[column].into();
+                }
+                let inner = Context {
+                    params: &params,
+                    ..context
+                };
+                match self.eval(element, inner)? {
+                    Value::Scalar(scalar) => elements.push(scalar),
+                    value => {
+                        return Err(other(format!(
+                            "an element of a matrix is a number, not {}",
+                            value.describe()
+                        )));
+                    }
+                }
+            }
+        }
+        Ok(Matrix::new(rows.len(), width, elements).into_value())
     }
 
     /// Whether `condition` holds.
@@ -269,7 +336,7 @@ impl Scope {
 
     /// The value of the variable or constant `name`.
     fn variable(&self, name: &str, context: Context) -> Result<Value, EvalError> {
-        if let Some((_, value)) = context.params.iter().find(|(p, _)| *p == name) {
+        if let Some((_, value)) = context.params.iter().rev().find(|(p, _)| *p == name) {
             return Ok(value.clone());
         }
         match self.lookup(name, context.before) {
@@ -476,47 +543,81 @@ fn number(value: Value) -> Result<Scalar, EvalError> {
     }
 }
 
-/// `index` as a whole number from 1, up to rounding.
-fn whole_index(index: &Value) -> Result<usize, EvalError> {
-    if let Value::Scalar(Scalar { number, dim }) = index
-        && dim.is_none()
-        && number.im == 0.0
-        && number.re.round() >= 1.0
-        && (number.re - number.re.round()).abs() <= ROUNDING * number.re
-    {
-        return Ok(number.re.round() as usize);
+/// The whole numbers from 1, up to rounding, that `index` holds: one, or those of a vector.
+fn whole_indexes(index: &Value) -> Result<Vec<usize>, EvalError> {
+    if matches!(index, Value::Matrix(m) if !m.is_vector()) {
+        return Err(other(format!(
+            "an index is a number or a vector, not {}",
+            index.describe()
+        )));
     }
-    Err(other(format!(
-        "an index is a whole number from 1, not {}",
-        format(index, None)
-    )))
+    let whole = |&index: &Scalar| {
+        let Scalar { number, dim } = index;
+        let nearest = number.re.round();
+        let is_whole = dim.is_none()
+            && number.im == 0.0
+            && nearest >= 1.0
+            && (number.re - nearest).abs() <= ROUNDING * nearest;
+        if is_whole {
+            return Ok(nearest as usize);
+        }
+        Err(other(format!(
+            "an index is a whole number from 1, not {}",
+            format(&index.into(), None)
+        )))
+    };
+    index.elements().iter().map(whole).collect()
 }
 
-/// The element of `value` at `indexes`: its number in a vector, or its row and column.
-fn element(value: &Value, indexes: &[usize]) -> Result<Scalar, EvalError> {
+/// How many elements the `i`th of `count` indexes of `value` counts: its rows, its columns, or
+/// a vector's elements.
+fn length(value: &Value, i: usize, count: usize) -> usize {
     let (rows, columns) = match value {
         Value::Scalar(_) => (1, 1),
         Value::Matrix(matrix) => (matrix.rows(), matrix.columns()),
     };
-    let at = match *indexes {
-        [row, column] if row <= rows && column <= columns => (row - 1) * columns + column - 1,
-        [index] if rows > 1 && columns > 1 => {
+    match (count, i) {
+        (1, _) => rows.max(columns),
+        (_, 0) => rows,
+        _ => columns,
+    }
+}
+
+/// The elements of `value` at `indexes`: their numbers in a vector, or their rows and
+/// columns.
+fn elements(value: &Value, indexes: &[Vec<usize>]) -> Result<Value, EvalError> {
+    let matrix = match value {
+        Value::Scalar(scalar) => Matrix::new(1, 1, vec![*scalar]),
+        Value::Matrix(matrix) => matrix.clone(),
+    };
+    let first = [1];
+    let (rows, columns): (&[usize], &[usize]) = match indexes {
+        [rows, columns] => (rows, columns),
+        [index] if matrix.rows() == 1 => (&first, index),
+        [index] if matrix.columns() == 1 => (index, &first),
+        _ => {
             return Err(other(format!(
-                "{} needs a row and a column, such as [{index}, 1]",
+                "{} needs a row and a column, such as [1, 2]",
                 value.describe()
             )));
         }
-        [index] if index <= rows * columns => index - 1,
-        _ => {
-            let written: Vec<String> = indexes.iter().map(usize::to_string).collect();
-            return Err(other(format!(
-                "{} has no element [{}]",
-                value.describe(),
-                written.join(", ")
-            )));
-        }
     };
-    Ok(value.elements()[at])
+    let row = rows.iter().find(|&&row| row > matrix.rows());
+    let column = columns.iter().find(|&&column| column > matrix.columns());
+    if row.is_some() || column.is_some() {
+        let row = row.unwrap_or(&rows[0]);
+        let column = column.unwrap_or(&columns[0]);
+        let place = match indexes.len() {
+            1 => row.max(column).to_string(),
+            _ => format!("{row}, {column}"),
+        };
+        return Err(other(format!(
+            "{} has no element [{place}]",
+            value.describe()
+        )));
+    }
+    let from_0 = |places: &[usize]| places.iter().map(|i| i - 1).collect::<Vec<_>>();
+    Ok(matrix.part(&from_0(rows), &from_0(columns)).into_value())
 }
 
 /// `left op right`: of numbers, matrices, or a number and each element of a matrix.
@@ -589,6 +690,80 @@ fn combine(op: Op, left: Value, right: Value) -> Result<Value, EvalError> {
         ))),
         (Op::Polar, ..) => Err(other("∠ goes between two numbers")),
     }
+}
+
+/// How many elements a range or loops may make, so that a slip such as a tiny step fails at
+/// once.
+const MAX_ELEMENTS: usize = 1_000_000;
+
+fn too_many() -> EvalError {
+    other("that would be more than a million elements")
+}
+
+/// The numbers from `from` to `to`, `step` apart (1 without one), in a column. The last is
+/// `to` where the steps reach it but for rounding.
+fn range(from: Scalar, to: Scalar, step: Option<Scalar>) -> Result<Value, EvalError> {
+    // A plain 0 fits the other end's unit: `0..10 m`.
+    let dim = if from.is_plain_zero() {
+        to.dim
+    } else {
+        from.dim
+    };
+    let fits = |end: Scalar| end.dim == dim || end.is_plain_zero();
+    let step = match step {
+        Some(step) => step,
+        None if dim.is_none() => Scalar::real(1.0),
+        None => {
+            return Err(other(
+                "a range with a unit needs a step, such as 0..1 m step 10 cm",
+            ));
+        }
+    };
+    if let Some(end) = [from, to].into_iter().find(|&end| !fits(end)) {
+        return Err(other(format!(
+            "a range can't go from {} to {}",
+            unit_text(if fits(from) { dim } else { from.dim }),
+            unit_text(end.dim)
+        )));
+    }
+    if step.dim != dim {
+        return Err(other(format!(
+            "the step is in {}, but the range in {}",
+            unit_text(step.dim),
+            unit_text(dim)
+        )));
+    }
+    if [from, to, step].iter().any(|v| v.number.im != 0.0) {
+        return Err(other("a range goes through real numbers"));
+    }
+    let (first, last, by) = (from.number.re, to.number.re, step.number.re);
+    if by == 0.0 {
+        return Err(other("the step of a range can't be 0"));
+    }
+    let steps = (last - first) / by;
+    if steps < 0.0 {
+        return Err(other(if by > 0.0 {
+            "the range is empty: it ends before it begins; to count down, give a step below 0"
+        } else {
+            "the range is empty: its step leads away from its end"
+        }));
+    }
+    let whole = steps.round();
+    let reached = (steps - whole).abs() <= 1e-9 * whole.max(1.0);
+    let count = if reached { whole } else { steps.floor() };
+    if count >= MAX_ELEMENTS as f64 {
+        return Err(too_many());
+    }
+    let count = count as usize;
+    let elements = (0..=count).map(|i| Scalar {
+        number: Complex64::from(if reached && i == count && i > 0 {
+            last
+        } else {
+            first + i as f64 * by
+        }),
+        dim,
+    });
+    Ok(Matrix::new(count + 1, 1, elements.collect()).into_value())
 }
 
 /// How far apart two values may be, relative to the larger, and still be equal: `0.1 + 0.2`

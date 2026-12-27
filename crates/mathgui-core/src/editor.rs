@@ -33,7 +33,8 @@
 //! - `[` after an operand is the index of an element (`v[1]`), and elsewhere a matrix: `,`
 //!   goes to the next element of the row, making a column where there is none to fill, `;`
 //!   to the next row, and `]` leaves the brackets, dropping the rows and columns left empty
-//!   at the end. `.` before `*` and `/` makes them ⊙ and ⊘, for each element.
+//!   at the end. `.` before `*` and `/` makes them ⊙ and ⊘, for each element, and `..` is the
+//!   sign of a range. `for` in a matrix and `step` in a range leave the fraction before them.
 //! - Backspace removes the character before the caret; at the start of a structure's row,
 //!   it takes the structure apart, keeping what it held (a fraction just made of `x` goes
 //!   back to `x`). Delete removes the character after the caret.
@@ -42,9 +43,9 @@
 //! drag selects from where it began to the pointer, in the row both are in or around; a
 //! double-click the operand under the pointer ([`Editor::select_operand`]).
 
-use crate::commands::{ANGLE, EACH_OVER, EACH_TIMES, command};
+use crate::commands::{ANGLE, EACH_OVER, EACH_TIMES, RANGE, command};
 use crate::parts::{self, Kind, Levels, word};
-use crate::rows::{CONDITION_WORDS, Caret, CaseRows, Node, OTHERWISE, Row, Step};
+use crate::rows::{CONDITION_WORDS, Caret, CaseRows, LOOP_WORDS, Node, OTHERWISE, Row, Step};
 use crate::typeset::DEFINE;
 
 /// A formula being edited: its tree, the caret and the selection.
@@ -72,7 +73,7 @@ pub struct Selection {
 /// less tightly than a power, and Space.
 const LEAVES_SUP: &[char] = &[
     ' ', '+', '-', '\u{2212}', '*', '\u{B7}', '\u{D7}', '/', '\u{F7}', '=', ',', ':', DEFINE,
-    ANGLE, '@', '<', '>', '!', '\u{2260}', '\u{2264}', '\u{2265}', EACH_TIMES, EACH_OVER,
+    ANGLE, '@', '<', '>', '!', '\u{2260}', '\u{2264}', '\u{2265}', EACH_TIMES, EACH_OVER, RANGE,
 ];
 
 impl Editor {
@@ -210,11 +211,11 @@ impl Editor {
         if !c.is_ascii_alphabetic() && self.end_command(c) {
             return;
         }
-        if !word(c) && self.end_word(c) {
+        if !word(c) && (self.end_word(c) || self.end_loop_word(c)) {
             return;
         }
         self.join(c);
-        if self.each_operator(c) {
+        if self.dotted_operator(c) {
             return;
         }
         match c {
@@ -278,10 +279,10 @@ impl Editor {
         c == ' '
     }
 
-    /// Makes the `.` before the caret and `c` the operator for each element they spell, ⊙ or
-    /// ⊘; whether they do.
-    fn each_operator(&mut self, c: char) -> bool {
-        let Some(sign) = parts::each_sign(Some(&c)) else {
+    /// Makes the `.` before the caret and `c` the operator they spell, ⊙, ⊘ or ‥; whether they
+    /// do.
+    fn dotted_operator(&mut self, c: char) -> bool {
+        let Some(sign) = parts::dotted_sign(Some(&c)) else {
             return false;
         };
         let Some(at) = self.caret.offset.checked_sub(1) else {
@@ -518,19 +519,7 @@ impl Editor {
         if stays {
             return false;
         }
-        // The Space before it goes with it.
-        let start = match start.checked_sub(1).map(|i| &self.row().nodes[i]) {
-            Some(Node::Char(' ')) => start - 1,
-            _ => start,
-        };
-        if let Some(row) = self.row_mut() {
-            row.nodes.drain(start..offset);
-        }
-        self.caret.offset = start;
-        if keep < self.caret.path.len() {
-            self.caret.offset = self.caret.path[keep].node + 1;
-            self.caret.path.truncate(keep);
-        }
+        self.take_word(start, keep);
         if in_value {
             let child = self.caret.path[depth].child + 1;
             if let Some(case) = self.cases_mut(depth).and_then(|c| c.get_mut(child / 2)) {
@@ -545,6 +534,76 @@ impl Editor {
             self.put(Row::chars(&format!(" {written} ")).nodes);
         }
         c == ' '
+    }
+
+    /// Takes out the word from `start` to the caret, with the Space before it, and leaves the
+    /// structures below the row `keep` steps down the caret's path.
+    fn take_word(&mut self, start: usize, keep: usize) {
+        let end = self.caret.offset;
+        let start = match start.checked_sub(1).map(|i| &self.row().nodes[i]) {
+            Some(Node::Char(' ')) => start - 1,
+            _ => start,
+        };
+        if let Some(row) = self.row_mut() {
+            row.nodes.drain(start..end);
+        }
+        self.caret.offset = start;
+        if let Some(step) = self.caret.path.get(keep) {
+            self.caret.offset = step.node + 1;
+            self.caret.path.truncate(keep);
+        }
+    }
+
+    /// Ends a `for` or a `step` written just before the caret, at the end of a fraction or a
+    /// script, as `c` is typed: it goes after them, into the element of the matrix or the
+    /// range they are part of. Whether that took `c` too, a Space.
+    fn end_loop_word(&mut self, c: char) -> bool {
+        if self.anchor.is_some() {
+            return false;
+        }
+        let (written, start, keep) = if let Some(start) = self.word_before("for") {
+            ("for", start, self.element().map(|depth| depth + 1))
+        } else if let Some(start) = self.word_before("step") {
+            ("step", start, self.range())
+        } else {
+            return false;
+        };
+        let path = &self.caret.path;
+        let Some(keep) = keep.filter(|&keep| keep < path.len()) else {
+            return false;
+        };
+        let at_end = |depth: usize| {
+            let row = self.root.row_at(&path[..depth]);
+            row.is_some_and(|row| path[depth].node + 1 == row.len())
+        };
+        if self.caret.offset < self.row().len() || !(keep..path.len()).all(at_end) {
+            return false;
+        }
+        self.take_word(start, keep);
+        self.put(Row::chars(&format!(" {written} ")).nodes);
+        c == ' '
+    }
+
+    /// The row of the range the caret is in, perhaps in a fraction or a script of it: how
+    /// many steps of the caret's path lead to it.
+    fn range(&self) -> Option<usize> {
+        let path = &self.caret.path;
+        for depth in (0..=path.len()).rev() {
+            let row = self.root.row_at(&path[..depth])?;
+            if row.nodes.contains(&Node::Char(RANGE)) {
+                return Some(depth);
+            }
+            let around = depth.checked_sub(1)?;
+            let node = self
+                .root
+                .row_at(&path[..around])?
+                .nodes
+                .get(path[around].node)?;
+            if !matches!(node, Node::Frac { .. } | Node::Sup(_) | Node::Sub(_)) {
+                return None;
+            }
+        }
+        None
     }
 
     /// Where `written` starts if it is the word just before the caret, not the end of a
@@ -592,7 +651,8 @@ impl Editor {
     }
 
     /// Takes out the space before the caret where `c` goes on with the operand before it: an
-    /// operator, or the end of a structure. After a word that joins conditions it stays.
+    /// operator, or the end of a structure. After a word that joins conditions, or one of loops,
+    /// it stays.
     fn join(&mut self, c: char) {
         let goes_on = LEAVES_SUP.contains(&c) && c != ' '
             || matches!(c, '^' | '_' | ')' | '[' | ']' | ';' | '}');
@@ -609,7 +669,10 @@ impl Editor {
                         || !matches!(self.row().nodes[start - 1], Node::Char(c) if word(c)))
             })
         };
-        if self.in_condition() && CONDITION_WORDS.iter().any(joins) {
+        let in_loop = self.element().is_some() || self.range().is_some();
+        if self.in_condition() && CONDITION_WORDS.iter().any(joins)
+            || in_loop && LOOP_WORDS.iter().any(joins)
+        {
             return;
         }
         if let Some(row) = self.row_mut() {

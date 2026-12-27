@@ -80,8 +80,8 @@ const DIGITS: i32 = 6;
 /// `value` as a result shows it: its number in `unit`, or else in the unit
 /// [`units::default_unit`] gives, then the unit (`9.81 m/s^2`, `(3 - 4i) Ω`). A `unit`
 /// whose dimension isn't `value`'s is left out. A matrix has its elements in brackets, the
-/// unit after them if they share it (`[1, 2; 3, 4] N`), else each its own. See
-/// [`format_number`].
+/// unit after them if they share it (`[1, 2; 3, 4] N`), else each its own; of many rows
+/// or columns only the first and the last ones. See [`format_number`].
 pub fn format(value: &Value, unit: Option<&Unit>) -> String {
     format_with(value, unit, format_number)
 }
@@ -133,16 +133,39 @@ fn format_with(value: &Value, unit: Option<&Unit>, write: fn(Complex64) -> Strin
     }
 }
 
+/// How many rows and columns of a matrix a result shows at most, and how many of them are
+/// the last ones.
+const SHOWN: usize = 10;
+const SHOWN_LAST: usize = 2;
+
+/// Which of `count` rows or columns a result shows: all, or the first and the last ones with
+/// a `None` for those between.
+fn shown_places(count: usize) -> Vec<Option<usize>> {
+    if count <= SHOWN {
+        return (0..count).map(Some).collect();
+    }
+    (0..SHOWN - SHOWN_LAST - 1)
+        .map(Some)
+        .chain([None])
+        .chain((count - SHOWN_LAST..count).map(Some))
+        .collect()
+}
+
 /// The text `write` gives for a number; for a matrix, that of each element, in brackets.
 fn elements(value: &Value, write: impl Fn(Scalar) -> String) -> String {
     match value {
         Value::Scalar(scalar) => write(*scalar),
         Value::Matrix(matrix) => {
-            let rows: Vec<String> = matrix
-                .elements()
-                .chunks(matrix.columns())
-                .map(|row| row.iter().map(|&e| write(e)).collect::<Vec<_>>().join(", "))
-                .collect();
+            let columns = shown_places(matrix.columns());
+            let row = |row: Option<usize>| {
+                let elements = columns.iter().map(|&column| match (row, column) {
+                    (Some(row), Some(column)) => write(matrix.at(row, column)),
+                    (Some(_), None) => "\u{2026}".into(),
+                    (None, _) => "\u{22EE}".into(),
+                });
+                elements.collect::<Vec<_>>().join(", ")
+            };
+            let rows: Vec<String> = shown_places(matrix.rows()).into_iter().map(row).collect();
             format!("[{}]", rows.join("; "))
         }
     }

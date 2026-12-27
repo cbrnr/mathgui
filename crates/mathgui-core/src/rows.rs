@@ -58,6 +58,9 @@ pub struct CaseRows {
 /// The word in place of a condition in the last case of a piecewise definition.
 pub const OTHERWISE: &str = "otherwise";
 
+/// The words of loops and ranges: `[t^2 for t in 0..10 step 2]`.
+pub const LOOP_WORDS: [&str; 3] = ["for", "in", "step"];
+
 /// The words that join conditions.
 pub const CONDITION_WORDS: [&str; 3] = ["and", "or", "not"];
 

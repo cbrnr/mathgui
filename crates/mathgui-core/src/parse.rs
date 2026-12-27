@@ -34,15 +34,19 @@
 //!   counted from 1, of a name, a call, a matrix or what is in parentheses.
 //! - A dot means for each element: `v .* w`, `v ./ w`, `v.^2`, `sin.(v)`. A point before
 //!   such an operator is no number's: `2.*v` is `2 .* v`.
+//! - `0..10 step 0.1` is a column of the numbers from 0 to 10, 0.1 apart; `0..10` has whole
+//!   steps. It binds least of all operators: `1..n + 1` ends at `n + 1`.
+//! - `[t^2 for t in 0..10]` is a column with an element for each value; a second `for` goes
+//!   across. `for` is no name; `in` and `step` are but where these are read.
 //! - `A⊤` is read as `transpose(A)`, `⊙` as `.*` and `⊘` as `./`.
 //! - `·` and `×` are read as `*`, `÷` as `/`, `−` as `-`, `≔` as `:=`.
 
 use std::fmt;
 use std::ops::Range;
 
-use crate::ast::{Case, Comparison, Condition, Expr, Form, Op, Statement, Unit};
+use crate::ast::{Case, Comparison, Condition, Expr, Form, Index, Loop, Op, Statement, Unit};
 use crate::builtins;
-use crate::commands::{ANGLE, EACH_OVER, EACH_TIMES, TRANSPOSE, command};
+use crate::commands::{ANGLE, EACH_OVER, EACH_TIMES, RANGE, TRANSPOSE, command};
 use crate::units;
 
 /// Why text doesn't parse, and where: `span` is a range of bytes in the text.
@@ -190,6 +194,9 @@ enum Token {
     OpenBrace,
     CloseBrace,
     Semicolon,
+    /// `..`, between the ends of a range.
+    Range,
+    For,
     If,
     Otherwise,
     And,
@@ -199,9 +206,10 @@ enum Token {
 }
 
 impl Token {
-    /// The word of a piecewise definition that `name` is, if any.
+    /// The word of a piecewise definition or a loop that `name` is, if any.
     fn word(name: &str) -> Option<Token> {
         Some(match name {
+            "for" => Token::For,
             "if" => Token::If,
             "otherwise" => Token::Otherwise,
             "and" => Token::And,
@@ -248,6 +256,8 @@ impl fmt::Display for Token {
             Token::OpenBrace => "{",
             Token::CloseBrace => "}",
             Token::Semicolon => ";",
+            Token::Range => "..",
+            Token::For => "for",
             Token::If => "if",
             Token::Otherwise => "otherwise",
             Token::And => "and",
@@ -271,6 +281,7 @@ fn tokens(text: &str) -> Result<Vec<(Token, Range<usize>)>, ParseError> {
             '/' | '\u{00F7}' => Some(Token::Slash),
             '^' => Some(Token::Caret),
             ANGLE | '@' => Some(Token::Angle),
+            RANGE => Some(Token::Range),
             EACH_TIMES => Some(Token::EachStar),
             EACH_OVER => Some(Token::EachSlash),
             TRANSPOSE => Some(Token::Transpose),
@@ -291,9 +302,9 @@ fn tokens(text: &str) -> Result<Vec<(Token, Range<usize>)>, ParseError> {
         };
         let token = if let Some(token) = single {
             token
-        } else if let ('.', Some(each)) = (c, each_operator(&text[start..])) {
+        } else if let ('.', Some(operator)) = (c, dotted_operator(&text[start..])) {
             chars.next();
-            each
+            operator
         } else if c.is_whitespace() {
             continue;
         } else if c == crate::rows::PLACEHOLDER {
@@ -427,8 +438,8 @@ fn command_at(text: &str, start: usize) -> (&str, usize) {
     (&text[from..end], end)
 }
 
-/// The operator for each element that `text` starts with: `.*`, `./`, `.^`, `.(`.
-fn each_operator(text: &str) -> Option<Token> {
+/// The operator beginning with a point that `text` starts with: `.*`, `./`, `.^`, `.(`, `..`.
+fn dotted_operator(text: &str) -> Option<Token> {
     let mut chars = text.chars();
     if chars.next() != Some('.') {
         return None;
@@ -438,6 +449,7 @@ fn each_operator(text: &str) -> Option<Token> {
         '/' | '\u{00F7}' => Token::EachSlash,
         '^' => Token::EachCaret,
         '(' => Token::EachOpen,
+        '.' => Token::Range,
         _ => return None,
     })
 }
@@ -453,7 +465,7 @@ fn number_end(text: &str, start: usize) -> usize {
         i
     };
     let mut end = digits(start);
-    if bytes.get(end) == Some(&b'.') && each_operator(&text[end..]).is_none() {
+    if bytes.get(end) == Some(&b'.') && dotted_operator(&text[end..]).is_none() {
         end = digits(end + 1);
     }
     if matches!(bytes.get(end), Some(b'e' | b'E')) {
@@ -582,6 +594,13 @@ impl Parser {
             Token::Close => Err(self.error(") has no ( before it")),
             Token::CloseBrace => Err(self.error("} has no { before it")),
             Token::CloseBracket => Err(self.error("] has no [ before it")),
+            Token::Range => {
+                Err(self.error("a range has two ends; put one before .. in parentheses"))
+            }
+            Token::For => {
+                Err(self
+                    .error("for belongs in brackets, after a single element: [t^2 for t in 0..10]"))
+            }
             Token::Semicolon => {
                 Err(self.error("; belongs in a matrix, such as [1; 2], or a piecewise definition"))
             }
@@ -651,8 +670,32 @@ impl Parser {
             let right = self.with(right, right_at, right_power)?;
             left = Expr::binary(op, left, right);
         }
+        if min == 0 && self.peek() == &Token::Range {
+            left = self.range(left)?;
+        }
         self.leave();
         Ok(left)
+    }
+
+    /// The range that starts at `from`, its `..` next.
+    fn range(&mut self, from: Expr) -> Result<Expr, ParseError> {
+        let after = self.next();
+        let to = self.end_of_range(&after)?;
+        let step = match self.peek() {
+            Token::Name(name) if name == "step" => {
+                let after = self.next();
+                Some(Box::new(self.end_of_range(&after)?))
+            }
+            _ => None,
+        };
+        Ok(Expr::Range(Box::new(from), Box::new(to), step))
+    }
+
+    /// The value after `after` in a range: all that binds more than the range.
+    fn end_of_range(&mut self, after: &Token) -> Result<Expr, ParseError> {
+        let at = self.span().start;
+        let value = self.prefix_after(after, 1)?;
+        self.with(value, at, 1)
     }
 
     /// The number of `magnitude`, which starts at `at`, and the angle after its `∠`, with the
@@ -855,6 +898,9 @@ impl Parser {
                     operand
                 }
             }
+            Token::For => {
+                return Err(self.error("for is a word of loops, not a name"));
+            }
             Token::If | Token::Otherwise | Token::And | Token::Or | Token::Not => {
                 return Err(self.error(format!(
                     "a value is missing before {token} (a word of conditions, not a name)"
@@ -882,18 +928,30 @@ impl Parser {
             if self.peek() == &Token::CloseBracket {
                 return Err(self.error("an index is missing, such as v[1]"));
             }
-            let mut indexes = vec![self.expr(0)?];
+            let mut indexes = vec![self.index()?];
             while self.peek() == &Token::Comma {
                 if indexes.len() == 2 {
                     return Err(self.error("an element has a row and a column, no more"));
                 }
                 self.next();
-                indexes.push(self.expr(0)?);
+                indexes.push(self.index()?);
             }
             self.close_bracket()?;
             value = Expr::Index(Box::new(value), indexes);
         }
         Ok(value)
+    }
+
+    /// One index, up to its `,` or `]`: an expression, or `..` for all.
+    fn index(&mut self) -> Result<Index, ParseError> {
+        if self.peek() != &Token::Range {
+            return Ok(Index::At(self.expr(0)?));
+        }
+        self.next();
+        match self.peek() {
+            Token::Comma | Token::CloseBracket | Token::End => Ok(Index::All),
+            _ => Err(self.error("a range begins with a number, such as 1..3; .. alone takes all")),
+        }
     }
 
     /// The matrix whose `[` comes next, and its `]`.
@@ -904,11 +962,73 @@ impl Parser {
                 self.error("the matrix is empty; write [1, 2] for a row, [1; 2] for a column")
             );
         }
+        // The names loops go through are known before the element that uses them is read.
+        let params = self.params.len();
+        self.params.extend(self.loop_names());
+        let matrix = self.matrix_elements(&mut after);
+        self.params.truncate(params);
+        matrix
+    }
+
+    /// The names after the `for`s of the brackets just opened.
+    fn loop_names(&self) -> Vec<String> {
+        let mut depth = 0;
+        let mut names = Vec::new();
+        for pair in self.tokens[self.at..].windows(2) {
+            match (&pair[0].0, &pair[1].0) {
+                (Token::OpenBracket, _) => depth += 1,
+                (Token::CloseBracket, _) if depth == 0 => break,
+                (Token::CloseBracket, _) => depth -= 1,
+                (Token::For, Token::Name(name)) if depth == 0 => names.push(name.clone()),
+                _ => {}
+            }
+        }
+        names
+    }
+
+    /// The loops of the brackets whose element was read, and the `]` after them.
+    fn loops(&mut self) -> Result<Vec<Loop>, ParseError> {
+        let mut loops: Vec<Loop> = Vec::new();
+        while self.peek() == &Token::For {
+            if loops.len() == 2 {
+                return Err(self.error("a matrix has rows and columns, so no more than two for"));
+            }
+            self.next();
+            let Token::Name(name) = self.peek().clone() else {
+                return Err(self.error("after for comes a name: for t in 0..10"));
+            };
+            if builtins::reserved(&name) {
+                return Err(self.error(format!("{name} is predefined and can't be used after for")));
+            }
+            if loops.iter().any(|l| l.name == name) {
+                return Err(self.error(format!("{name} is used by two for")));
+            }
+            self.next();
+            if self.peek() != &Token::Name("in".into()) {
+                return Err(self.error(format!("after for {name} comes in: for {name} in 0..10")));
+            }
+            let after = self.next();
+            let at = self.span().start;
+            let values = self.prefix_after(&after, 0)?;
+            loops.push(Loop {
+                name,
+                values: self.with(values, at, 0)?,
+            });
+        }
+        self.close_bracket()?;
+        Ok(loops)
+    }
+
+    /// The elements after the `[` just taken, `after`, and their `]`.
+    fn matrix_elements(&mut self, after: &mut Token) -> Result<Expr, ParseError> {
         let mut rows: Vec<Vec<Expr>> = vec![Vec::new()];
         loop {
             let at = self.span().start;
-            let element = self.prefix_after(&after, 0)?;
+            let element = self.prefix_after(after, 0)?;
             let element = self.with(element, at, 0)?;
+            if self.peek() == &Token::For && rows == [[]] {
+                return Ok(Expr::Loops(Box::new(element), self.loops()?));
+            }
             let number = rows.len();
             if let Some(row) = rows.last_mut() {
                 row.push(element);
@@ -936,7 +1056,7 @@ impl Parser {
                     return Ok(Expr::Matrix(rows));
                 }
             }
-            after = self.next();
+            *after = self.next();
         }
     }
 
@@ -948,6 +1068,7 @@ impl Parser {
                 Ok(())
             }
             Token::End => Err(self.error("a ] is missing")),
+            Token::For => Err(self.error("for follows a single element: [t^2 for t in 0..10]")),
             token => Err(self.error(format!("a , or ] is missing before {token}"))),
         }
     }
@@ -1134,6 +1255,8 @@ impl Parser {
     /// be a unit), or parentheses holding only units.
     fn quantity_unit(&mut self, start: usize) -> Result<Option<Unit>, ParseError> {
         match self.peek().clone() {
+            // `0..10 step 0.1`.
+            Token::Name(name) if name == "step" => Ok(None),
             Token::Name(name) if !units::is_unit(&name) => {
                 let number = self.text[start..self.last_end].trim();
                 let factor = if self.tokens.get(self.at + 1).map(|t| &t.0) == Some(&Token::Open) {

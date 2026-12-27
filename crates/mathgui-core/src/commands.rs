@@ -56,6 +56,9 @@ pub const TRANSPOSE: char = '\u{22A4}';
 /// `.*` as one character: each element times the other's.
 pub const EACH_TIMES: char = '\u{2299}';
 
+/// `..` as one character: the numbers from the one before it to the one after it.
+pub const RANGE: char = '\u{2025}';
+
 /// `./` as one character: each element divided by the other's.
 pub const EACH_OVER: char = '\u{2298}';
 

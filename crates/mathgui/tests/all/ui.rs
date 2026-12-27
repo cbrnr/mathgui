@@ -1312,6 +1312,23 @@ fn a_matrix_is_typed_in_both_modes_and_its_product_shown() {
 }
 
 #[test]
+fn a_loop_over_a_range_is_typed_in_both_modes() {
+    for mode in [FormulaMode::Text, FormulaMode::Graphical] {
+        let mut harness = window_in(mode);
+        click_page(&mut harness, pos2(72.0, 72.0));
+        for key in "[1/x for x in 1..2 step 0.5]=".chars() {
+            type_text(&mut harness, &key.to_string());
+        }
+        press(&mut harness, Key::Escape);
+        calculate(&mut harness);
+        assert_eq!(
+            harness.state().sheet().shown(0),
+            Shown::Value("[1; 0.666667; 0.5]".into())
+        );
+    }
+}
+
+#[test]
 fn the_palette_makes_a_matrix_and_its_transpose() {
     let mut harness = window_with_palette(FormulaMode::Graphical);
     click_page(&mut harness, pos2(72.0, 72.0));
@@ -1323,6 +1340,36 @@ fn the_palette_makes_a_matrix_and_its_transpose() {
     click_button(&mut harness, "Transpose");
     type_text(&mut harness, "=");
     assert_eq!(regions(&harness), [math(72.0, 72.0, "transpose([1, 2]) =")]);
+}
+
+#[test]
+fn the_palette_makes_a_loop_over_a_range() {
+    for mode in [FormulaMode::Text, FormulaMode::Graphical] {
+        let mut harness = window_with_palette(mode);
+        click_page(&mut harness, pos2(72.0, 72.0));
+        click_button(
+            &mut harness,
+            "Vector or matrix (, across, ; down), or an index",
+        );
+        // In graphical mode `for` leaves the fraction.
+        type_text(&mut harness, "1/x");
+        click_button(
+            &mut harness,
+            "An element for each value ([t^2 for t in 0..10])",
+        );
+        type_text(&mut harness, "x in 1");
+        click_button(
+            &mut harness,
+            "Range (1..n, 0..1 step 0.1), or all of a row or column (A[1, ..])",
+        );
+        type_text(&mut harness, "3");
+        press(&mut harness, Key::Escape);
+        assert_eq!(
+            regions(&harness),
+            [math(72.0, 72.0, "[1/x for x in 1..3]")],
+            "{mode:?}"
+        );
+    }
 }
 
 #[test]

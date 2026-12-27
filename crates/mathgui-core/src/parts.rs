@@ -15,15 +15,17 @@
 use std::collections::HashMap;
 use std::ops::Range;
 
-use crate::commands::{ANGLE, EACH_OVER, EACH_TIMES, TRANSPOSE};
+use crate::commands::{ANGLE, EACH_OVER, EACH_TIMES, RANGE, TRANSPOSE};
 use crate::editor::Selection;
-use crate::rows::{Caret, CaseRows, Node, OTHERWISE, Row, Step};
+use crate::rows::{Caret, CaseRows, LOOP_WORDS, Node, OTHERWISE, Row, Step};
 use crate::typeset::DEFINE;
 use crate::units::{Role, unit_roles_in};
 
 /// What a part of a row is, from what binds least to what binds most.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Kind {
+    /// `t^2 for t in 0..10`.
+    Loops,
     /// `x < 0 or x > 1`.
     Or,
     /// `x > 0 and x < 1`.
@@ -36,6 +38,8 @@ pub enum Kind {
     Definition,
     /// `a, b`, the arguments of a call.
     List,
+    /// `0..10 step 2`.
+    Range,
     /// `a + b - c`.
     Sum,
     /// `a*b/c`.
@@ -67,7 +71,7 @@ enum Token {
     /// The unit of a number in polar form, after its angle.
     PolarUnit(usize, usize),
     Op(usize, char),
-    /// A word that joins conditions.
+    /// A word that joins conditions, or one of loops and ranges.
     Word(usize, usize, Kind),
 }
 
@@ -107,6 +111,7 @@ fn level(c: char) -> Option<Kind> {
         DEFINE => Some(Kind::Definition),
         '=' | '<' | '>' | '\u{2260}' | '\u{2264}' | '\u{2265}' => Some(Kind::Equation),
         ',' => Some(Kind::List),
+        RANGE => Some(Kind::Range),
         '+' | '-' | '\u{2212}' => Some(Kind::Sum),
         '*' | '/' | '\u{B7}' | '\u{D7}' | '\u{F7}' | '\u{22C5}' | EACH_TIMES | EACH_OVER => {
             Some(Kind::Product)
@@ -154,7 +159,8 @@ fn tokens(row: &Row, condition: bool) -> Vec<Token> {
                 }
                 let joins = condition
                     .then(|| condition_word(&nodes[start..i]))
-                    .flatten();
+                    .flatten()
+                    .or_else(|| loop_word(&nodes[start..i], &tokens));
                 if let Some(kind) = joins {
                     tokens.push(Token::Word(start, i, kind));
                     continue;
@@ -186,6 +192,22 @@ fn tokens(row: &Row, condition: bool) -> Vec<Token> {
     tokens
 }
 
+/// The word of a loop or a range that `nodes` spell after the tokens `before`, as the kind of
+/// part it makes. `in` and `step` are names but after `for t` and `..`.
+fn loop_word(nodes: &[Node], before: &[Token]) -> Option<Kind> {
+    let spells = |word: &str| nodes == Row::chars(word).nodes;
+    let after_for = matches!(
+        before,
+        [.., Token::Word(_, _, Kind::Loops), Token::Operand(..)]
+    );
+    let in_range = before.iter().any(|t| matches!(t, Token::Op(_, RANGE)));
+    if spells("for") || spells("in") && after_for {
+        Some(Kind::Loops)
+    } else {
+        (spells("step") && in_range).then_some(Kind::Range)
+    }
+}
+
 /// The word that joins conditions `nodes` spell, as the kind of part it makes.
 fn condition_word(nodes: &[Node]) -> Option<Kind> {
     let spells = |word: &str| nodes.iter().cloned().eq(word.chars().map(Node::Char));
@@ -199,19 +221,21 @@ fn condition_word(nodes: &[Node]) -> Option<Kind> {
 /// unless it is a part of its own.
 pub fn parts(row: &Row, condition: bool) -> Vec<Part> {
     let mut parts = Vec::new();
-    split(&tokens(row, condition), Kind::Or, &mut parts);
+    split(&tokens(row, condition), Kind::Loops, &mut parts);
     parts
 }
 
 /// The kind that comes after `kind`, binding more.
 fn next(kind: Kind) -> Kind {
     match kind {
+        Kind::Loops => Kind::Or,
         Kind::Or => Kind::And,
         Kind::And => Kind::Not,
         Kind::Not => Kind::Equation,
         Kind::Equation => Kind::Definition,
         Kind::Definition => Kind::List,
-        Kind::List => Kind::Sum,
+        Kind::List => Kind::Range,
+        Kind::Range => Kind::Sum,
         Kind::Sum => Kind::Product,
         Kind::Product => Kind::Negation,
         Kind::Negation => Kind::Polar,
@@ -642,7 +666,8 @@ fn read_row(text: &[char], at: &mut usize, path: &[Step], end: End, chars: &mut 
                 *at += 1;
                 read_cases(text, at, &child(&nodes), chars)
             }
-            '[' if nodes.last().is_some_and(takes_index) => {
+            // `in [1; 2]` goes through a matrix.
+            '[' if nodes.last().is_some_and(takes_index) && !after_loop_word(&text[..start]) => {
                 *at += 1;
                 let inner = read_row(text, at, &child(&nodes), End::Index, chars);
                 if text.get(*at) == Some(&']') {
@@ -654,7 +679,7 @@ fn read_row(text: &[char], at: &mut usize, path: &[Step], end: End, chars: &mut 
                 *at += 1;
                 read_matrix(text, at, &child(&nodes), chars)
             }
-            '.' if let Some(sign) = each_sign(text.get(*at + 1)) => {
+            '.' if let Some(sign) = dotted_sign(text.get(*at + 1)) => {
                 *at += 2;
                 Node::Char(sign)
             }
@@ -740,11 +765,25 @@ fn read_row(text: &[char], at: &mut usize, path: &[Step], end: End, chars: &mut 
     Row::new(nodes)
 }
 
-/// The one character for the operator that `c` makes after a `.`: `⊙` for `.*`, `⊘` for `./`.
-pub(crate) fn each_sign(c: Option<&char>) -> Option<char> {
+/// Whether `text` ends with a word of loops and a space.
+fn after_loop_word(text: &[char]) -> bool {
+    let text: String = text.iter().collect();
+    let before = text.trim_end();
+    before.len() < text.len()
+        && LOOP_WORDS.iter().any(|word| {
+            before
+                .strip_suffix(word)
+                .is_some_and(|rest| rest.ends_with(char::is_whitespace))
+        })
+}
+
+/// The one character for the operator that `c` makes after a `.`: `⊙` for `.*`, `⊘` for `./`,
+/// `‥` for `..`.
+pub(crate) fn dotted_sign(c: Option<&char>) -> Option<char> {
     match c? {
         '*' | '\u{B7}' | '\u{D7}' | '\u{22C5}' => Some(EACH_TIMES),
         '/' | '\u{F7}' => Some(EACH_OVER),
+        '.' => Some(RANGE),
         _ => None,
     }
 }
@@ -769,7 +808,7 @@ fn number_end(text: &[char], start: usize) -> usize {
     let mut end = digits(start);
     if text.get(end) == Some(&'.')
         && !matches!(text.get(end + 1), Some('^' | '('))
-        && each_sign(text.get(end + 1)).is_none()
+        && dotted_sign(text.get(end + 1)).is_none()
     {
         end = digits(end + 1);
     }

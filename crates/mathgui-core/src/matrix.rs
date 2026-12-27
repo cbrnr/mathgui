@@ -5,6 +5,8 @@
 //! one element is that number ([`Matrix::into_value`]). A 0 without a unit fits elements of
 //! any unit, so a stiffness matrix can be written with plain zeros.
 
+use std::sync::Arc;
+
 use num_complex::Complex64;
 
 use crate::ast::Op;
@@ -18,8 +20,8 @@ use crate::value::{Scalar, Value};
 pub struct Matrix {
     rows: usize,
     columns: usize,
-    /// Row after row.
-    elements: Vec<Scalar>,
+    /// Row after row; shared by copies, so that a name's value is had without copying it.
+    elements: Arc<[Scalar]>,
 }
 
 /// A pivot this small beside the largest of its row and column is rounding: the matrix
@@ -33,7 +35,7 @@ impl Matrix {
         Matrix {
             rows,
             columns,
-            elements,
+            elements: elements.into(),
         }
     }
 
@@ -64,6 +66,15 @@ impl Matrix {
         (self.rows, self.columns) == (other.rows, other.columns)
     }
 
+    /// The elements in these `rows` and `columns`, both from 0.
+    pub fn part(&self, rows: &[usize], columns: &[usize]) -> Matrix {
+        let elements = rows
+            .iter()
+            .flat_map(|&row| columns.iter().map(move |&column| self.at(row, column)))
+            .collect();
+        Matrix::new(rows.len(), columns.len(), elements)
+    }
+
     /// The matrix as a value: the number if it has only one element.
     pub fn into_value(self) -> Value {
         match self.elements[..] {
@@ -83,15 +94,13 @@ impl Matrix {
 
     /// The matrix of what `f` gives for each element.
     pub fn map<E>(&self, f: impl FnMut(Scalar) -> Result<Scalar, E>) -> Result<Matrix, E> {
-        Ok(Matrix {
-            elements: self
-                .elements
-                .iter()
-                .copied()
-                .map(f)
-                .collect::<Result<_, _>>()?,
-            ..*self
-        })
+        let elements = self
+            .elements
+            .iter()
+            .copied()
+            .map(f)
+            .collect::<Result<_, _>>()?;
+        Ok(Matrix::new(self.rows, self.columns, elements))
     }
 
     pub fn transposed(&self) -> Matrix {
@@ -106,7 +115,7 @@ impl Matrix {
         let elements = self
             .elements
             .iter()
-            .zip(&other.elements)
+            .zip(other.elements())
             .map(|(&a, &b)| add(op, a, b))
             .collect::<Result<_, _>>()?;
         Ok(Matrix::new(self.rows, self.columns, elements))

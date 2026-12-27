@@ -8,7 +8,7 @@
 //! a group's labels share one baseline, the group's ink centered up and down.
 
 use eframe::egui::{self, Rect, RichText, Sense, StrokeKind, Ui, pos2, vec2};
-use mathgui_core::commands::{ANGLE, EACH_TIMES, TRANSPOSE};
+use mathgui_core::commands::{ANGLE, EACH_TIMES, RANGE, TRANSPOSE};
 use mathgui_core::rows::{Node, Row};
 use mathgui_core::typeset::DEFINE;
 use mathgui_layout::{Formula, Item, MathFont, layout};
@@ -128,6 +128,20 @@ fn structures() -> Vec<Entry> {
             " .* ",
             0,
             "Multiply each element (.*)",
+        ),
+        entry(
+            vec![Node::Char(RANGE)],
+            "..",
+            "..",
+            0,
+            "Range (1..n, 0..1 step 0.1), or all of a row or column (A[1, ..])",
+        ),
+        entry(
+            Row::chars("for").nodes,
+            " for ",
+            " for ",
+            0,
+            "An element for each value ([t^2 for t in 0..10])",
         ),
         entry(vec![Node::Char(DEFINE)], ":", " := ", 0, "Define"),
         entry(vec![Node::Char('=')], "=", " =", 0, "Evaluate"),

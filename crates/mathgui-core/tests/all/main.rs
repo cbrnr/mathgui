@@ -9,6 +9,7 @@ mod matrices;
 mod pages;
 mod parts;
 mod piecewise;
+mod ranges;
 mod rows;
 mod space;
 mod syntax;

@@ -9,8 +9,8 @@
 //! and `transpose(A)` a raised T after `A`. The imaginary unit after a number is `i` or `j`, as
 //! [`ImaginaryUnit`] says: text mode reads both, so the tree's text reads back either way.
 
-use crate::ast::{Condition, Expr, Form, Op, Statement, Unit};
-use crate::commands::{ANGLE, EACH_OVER, EACH_TIMES, TRANSPOSE};
+use crate::ast::{Condition, Expr, Form, Index, Op, Statement, Unit};
+use crate::commands::{ANGLE, EACH_OVER, EACH_TIMES, RANGE, TRANSPOSE};
 use crate::parse::{parse, parse_expr, parse_unit};
 use crate::print::{condition_tightness, polar_quantity, takes_index};
 use crate::rows::{CaseRows, Node, OTHERWISE, Row};
@@ -248,7 +248,7 @@ const ATOM: u8 = 10;
 fn tightness(expr: &Expr) -> u8 {
     match expr {
         // Nothing marks where the cases end but the parentheses around them.
-        Expr::Piecewise { .. } => 0,
+        Expr::Piecewise { .. } | Expr::Range(..) => 0,
         Expr::Binary(Op::Add | Op::Sub, ..) => SUM,
         Expr::Binary(Op::Mul | Op::EachMul | Op::EachDiv, ..) => PRODUCT,
         Expr::Neg(_) => NEG,
@@ -266,6 +266,7 @@ fn tightness(expr: &Expr) -> u8 {
         | Expr::Call(..)
         | Expr::CallEach(..)
         | Expr::Matrix(_)
+        | Expr::Loops(..)
         | Expr::Index(..) => ATOM,
     }
 }
@@ -314,7 +315,7 @@ fn push_expr(out: &mut Vec<Node>, expr: &Expr, imaginary: ImaginaryUnit) {
             // A unit but an angle's would be read as the whole number's.
             let bare = match inner {
                 Expr::Quantity(number, unit) => {
-                    units::is_angle(unit) && !matches!(**number, Expr::Matrix(_))
+                    units::is_angle(unit) && !matches!(**number, Expr::Matrix(_) | Expr::Loops(..))
                 }
                 Expr::Neg(_) => false,
                 inner => tightness(inner) >= QUANTITY,
@@ -344,7 +345,7 @@ fn push_expr(out: &mut Vec<Node>, expr: &Expr, imaginary: ImaginaryUnit) {
         }
         Expr::Quantity(number, unit) => {
             match &**number {
-                Expr::Number(_) | Expr::Imaginary(_) | Expr::Matrix(_) => {
+                Expr::Number(_) | Expr::Imaginary(_) | Expr::Matrix(_) | Expr::Loops(..) => {
                     push_expr(out, number, imaginary);
                 }
                 inner if polar_quantity(inner, unit) => push_expr(out, inner, imaginary),
@@ -373,9 +374,38 @@ fn push_expr(out: &mut Vec<Node>, expr: &Expr, imaginary: ImaginaryUnit) {
                 .map(|row| row.iter().map(|e| self::expr(e, imaginary)).collect())
                 .collect(),
         )),
+        Expr::Loops(element, loops) => {
+            let mut inner = self::expr(element, imaginary).nodes;
+            for each in loops {
+                inner.extend(Row::chars(" for ").nodes);
+                push_name(&mut inner, &each.name);
+                inner.extend(Row::chars(" in ").nodes);
+                push_expr(&mut inner, &each.values, imaginary);
+            }
+            out.push(Node::Matrix(vec![vec![Row::new(inner)]]));
+        }
+        Expr::Range(from, to, step) => {
+            push_operand(out, from, SUM, true, imaginary);
+            out.push(Node::Char(RANGE));
+            push_operand(out, to, SUM, true, imaginary);
+            if let Some(step) = step {
+                out.extend(Row::chars(" step ").nodes);
+                push_operand(out, step, SUM, true, imaginary);
+            }
+        }
         Expr::Index(value, indexes) => {
             push_indexed(out, value, imaginary);
-            out.push(Node::Index(list(indexes, imaginary)));
+            let mut row = Vec::new();
+            for (i, index) in indexes.iter().enumerate() {
+                if i > 0 {
+                    row.push(Node::Char(','));
+                }
+                match index {
+                    Index::At(expr) => push_expr(&mut row, expr, imaginary),
+                    Index::All => row.push(Node::Char(RANGE)),
+                }
+            }
+            out.push(Node::Index(Row::new(row)));
         }
         Expr::Piecewise { cases, otherwise } => {
             let mut rows: Vec<CaseRows> = cases

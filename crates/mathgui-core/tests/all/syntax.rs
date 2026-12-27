@@ -1,7 +1,9 @@
 //! Text mode's syntax: what formulas mean, how they print, and the errors in those that
 //! don't parse.
 
-use mathgui_core::ast::{Case, Comparison, Condition, Expr, Form, Op, Statement, Unit};
+use mathgui_core::ast::{
+    Case, Comparison, Condition, Expr, Form, Index, Loop, Op, Statement, Unit,
+};
 use mathgui_core::parse::{parse, parse_expr, parse_unit};
 use mathgui_core::units::is_angle;
 use proptest::prelude::*;
@@ -567,8 +569,36 @@ pub fn exprs() -> impl Strategy<Value = Expr> {
                 all.truncate(2 * columns);
                 Expr::Matrix(all.chunks(columns).map(<[_]>::to_vec).collect())
             }),
-            (inner.clone(), prop::collection::vec(inner.clone(), 1..3))
-                .prop_map(|(value, indexes)| Expr::Index(Box::new(value), indexes)),
+            (
+                inner.clone(),
+                prop::collection::vec(prop::option::of(inner.clone()), 1..3)
+            )
+                .prop_map(|(value, indexes)| {
+                    let index = |at: Option<Expr>| at.map_or(Index::All, Index::At);
+                    Expr::Index(Box::new(value), indexes.into_iter().map(index).collect())
+                }),
+            (
+                inner.clone(),
+                prop::sample::subsequence(vec!["i", "x", "step", "v_0"], 1..3),
+                prop::collection::vec(inner.clone(), 2),
+            )
+                .prop_map(|(element, names, values)| {
+                    let loops = names.into_iter().zip(values).map(|(name, values)| Loop {
+                        name: name.into(),
+                        values,
+                    });
+                    Expr::Loops(Box::new(element), loops.collect())
+                }),
+            (
+                inner.clone(),
+                inner.clone(),
+                prop::option::of(inner.clone())
+            )
+                .prop_map(|(from, to, step)| Expr::Range(
+                    Box::new(from),
+                    Box::new(to),
+                    step.map(Box::new)
+                )),
             // A unit after parentheses.
             (inner, units()).prop_map(|(inner, unit)| Expr::quantity(inner, unit)),
         ]

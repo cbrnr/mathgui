@@ -41,14 +41,37 @@ pub enum Expr {
     CallEach(String, Vec<Expr>),
     /// `[1, 2; 3, 4]`: the elements of each row, as many in each (at least one).
     Matrix(Vec<Vec<Expr>>),
-    /// An element: `v[1]`, or `A[1, 2]` by its row and column, from 1.
-    Index(Box<Expr>, Vec<Expr>),
+    /// `[t^2 for t in 0..10]`: a column of what the element gives for each value its loop
+    /// goes through; with two loops a matrix, the first going down, the second across.
+    Loops(Box<Expr>, Vec<Loop>),
+    /// `0..10 step 0.1`: a column of numbers from the first up to the second, 1 apart or as
+    /// far as the third says.
+    Range(Box<Expr>, Box<Expr>, Option<Box<Expr>>),
+    /// An element: `v[1]`, or `A[1, 2]` by its row and column, from 1; or several: `v[2..4]`,
+    /// `A[1, ..]`.
+    Index(Box<Expr>, Vec<Index>),
     /// `{0 if x < 0; x otherwise}`: the value of the first case whose condition holds (at
     /// least one case), or the one `otherwise`.
     Piecewise {
         cases: Vec<Case>,
         otherwise: Option<Box<Expr>>,
     },
+}
+
+/// Which elements, rows or columns an index takes.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Index {
+    /// The one at a number, or those at the numbers of a vector.
+    At(Expr),
+    /// All: `..`.
+    All,
+}
+
+/// What a loop goes through: `for t in 0..10`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Loop {
+    pub name: String,
+    pub values: Expr,
 }
 
 /// A case of a piecewise definition: `0 if x < 0`.

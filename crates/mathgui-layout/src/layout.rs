@@ -10,8 +10,8 @@
 //!
 //! Coordinates are in points: x from the formula's left edge, y downward from its baseline.
 
-use mathgui_core::commands::{ANGLE, EACH_OVER, EACH_TIMES, TRANSPOSE};
-use mathgui_core::rows::{CONDITION_WORDS, Caret, Node, Row, Step};
+use mathgui_core::commands::{ANGLE, EACH_OVER, EACH_TIMES, RANGE, TRANSPOSE};
+use mathgui_core::rows::{CONDITION_WORDS, Caret, LOOP_WORDS, Node, Row, Step};
 use mathgui_core::units::unit_roles_in;
 
 use crate::font::{Constants, Face, GlyphBox, MathFont};
@@ -295,7 +295,9 @@ fn shown(c: char, italic: bool) -> (char, Class) {
         'A'..='Z' if italic => (offset(0x1D434, 'A'), Class::Ordinary),
         '-' | '\u{2212}' => (Some('\u{2212}'), Class::Binary),
         '*' | '\u{B7}' | '\u{22C5}' => (Some('\u{22C5}'), Class::Binary),
-        '+' | '/' | '\u{D7}' | '\u{F7}' | EACH_TIMES | EACH_OVER => (Some(c), Class::Binary),
+        '+' | '/' | '\u{D7}' | '\u{F7}' | EACH_TIMES | EACH_OVER | RANGE => {
+            (Some(c), Class::Binary)
+        }
         '=' | '<' | '>' | '\u{2264}' | '\u{2265}' | '\u{2260}' | '\u{2254}' => {
             (Some(c), Class::Relation)
         }
@@ -337,13 +339,16 @@ fn styles(row: &Row, units: &[bool]) -> Vec<Option<(char, Class)>> {
             let operand_before = match i.checked_sub(1).map(|j| (&row.nodes[j], styles[j])) {
                 None => false,
                 Some((Node::Char('('), _)) => false,
-                Some((Node::Char(' '), _)) => !after_condition_word(row, i - 1),
+                Some((Node::Char(' '), _)) => !after_word(row, i - 1),
                 Some((_, Some((_, before)))) => before == Class::Ordinary,
                 Some((_, None)) => true,
             };
             // `5∠-30°`: the angle's sign.
             let angle = i > 0 && row.nodes[i - 1] == Node::Char(ANGLE);
-            if !operand_before || angle {
+            if !operand_before && c == RANGE {
+                // `A[.., 2]`: a little space keeps the dots from the comma.
+                class = Class::Punctuation;
+            } else if !operand_before || angle {
                 class = Class::Ordinary;
             }
         }
@@ -353,10 +358,10 @@ fn styles(row: &Row, units: &[bool]) -> Vec<Option<(char, Class)>> {
     styles
 }
 
-/// Whether the nodes of `row` before `end` end with a word that joins conditions, after
-/// which a sign is an operand's: `x < 0 and -1 < y`.
-fn after_condition_word(row: &Row, end: usize) -> bool {
-    CONDITION_WORDS.iter().any(|word| {
+/// Whether the nodes of `row` before `end` end with a word that joins conditions, or one of
+/// loops, after which a sign is an operand's: `x < 0 and -1 < y`, `for x in -1..1`.
+fn after_word(row: &Row, end: usize) -> bool {
+    CONDITION_WORDS.iter().chain(&LOOP_WORDS).any(|word| {
         end.checked_sub(word.len()).is_some_and(|start| {
             row.nodes[start..end] == Row::chars(word).nodes
                 && (start == 0 || row.nodes[start - 1] == Node::Char(' '))
