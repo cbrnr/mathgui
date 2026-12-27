@@ -11,7 +11,7 @@
 //!
 //! Coordinates are in points: x from the formula's left edge, y downward from its baseline.
 
-use mathgui_core::commands::{ANGLE, EACH_OVER, EACH_TIMES, ELEMENT_OF, RANGE, TRANSPOSE};
+use mathgui_core::commands::{ANGLE, ARROW, EACH_OVER, EACH_TIMES, ELEMENT_OF, RANGE, TRANSPOSE};
 use mathgui_core::rows::{CONDITION_WORDS, Caret, LOOP_WORDS, Node, Row, Step};
 use mathgui_core::units::unit_roles_in;
 
@@ -59,6 +59,8 @@ pub enum Item {
     Placeholder(Rect),
     /// A line through `points`, `width` wide: a radical sign, tall parentheses.
     Path { points: Vec<[f32; 2]>, width: f32 },
+    /// A filled shape without dents, by its corners: an arrowhead, a point of a plot.
+    Shape(Vec<[f32; 2]>),
 }
 
 impl Item {
@@ -83,6 +85,9 @@ impl Item {
                 points: points.iter().map(|[x, y]| [x + dx, y + dy]).collect(),
                 width,
             },
+            Item::Shape(points) => {
+                Item::Shape(points.iter().map(|[x, y]| [x + dx, y + dy]).collect())
+            }
         }
     }
 }
@@ -301,9 +306,8 @@ fn shown(c: char, italic: bool) -> (char, Class) {
         '+' | '/' | '\u{D7}' | '\u{F7}' | EACH_TIMES | EACH_OVER | RANGE => {
             (Some(c), Class::Binary)
         }
-        '=' | '<' | '>' | '\u{2264}' | '\u{2265}' | '\u{2260}' | '\u{2254}' | ELEMENT_OF => {
-            (Some(c), Class::Relation)
-        }
+        '=' | '<' | '>' | '\u{2264}' | '\u{2265}' | '\u{2260}' | '\u{2254}' | ELEMENT_OF
+        | ARROW => (Some(c), Class::Relation),
         ',' | ';' => (Some(c), Class::Punctuation),
         _ => (Some(c), Class::Ordinary),
     };

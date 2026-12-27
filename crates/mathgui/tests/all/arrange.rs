@@ -456,3 +456,88 @@ fn a_plot_is_selected_moved_and_kept_as_it_is() {
     press_command(&mut harness, command(), Key::Z);
     assert_eq!(harness.state().sheet().worksheet().write(), text);
 }
+
+#[test]
+fn a_plots_corner_gives_it_any_size_on_the_grid() {
+    let text = "# mathgui 1\n@plot 72,96 320x200\ncurve x^2 for x in 0..3\n";
+    let mut harness = window_of(&Worksheet::read(text).expect("a worksheet"));
+    let size = |harness: &Harness<'_, App>| regions(harness)[0].content.size();
+    let corner = |harness: &Harness<'_, App>| {
+        let rect = harness.state().sheet().region_rect(0).expect("drawn");
+        rect.right_bottom()
+    };
+    let from = corner(&harness);
+    drag(&mut harness, from, from + vec2(83.0, -42.0));
+    assert_eq!(size(&harness), Some((400.0, 160.0)));
+    // Not too small to be read.
+    let from = corner(&harness);
+    drag(&mut harness, from, from - vec2(1000.0, 1000.0));
+    assert_eq!(size(&harness), Some((96.0, 80.0)));
+    press_command(&mut harness, command(), Key::Z);
+    press_command(&mut harness, command(), Key::Z);
+    assert_eq!(size(&harness), Some((320.0, 200.0)));
+    crate::ui::calculate(&mut harness);
+    harness.get_by_label("Plot: x^2 for x in 0..3");
+}
+
+#[test]
+fn screenshots_of_plots() {
+    let Some(dir) = std::env::var_os("MATHGUI_SCREENSHOTS") else {
+        return;
+    };
+    let dir = std::path::PathBuf::from(dir);
+    let text = "# mathgui 1
+@math 72,48
+u(t) := (325 V)*sin(2*π*(50 Hz)*t)
+@math 400,48
+Z_R := 30 Ω
+@math 520,48
+Z_L := 1i*2*π*50 Hz*0.2 H
+@plot 72,72 320x200
+curve u(t) for t in 0..20 ms
+@plot 400,72 320x200
+curve 0 -> Z_R -> Z_R + Z_L
+label parts
+curve 0 -> Z_R + Z_L
+label $Z$
+@plot 72,296 320x200
+curve sin(x) for x in 0..10
+curve cos(x) for x in 0..10
+style dashed
+curve tan(x) for x in 0..10
+curve floor(x)/5 for x in 0..10
+curve sin(x)/2 for x in 0..10 step 0.5
+curve 0.1*x*y for x in 0..10
+@plot 400,296 320x200
+curve 1/sqrt(1 + (f/(1 kHz))^2) for f in 1 Hz..1 MHz
+x log
+y log
+@plot 72,520 320x200
+curve 0 -> U for U in [230∠0° V; 230∠-120° V; 230∠120° V]
+curve ((230 V)*cos(φ), (230 V)*sin(φ)) for φ in 0..2*π
+@plot 400,520 320x200
+curve (2e9 Pa)*x^2 for x in 0..3
+curve 1e10 Pa for x in 0..3
+y name Stress
+@plot 72,744 320x200
+curve 0 -> (3 N, 4 N) -> [5; 1] N
+@plot 400,744 320x200
+curve 0 -> 1i
+";
+    let worksheet = Worksheet::read(text).expect("a worksheet");
+    for (name, theme) in [
+        ("light", eframe::egui::Theme::Light),
+        ("dark", eframe::egui::Theme::Dark),
+    ] {
+        let mut harness = window_of(&worksheet);
+        harness.set_size(vec2(1000.0, 1100.0));
+        harness.ctx.set_theme(theme);
+        crate::ui::calculate(&mut harness);
+        harness.run_steps(3);
+        let image = harness.render().expect("a screenshot");
+        let file = dir.join(format!("plots-{name}.png"));
+        image.save(file).expect("the screenshot is written");
+        let data = harness.state().sheet().pdf("Plots").expect("a file");
+        std::fs::write(dir.join("plots.pdf"), data).expect("written");
+    }
+}

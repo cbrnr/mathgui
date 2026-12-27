@@ -359,6 +359,11 @@ fn ink(font: &MathFont, formula: &Formula) -> Rect {
             Item::Rule(r) | Item::Placeholder(r) => {
                 ink |= Rect::from_min_max(pos2(r.left, r.top), pos2(r.right, r.bottom));
             }
+            Item::Shape(points) => {
+                for &[x, y] in points {
+                    ink |= Rect::from_min_max(pos2(x, y), pos2(x, y));
+                }
+            }
             Item::Path { points, width } => {
                 for &[x, y] in points {
                     ink |= Rect::from_center_size(pos2(x, y), vec2(*width, *width));

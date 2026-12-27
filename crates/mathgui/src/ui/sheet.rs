@@ -47,13 +47,15 @@ use mathgui_core::editor::Editor;
 use mathgui_core::history::History;
 use mathgui_core::parse::parse;
 use mathgui_core::parts::{self, Levels};
+use mathgui_core::plot::{COLORS, Plot, Traced};
 use mathgui_core::print::tidy;
 use mathgui_core::rows::{Caret, Node, Row};
 use mathgui_core::typeset::ImaginaryUnit;
 use mathgui_core::worksheet::{Content, Outcome, Picture, Region, Worksheet};
 use mathgui_core::{markdown, typeset};
 use mathgui_layout::{
-    Fonts, Formula, Item, Text, layout, layout_text, layout_unit, layout_with_insets,
+    Fonts, Formula, Graphic, Ink, Item, Text, layout, layout_plot, layout_text, layout_unit,
+    layout_with_insets,
 };
 
 use crate::calc::Calculator;
@@ -65,6 +67,9 @@ use crate::ui::picture::{self, Pictures};
 use crate::ui::theme;
 
 use selection::{Dragging, Marquee, arrow_steps};
+
+/// The smallest size of a plot, in points.
+const LEAST_PLOT: Vec2 = vec2(96.0, 80.0);
 
 /// The size of formulas and text at 100 %, in points.
 pub const FONT_SIZE: f32 = 15.0;
@@ -143,9 +148,9 @@ struct Drawn {
 
 /// A region laid out to be shown, kept from frame to frame, with what it was laid out from.
 struct Laid {
-    /// Its text and index, the results shown (their number) and the imaginary unit's letter:
+    /// What it holds, its index, the results shown (their number) and the imaginary unit's letter:
     /// it is laid out again once one of them differs.
-    text: String,
+    content: Content,
     index: usize,
     results: Option<u64>,
     imaginary: ImaginaryUnit,
@@ -808,7 +813,7 @@ impl Sheet {
         if results.worksheet.regions.get(index).map(|r| &r.content) != Some(content) {
             return None;
         }
-        results.outcomes.iter().find(|o| o.region == index)
+        results.results.outcomes.iter().find(|o| o.region == index)
     }
 
     /// Draws the page and the regions in what is left of `ui`, scrolling where they don't
@@ -1128,6 +1133,7 @@ impl Sheet {
             result: dim(ink),
             result_unit: dim(unit),
             link: colors.link,
+            plot: colors.plot,
         }
     }
 
@@ -1139,8 +1145,13 @@ impl Sheet {
                 Typeset::math(&self.fonts, &self.rows_for(id, text), shown, self.imaginary)
             }
             Content::Text(text) => Typeset::text(&self.fonts, text, self.imaginary),
-            Content::Picture(_) | Content::Plot(_) => {
-                Typeset::text(&self.fonts, "", self.imaginary)
+            Content::Picture(_) => Typeset::text(&self.fonts, "", self.imaginary),
+            Content::Plot(plot) => {
+                let size = vec2(plot.width, plot.height);
+                let graphic = self.traced(index).map_or_else(Graphic::default, |traced| {
+                    layout_plot(&self.fonts, plot, traced, self.imaginary)
+                });
+                Typeset::Plot(Box::new(graphic), size)
             }
         }
     }
@@ -1149,10 +1160,10 @@ impl Sheet {
     /// something it was laid out from changed.
     fn laid(&mut self, index: usize) -> Rc<Laid> {
         let id = self.state.ids[index];
-        let text = text(&self.state.worksheet.regions[index]);
+        let content = &self.state.worksheet.regions[index].content;
         let results = self.calculator.latest().map(|r| r.generation);
         if let Some(laid) = self.laid.get(&id)
-            && laid.text == text
+            && laid.content == *content
             && laid.index == index
             && laid.results == results
             && laid.imaginary == self.imaginary
@@ -1161,7 +1172,7 @@ impl Sheet {
         }
         let shown = self.shown(index);
         let laid = Rc::new(Laid {
-            text: text.to_owned(),
+            content: content.clone(),
             index,
             results,
             imaginary: self.imaginary,
@@ -1217,7 +1228,7 @@ impl Sheet {
             Typeset::Text(text) => {
                 pointer(&body).and_then(|p| text.link_at(p.x, p.y).map(|l| l.url.clone()))
             }
-            Typeset::Math { .. } => None,
+            Typeset::Math { .. } | Typeset::Plot(..) => None,
         };
         if body.hovered() {
             ctx.set_cursor_icon(if link.is_some() {
@@ -1531,17 +1542,6 @@ impl Sheet {
         let at = self.on_screen(pos2(region.x, region.y));
         let rect = Rect::from_min_size(at, vec2(picture.width, picture.height) * zoom);
         self.drawn.push(self.drawn_at(index, rect, rect));
-        let outer = rect.expand(EDGE * zoom);
-        let handle = ui.interact(
-            outer,
-            Id::unique(("mathgui region", id)),
-            Sense::click_and_drag(),
-        );
-        let corner = ui.interact(
-            Rect::from_center_size(rect.right_bottom(), Vec2::splat(CORNER + 4.0)),
-            Id::unique(("mathgui corner", id)),
-            Sense::drag(),
-        );
         // On white, as printed, in the dark look too: a picture with a clear background
         // (a plot's black axes) is made for white paper.
         ui.painter().rect_filled(rect, 0.0, Color32::WHITE);
@@ -1551,7 +1551,6 @@ impl Sheet {
             Ok(()) => format!("{format} picture"),
             Err(reason) => format!("{format} picture: {reason}"),
         };
-        handle.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, &label));
         if let Err(reason) = &painted {
             let painter = ui.painter().with_clip_rect(rect);
             painter.rect_filled(rect, 0.0, colors.error.gamma_multiply(0.08));
@@ -1563,6 +1562,88 @@ impl Sheet {
                 colors.error,
             );
         }
+        let (handle, corner) = self.box_edges(ui, id, rect, &label, painted.is_err(), colors);
+        self.drag(&handle, id);
+        self.scale(&corner, id, index);
+    }
+
+    /// What plot `index` shows, from the newest results: also while only its size changed
+    /// since. None before they are there.
+    fn traced(&self, index: usize) -> Option<&Traced> {
+        let results = self.calculator.latest()?;
+        let content = |worksheet: &Worksheet| match &worksheet.regions.get(index)?.content {
+            Content::Plot(plot) => Some(Plot {
+                width: 0.0,
+                height: 0.0,
+                ..(**plot).clone()
+            }),
+            _ => None,
+        };
+        if content(&results.worksheet) != content(&self.state.worksheet) {
+            return None;
+        }
+        let mut plots = results.results.plots.iter();
+        plots.find(|(i, _)| *i == index).map(|(_, traced)| traced)
+    }
+
+    /// Plot `index`, and its outline and corner as a picture's (see
+    /// [`Sheet::picture_region`]), but that its corner gives it any size on the grid. Why
+    /// something of it can't be drawn is in a tooltip.
+    fn plot_region(&mut self, ui: &mut Ui, index: usize, colors: &Colors) {
+        let zoom = self.zoom;
+        let id = self.state.ids[index];
+        let region = &self.state.worksheet.regions[index];
+        let Content::Plot(plot) = &region.content else {
+            return;
+        };
+        let size = vec2(plot.width, plot.height);
+        let formulas: Vec<&str> = plot.curves.iter().map(|c| c.formula.trim()).collect();
+        let label = format!("Plot: {}", formulas.join("; "));
+        let rect = Rect::from_min_size(self.on_screen(pos2(region.x, region.y)), size * zoom);
+        self.drawn.push(self.drawn_at(index, rect, rect));
+        if ui.is_rect_visible(rect) {
+            let laid = self.laid(index);
+            let inks = self.inks(&Shown::Nothing, colors);
+            laid.typeset.paint(ui.painter(), rect.min, zoom, &inks);
+        }
+        let errors: Vec<String> = self.traced(index).map(Traced::errors).unwrap_or_default();
+        let (handle, corner) = self.box_edges(ui, id, rect, &label, !errors.is_empty(), colors);
+        if !errors.is_empty() && handle.hovered() {
+            egui::Tooltip::always_open(
+                ui.ctx().clone(),
+                ui.layer_id(),
+                Id::unique(("mathgui error", id)),
+                egui::PopupAnchor::Pointer,
+            )
+            .show(|ui| ui.label(errors.join("\n")));
+        }
+        self.drag(&handle, id);
+        self.scale(&corner, id, index);
+    }
+
+    /// The edge of region `id`, a box at `rect` on the screen called `label`: its outline when
+    /// it is selected, under the mouse or `failed`, and its corner. A click selects it.
+    fn box_edges(
+        &mut self,
+        ui: &Ui,
+        id: u64,
+        rect: Rect,
+        label: &str,
+        failed: bool,
+        colors: &Colors,
+    ) -> (egui::Response, egui::Response) {
+        let ctx = ui.ctx();
+        let handle = ui.interact(
+            rect.expand(EDGE * self.zoom),
+            Id::unique(("mathgui region", id)),
+            Sense::click_and_drag(),
+        );
+        let corner = ui.interact(
+            Rect::from_center_size(rect.right_bottom(), Vec2::splat(CORNER + 4.0)),
+            Id::unique(("mathgui corner", id)),
+            Sense::drag(),
+        );
+        handle.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, label));
         let selected = self.is_selected(id);
         let hovered = handle.hovered() || corner.hovered();
         if corner.hovered() || corner.dragged() {
@@ -1570,7 +1651,7 @@ impl Sheet {
         } else if hovered || handle.dragged() {
             ctx.set_cursor_icon(CursorIcon::Move);
         }
-        let outline = match (selected, painted.is_err()) {
+        let outline = match (selected, failed) {
             (true, _) => Some(colors.active),
             (false, true) => Some(colors.error),
             (false, false) if hovered => Some(colors.hover),
@@ -1594,54 +1675,18 @@ impl Sheet {
         } else if corner.drag_started() {
             self.select(id);
         }
-        self.drag(&handle, id);
-        self.scale(&corner, id, index);
+        (handle, corner)
     }
 
-    /// Plot `index`, so far as an empty box. A click selects it; a drag moves it.
-    fn plot_region(&mut self, ui: &mut Ui, index: usize, colors: &Colors) {
-        let id = self.state.ids[index];
-        let region = &self.state.worksheet.regions[index];
-        let Some((width, height)) = region.content.size() else {
-            return;
-        };
-        let at = self.on_screen(pos2(region.x, region.y));
-        let rect = Rect::from_min_size(at, vec2(width, height) * self.zoom);
-        self.drawn.push(self.drawn_at(index, rect, rect));
-        let handle = ui.interact(
-            rect.expand(EDGE * self.zoom),
-            Id::unique(("mathgui region", id)),
-            Sense::click_and_drag(),
-        );
-        handle.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, "Plot"));
-        let selected = self.is_selected(id);
-        if handle.hovered() || handle.dragged() {
-            ui.ctx().set_cursor_icon(CursorIcon::Move);
-        }
-        let color = if selected {
-            colors.active
-        } else {
-            colors.hover
-        };
-        ui.painter()
-            .rect_stroke(rect, 0.0, Stroke::new(1.0, color), StrokeKind::Outside);
-        self.right_click(id, &[&handle]);
-        if handle.clicked() || handle.drag_started() && !selected {
-            self.select_clicked(id, ui.input(|i| i.modifiers.shift));
-        }
-        self.drag(&handle, id);
-    }
-
-    /// Scales picture `index` (`id`) with a drag of its `corner`, keeping its proportions:
-    /// the larger of the two scales the pointer asks for wins. Undo takes the whole drag
-    /// back.
+    /// Scales picture or plot `index` (`id`) with a drag of its `corner`. A picture keeps its
+    /// proportions: the larger of the two scales the pointer asks for wins. Undo takes the
+    /// whole drag back.
     fn scale(&mut self, corner: &egui::Response, id: u64, index: usize) {
-        let Content::Picture(picture) = &self.state.worksheet.regions[index].content else {
+        let Some((width, height)) = self.state.worksheet.regions[index].content.size() else {
             return;
         };
         if corner.drag_started() {
-            let size = vec2(picture.width, picture.height);
-            self.scaling = Some((id, self.state.clone(), size));
+            self.scaling = Some((id, self.state.clone(), vec2(width, height)));
         }
         let Some((_, _, start)) = self.scaling.as_ref().filter(|(i, ..)| *i == id) else {
             return;
@@ -1653,9 +1698,16 @@ impl Sheet {
             let region = &self.state.worksheet.regions[index];
             let at = self.on_screen(pos2(region.x, region.y));
             let wanted = ((pointer - at) / self.zoom).max(Vec2::splat(GRID));
-            let size = start * (wanted.x / start.x).max(wanted.y / start.y);
-            if let Content::Picture(picture) = &mut self.state.worksheet.regions[index].content {
-                (picture.width, picture.height) = (size.x.round(), size.y.round());
+            match &mut self.state.worksheet.regions[index].content {
+                Content::Picture(picture) => {
+                    let size = start * (wanted.x / start.x).max(wanted.y / start.y);
+                    (picture.width, picture.height) = (size.x.round(), size.y.round());
+                }
+                Content::Plot(plot) => {
+                    let size = snap(wanted.to_pos2()).to_vec2().max(LEAST_PLOT);
+                    (plot.width, plot.height) = (size.x, size.y);
+                }
+                Content::Math(_) | Content::Text(_) => {}
             }
         }
         if corner.drag_stopped()
@@ -1663,6 +1715,8 @@ impl Sheet {
             && self.state != before
         {
             self.history.record(before, None);
+            // A plot's curves go by its size.
+            self.changed();
         }
     }
 
@@ -2058,13 +2112,16 @@ fn formula_text(root: &Row) -> String {
     }
 }
 
-/// A region laid out to be shown, at 100 %: a formula and its result after it, or text.
+/// A region laid out to be shown, at 100 %: a formula and its result after it, text, or a
+/// plot.
 enum Typeset {
     Math {
         formula: Formula,
         result: Option<Box<Formula>>,
     },
     Text(Text),
+    /// A plot, and its size.
+    Plot(Box<Graphic>, Vec2),
 }
 
 impl Typeset {
@@ -2134,11 +2191,13 @@ impl Typeset {
         result.map_or(formula.ascent, |r| formula.ascent.max(r.ascent))
     }
 
-    /// How far its (first) baseline lies below its top, where the region's place is.
+    /// How far the region's place lies below its top: its (first) baseline; a plot's is at its
+    /// top.
     fn baseline(&self) -> f32 {
         match self {
             Typeset::Math { formula, result } => Self::ascent(formula, result.as_deref()),
             Typeset::Text(text) => text.baseline,
+            Typeset::Plot(..) => 0.0,
         }
     }
 
@@ -2153,6 +2212,7 @@ impl Typeset {
                 )
             }
             Typeset::Text(text) => vec2(text.width, text.height),
+            Typeset::Plot(_, size) => *size,
         }
     }
 
@@ -2187,6 +2247,18 @@ impl Typeset {
                     inks.ink
                 }
             })],
+            Typeset::Plot(graphic, _) => {
+                let plot = &inks.plot;
+                let color = |index: usize| match graphic.inks[index] {
+                    Ink::Text => inks.ink,
+                    Ink::Number => plot.number,
+                    Ink::Grid => plot.grid,
+                    Ink::Frame => plot.frame,
+                    Ink::Curve(color) => plot.curves[usize::from(color.saturating_sub(1) % COLORS)],
+                    Ink::Error => plot.error,
+                };
+                vec![Part::new(&graphic.items, Vec2::ZERO, color)]
+            }
         }
     }
 
@@ -2232,6 +2304,20 @@ struct Inks {
     result: Color32,
     result_unit: Color32,
     link: Color32,
+    plot: PlotInks,
+}
+
+/// The colors a plot is drawn in, besides the ink.
+#[derive(Clone, Copy, Debug)]
+struct PlotInks {
+    number: Color32,
+    grid: Color32,
+    /// The frame, and the lines at 0.
+    frame: Color32,
+    error: Color32,
+    /// Of the curves, in order. Each is 3:1 against the paper or more, and neighbors, and the
+    /// first four among each other, can be told apart with impaired color vision too.
+    curves: [Color32; COLORS as usize],
 }
 
 /// Paints laid out `items` from `origin`, `zoom` times as large, each in the color
@@ -2277,6 +2363,10 @@ pub(crate) fn paint_items(
                     Stroke::new(1.0, color.gamma_multiply(0.5)),
                     StrokeKind::Inside,
                 );
+            }
+            Item::Shape(points) => {
+                let points = points.iter().map(|&[x, y]| point(x, y)).collect();
+                painter.add(egui::Shape::convex_polygon(points, color, Stroke::NONE));
             }
             Item::Path { points, width } => {
                 let points = points.iter().map(|&[x, y]| point(x, y)).collect();
@@ -2460,6 +2550,7 @@ struct Colors {
     active: Color32,
     hover: Color32,
     grid: Color32,
+    plot: PlotInks,
 }
 
 impl Colors {
@@ -2479,6 +2570,22 @@ impl Colors {
                 active: accent,
                 hover: Color32::from_gray(90),
                 grid: Color32::from_gray(40),
+                plot: PlotInks {
+                    number: Color32::from_gray(165),
+                    grid: Color32::from_gray(50),
+                    frame: Color32::from_gray(110),
+                    error: Color32::from_rgb(255, 110, 100),
+                    curves: [
+                        Color32::from_rgb(0x22, 0x68, 0xf0),
+                        Color32::from_rgb(0xe7, 0x66, 0x24),
+                        Color32::from_rgb(0x00, 0xa8, 0x88),
+                        Color32::from_rgb(0xa3, 0x8d, 0xd6),
+                        Color32::from_rgb(0xd2, 0x8e, 0x05),
+                        Color32::from_rgb(0xe2, 0x4d, 0x8b),
+                        Color32::from_rgb(0x0c, 0x9d, 0x1d),
+                        Color32::from_rgb(0xf3, 0x6b, 0x72),
+                    ],
+                },
             }
         } else {
             Colors::light(accent)
@@ -2497,6 +2604,22 @@ impl Colors {
             active: accent,
             hover: Color32::from_gray(190),
             grid: Color32::from_gray(242),
+            plot: PlotInks {
+                number: Color32::from_gray(90),
+                grid: Color32::from_gray(228),
+                frame: Color32::from_gray(140),
+                error: Color32::from_rgb(200, 30, 30),
+                curves: [
+                    Color32::from_rgb(0x00, 0x6a, 0xa5),
+                    Color32::from_rgb(0xd4, 0x54, 0x1a),
+                    Color32::from_rgb(0x08, 0x9e, 0x73),
+                    Color32::from_rgb(0x70, 0x3d, 0xff),
+                    Color32::from_rgb(0xa8, 0x7a, 0x00),
+                    Color32::from_rgb(0xd4, 0x50, 0x8f),
+                    Color32::from_rgb(0x14, 0x96, 0x27),
+                    Color32::from_rgb(0xa5, 0x25, 0x42),
+                ],
+            },
         }
     }
 }

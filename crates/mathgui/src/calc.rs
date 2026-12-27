@@ -5,7 +5,7 @@
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use eframe::egui;
-use mathgui_core::worksheet::{Outcome, Worksheet};
+use mathgui_core::worksheet::{self, Worksheet};
 
 /// The worker and the newest results it sent.
 pub struct Calculator {
@@ -26,7 +26,7 @@ pub struct Results {
     pub generation: u64,
     /// The worksheet evaluated.
     pub worksheet: Worksheet,
-    pub outcomes: Vec<Outcome>,
+    pub results: worksheet::Results,
 }
 
 impl Calculator {
@@ -44,11 +44,10 @@ impl Calculator {
                         request = newer;
                     }
                     let (generation, worksheet) = request;
-                    let outcomes = worksheet.evaluate().outcomes;
                     let results = Results {
                         generation,
+                        results: worksheet.evaluate(),
                         worksheet,
-                        outcomes,
                     };
                     if outbox.send(results).is_err() {
                         break;
@@ -74,7 +73,7 @@ impl Calculator {
         if self.inline {
             self.latest = Some(Results {
                 generation: self.requested,
-                outcomes: worksheet.evaluate().outcomes,
+                results: worksheet.evaluate(),
                 worksheet,
             });
         } else {

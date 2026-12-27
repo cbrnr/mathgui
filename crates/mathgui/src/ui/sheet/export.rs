@@ -21,7 +21,7 @@ struct Placed<'a> {
 }
 
 enum Looks<'a> {
-    Typeset(Typeset, super::Inks),
+    Typeset(Typeset, Box<super::Inks>),
     Picture(&'a Picture),
 }
 
@@ -38,21 +38,19 @@ impl Sheet {
             let at = pos2(region.x, region.y);
             let page = worksheet.page_of(region.y);
             placed.push(match &region.content {
-                // Not drawn yet.
-                Content::Plot(_) => continue,
                 Content::Picture(picture) => Placed {
                     page,
                     rect: Rect::from_min_size(at, vec2(picture.width, picture.height)),
                     looks: Looks::Picture(picture),
                 },
-                Content::Math(_) | Content::Text(_) => {
+                Content::Math(_) | Content::Text(_) | Content::Plot(_) => {
                     let shown = self.shown(index);
                     let typeset = self.typeset(index, &shown);
                     let at = at - vec2(0.0, typeset.baseline());
                     Placed {
                         page,
                         rect: Rect::from_min_size(at, typeset.size()),
-                        looks: Looks::Typeset(typeset, self.inks(&shown, &colors)),
+                        looks: Looks::Typeset(typeset, Box::new(self.inks(&shown, &colors))),
                     }
                 }
             });
@@ -107,7 +105,7 @@ impl Sheet {
                 Some(Placed {
                     page,
                     rect: Rect::from_min_size(at + top, typeset.size()),
-                    looks: Looks::Typeset(typeset, self.inks(&Shown::Nothing, colors)),
+                    looks: Looks::Typeset(typeset, Box::new(self.inks(&Shown::Nothing, colors))),
                 })
             })
             .collect()

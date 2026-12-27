@@ -2,4 +2,5 @@
 
 mod font;
 mod layout;
+mod plot;
 mod text;

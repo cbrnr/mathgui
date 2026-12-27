@@ -9,8 +9,8 @@
 //! and `transpose(A)` a raised T after `A`. The imaginary unit after a number is `i` or `j`, as
 //! [`ImaginaryUnit`] says: text mode reads both, so the tree's text reads back either way.
 
-use crate::ast::{Condition, Expr, Form, Index, Op, Statement, Unit};
-use crate::commands::{ANGLE, EACH_OVER, EACH_TIMES, ELEMENT_OF, RANGE, TRANSPOSE};
+use crate::ast::{Condition, Expr, Form, Graph, Index, Op, Point, Shape, Statement, Unit};
+use crate::commands::{ANGLE, ARROW, EACH_OVER, EACH_TIMES, ELEMENT_OF, RANGE, TRANSPOSE};
 use crate::parse::{parse, parse_expr, parse_unit};
 use crate::print::{condition_tightness, polar_quantity, takes_index};
 use crate::rows::{CaseRows, Node, OTHERWISE, Row};
@@ -120,6 +120,41 @@ fn push_shown(out: &mut Vec<Node>, form: &Form) {
 pub fn expr(expr: &Expr, imaginary: ImaginaryUnit) -> Row {
     let mut out = Vec::new();
     push_expr(&mut out, expr, imaginary);
+    Row::new(out)
+}
+
+/// What a plot's formula draws typeset, without its `for`: `u(t)`, `(U, I)`, `0 → Z`.
+pub fn graph(graph: &Graph, imaginary: ImaginaryUnit) -> Row {
+    let pair = |out: &mut Vec<Node>, x: &Expr, y: &Expr| {
+        let mut inner = Vec::new();
+        push_expr(&mut inner, x, imaginary);
+        inner.push(Node::Char(','));
+        push_expr(&mut inner, y, imaginary);
+        out.push(Node::Paren(Row::new(inner)));
+    };
+    let mut out = Vec::new();
+    match &graph.shape {
+        Shape::Value(value) => push_expr(&mut out, value, imaginary),
+        Shape::Pair(x, y) => pair(&mut out, x, y),
+        Shape::Arrows(points) => {
+            for (i, point) in points.iter().enumerate() {
+                if i > 0 {
+                    out.push(Node::Char(ARROW));
+                }
+                match point {
+                    Point::At(value) => push_expr(&mut out, value, imaginary),
+                    Point::Pair(x, y) => pair(&mut out, x, y),
+                }
+            }
+        }
+    }
+    Row::new(out)
+}
+
+/// A unit typeset, as it is after a number.
+pub fn unit(unit: &Unit) -> Row {
+    let mut out = Vec::new();
+    push_unit(&mut out, unit);
     Row::new(out)
 }
 

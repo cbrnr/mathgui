@@ -72,6 +72,11 @@ impl Scale {
         }
     }
 
+    /// How long one SI unit is in the axis's unit.
+    pub fn per_unit(&self) -> f64 {
+        1.0 / self.factor
+    }
+
     /// Sets the limits from the smallest and the largest number shown, in the axis's unit,
     /// and those given. An automatic one goes outward to a tick unless `exact`.
     pub(super) fn fit(&mut self, data: (f64, f64), given: (Option<f64>, Option<f64>), exact: bool) {
@@ -147,18 +152,23 @@ impl Scale {
         );
         let decades = (high - low).max(1);
         let every = (decades as usize).div_ceil(count.max(2)).max(1);
-        let digits: &[f64] = if decades as usize * 3 <= count.max(4) {
-            &[1.0, 2.0, 5.0]
-        } else {
-            &[1.0]
-        };
+        let few = decades as usize * 3 <= count.max(4);
+        let digits: &[f64] = if few { &[1.0, 2.0, 5.0] } else { &[1.0] };
         (low..=high)
             .step_by(every)
-            .flat_map(|power| digits.iter().map(move |digit| digit * 10f64.powi(power)))
-            .filter(|at| (from..=to).contains(at))
-            .map(|at| Tick {
+            .flat_map(|power| {
+                digits
+                    .iter()
+                    .map(move |digit| (digit * 10f64.powi(power), power))
+            })
+            .filter(|(at, _)| (from..=to).contains(at))
+            .map(|(at, power)| Tick {
                 at,
-                label: format_real(at),
+                label: if few {
+                    format_real(at)
+                } else {
+                    format!("1e{power}")
+                },
             })
             .collect()
     }

@@ -74,6 +74,18 @@ pub struct Extent {
     pub to: f64,
 }
 
+impl Traced {
+    /// All that is wrong with the plot, a line each.
+    pub fn errors(&self) -> Vec<String> {
+        let curves = self.traces.iter().flatten();
+        curves
+            .filter_map(|trace| trace.as_ref().err())
+            .chain(&self.axis_errors)
+            .cloned()
+            .collect()
+    }
+}
+
 impl Extent {
     fn of(values: impl Iterator<Item = f64>) -> Option<Extent> {
         values.fold(None, |extent, value| {

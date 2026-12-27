@@ -182,6 +182,19 @@ fn draw_items(
                 surface.set_fill(None);
                 surface.set_stroke(Some(stroke(color.gamma_multiply(0.5), 1.0)));
             }
+            Item::Shape(points) => {
+                for (index, &[x, y]) in points.iter().enumerate() {
+                    let at = origin + Vec2::new(x, y);
+                    if index == 0 {
+                        path.move_to(at.x, at.y);
+                    } else {
+                        path.line_to(at.x, at.y);
+                    }
+                }
+                path.close();
+                surface.set_fill(Some(fill(color)));
+                surface.set_stroke(None);
+            }
             Item::Path { points, width } => {
                 for (index, &[x, y]) in points.iter().enumerate() {
                     let at = origin + Vec2::new(x, y);
