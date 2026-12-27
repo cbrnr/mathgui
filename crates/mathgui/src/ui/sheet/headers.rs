@@ -2,9 +2,10 @@
 //! on each page, below its regions, and edited in place on one of them.
 //!
 //! Insert → Header and Footer, a double-click on the page near its top or bottom edge, and a
-//! click on a text shown there edit it. While one is edited, the three places beside each
-//! other are outlined, for a click or Tab to go to; Return and Esc end it. Edited, a text
-//! shows its fields as they are written, `{page}`.
+//! click on a text shown there edit it. The pointer near the edge outlines the place a
+//! double-click edits. While one is edited, the three places beside each other are outlined,
+//! for a click or Tab to go to; Return and Esc end it. Edited, a text shows its fields as
+//! they are written, `{page}`.
 
 use eframe::egui::{
     self, Align, Align2, Context, CursorIcon, FontId, Id, Key, Modifiers, Pos2, Rect, Sense,
@@ -216,11 +217,11 @@ impl Sheet {
         caret_to(ctx, id, caret);
     }
 
-    /// Edits the header or footer if `at` on the screen, double-clicked, is on a page near
-    /// its top or bottom edge. Whether it is.
-    pub(super) fn double_click_header(&mut self, ctx: &Context, at: Pos2) -> bool {
+    /// The place in the header or footer a double-click at `at` on the screen edits, and its
+    /// page: none unless that is on a page near its top or bottom edge.
+    fn header_at(&self, at: Pos2) -> Option<(Slot, usize)> {
         if !self.on_paper(at) {
-            return false;
+            return None;
         }
         let page = self.page_at(at);
         let on_page = (at - self.paper_rect(page).min) / self.zoom;
@@ -230,7 +231,7 @@ impl Sheet {
         } else if on_page.y > size.length() - REACH {
             Edge::Footer
         } else {
-            return false;
+            return None;
         };
         let (left, right, _) = line(size, edge);
         let side = match (on_page.x - left) / (right - left) {
@@ -238,18 +239,30 @@ impl Sheet {
             x if x < 2.0 / 3.0 => Side::Center,
             _ => Side::Right,
         };
-        self.start_header(ctx, Slot { edge, side }, page);
+        Some((Slot { edge, side }, page))
+    }
+
+    /// Edits the header or footer if `at` on the screen, double-clicked, is on a page near
+    /// its top or bottom edge. Whether it is.
+    pub(super) fn double_click_header(&mut self, ctx: &Context, at: Pos2) -> bool {
+        let Some((slot, page)) = self.header_at(at) else {
+            return false;
+        };
+        self.start_header(ctx, slot, page);
         true
     }
 
     /// Shows the headers and footers of the pages in sight, and the text edited, on its page
-    /// wherever that is, so that it keeps the keyboard.
-    pub(super) fn show_headers(&mut self, ui: &mut Ui, colors: &Colors) {
+    /// wherever that is, so that it keeps the keyboard. The place at `pointer`, on the page's
+    /// empty space, is outlined.
+    pub(super) fn show_headers(&mut self, ui: &mut Ui, pointer: Option<Pos2>, colors: &Colors) {
         if let Some(edited) = &mut self.header {
             edited.page = edited.page.min(self.pages.saturating_sub(1));
         }
         self.header_tab(ui.ctx());
-        if self.header.is_none() && self.state.worksheet.headers.is_empty() {
+        let pointed = pointer.and_then(|at| self.header_at(at));
+        let none = self.header.is_none() && self.state.worksheet.headers.is_empty();
+        if none && pointed.is_none() {
             return;
         }
         let sight = ui.clip_rect();
@@ -273,7 +286,10 @@ impl Sheet {
                         Some(edited) if edited.page == page && edited.slot == slot => {
                             self.edited_header(ui, edited, colors);
                         }
-                        _ => self.typeset_header(ui, slot, &values, colors),
+                        _ => {
+                            let pointed = pointed == Some((slot, page));
+                            self.typeset_header(ui, slot, &values, pointed, colors);
+                        }
                     }
                 }
             }
@@ -317,15 +333,29 @@ impl Sheet {
     }
 
     /// The text in `slot` as a page with `values` shows it. A click on it, or in its box
-    /// while a text beside it is edited, edits it; a click on a link opens it.
-    fn typeset_header(&mut self, ui: &Ui, slot: Slot, values: &Values<'_>, colors: &Colors) {
+    /// while a text beside it is edited, edits it; a click on a link opens it. Its box is
+    /// outlined then, and with the pointer on the text or near it (`pointed`).
+    fn typeset_header(
+        &mut self,
+        ui: &Ui,
+        slot: Slot,
+        values: &Values<'_>,
+        pointed: bool,
+        colors: &Colors,
+    ) {
         let zoom = self.zoom;
         let page = values.page - 1;
         let beside = self
             .header
             .is_some_and(|edited| edited.page == page && edited.slot.edge == slot.edge);
         let laid = self.lay_header(slot, values);
+        let width = laid.as_ref().map_or(0.0, |(_, laid)| laid.size().x);
+        let around = self.header_box(slot, page, width);
         if laid.is_none() && !beside {
+            // No widget: a click here is still the page's.
+            if pointed {
+                draw_outline(ui, around.expand(EDGE * zoom), zoom, colors.hover);
+            }
             return;
         }
         let origin = self.paper_rect(page).min;
@@ -334,7 +364,7 @@ impl Sheet {
         });
         let rect = match text {
             Some(rect) if !beside => rect,
-            text => self.header_box(slot, page, text.map_or(0.0, |rect| rect.width() / zoom)),
+            _ => around,
         };
         let outer = rect.expand(EDGE * zoom);
         let response = ui.interact(
@@ -359,8 +389,8 @@ impl Sheet {
                 CursorIcon::Text
             });
         }
-        if beside || response.hovered() {
-            draw_outline(ui, outer, zoom, colors.hover);
+        if beside || pointed || response.hovered() {
+            draw_outline(ui, around.expand(EDGE * zoom), zoom, colors.hover);
         }
         if let (Some(text), Some((_, laid))) = (text, &laid) {
             let inks = self.inks(&Shown::Nothing, colors);

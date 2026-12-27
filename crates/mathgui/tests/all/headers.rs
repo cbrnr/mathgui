@@ -1,7 +1,7 @@
 //! Headers and footers: edited in place on a page, their fields, and what Tab, Esc, undo and
 //! the menus do with them.
 
-use eframe::egui::{Key, Modifiers, Theme, pos2};
+use eframe::egui::{Key, Modifiers, Pos2, Shape, Theme, pos2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use mathgui::action::Action;
@@ -130,6 +130,46 @@ fn a_double_click_near_the_pages_edges_edits_the_header_or_footer() {
     // Elsewhere it is the insertion point's, and ends the editing.
     let at = harness.state().sheet().on_screen(pos2(200.0, 400.0));
     double_click(&mut harness, at);
+    assert_eq!(edited(&harness), None);
+    assert!(harness.state().sheet().point().is_some());
+}
+
+/// How many outlines around `at` on the page there are with the pointer there, but for those
+/// of pages.
+fn outlines(harness: &mut Harness<'_, App>, at: Pos2) -> usize {
+    let at = harness.state().sheet().on_screen(at);
+    harness.hover_at(at);
+    harness.run_steps(3);
+    let shapes = harness.output().shapes.iter();
+    shapes
+        .filter(|shape| match &shape.shape {
+            Shape::Rect(rect) => {
+                rect.stroke.width > 0.0 && rect.rect.height() < 60.0 && rect.rect.contains(at)
+            }
+            _ => false,
+        })
+        .count()
+}
+
+#[test]
+fn the_pointer_outlines_the_header_or_footer_it_would_edit() {
+    let mut harness = window();
+    perform(&mut harness, Action::Zoom(50));
+    let size = PageSize::A4;
+    let center = size.width() / 2.0;
+    let footer = size.length() - 40.0;
+    // Empty places, too.
+    assert_eq!(outlines(&mut harness, pos2(100.0, 40.0)), 1);
+    assert_eq!(outlines(&mut harness, pos2(center, footer)), 1);
+    assert_eq!(outlines(&mut harness, pos2(200.0, 400.0)), 0);
+    perform(&mut harness, Action::InsertField(Field::Page));
+    press(&mut harness, Key::Escape);
+    // On the text and beside it.
+    assert_eq!(outlines(&mut harness, pos2(center, footer)), 1);
+    assert_eq!(outlines(&mut harness, pos2(center - 50.0, footer)), 1);
+    assert_eq!(outlines(&mut harness, pos2(200.0, 400.0)), 0);
+    // An outline takes no clicks: one there puts the insertion point there.
+    click_page(&mut harness, pos2(104.0, 40.0));
     assert_eq!(edited(&harness), None);
     assert!(harness.state().sheet().point().is_some());
 }

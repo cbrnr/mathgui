@@ -856,7 +856,9 @@ impl Sheet {
             self.show_pages(ui, &colors, dropping);
             // Before the page's clicks: egui takes the keyboard from a field shown in the frame
             // of the click that begins its editing.
-            self.show_headers(ui, &colors);
+            let pointer = response.hover_pos();
+            let pointer = pointer.filter(|_| response.hovered() && !response.dragged());
+            self.show_headers(ui, pointer, &colors);
             let shift = ui.ctx().input(|i| i.modifiers.shift);
             self.drag_marquee(&response, shift);
             let double = response
