@@ -15,6 +15,8 @@ pub enum Action {
     OpenRecent(usize),
     /// Empties the Recent Files menu.
     ClearRecent,
+    /// Reads a MathCAD `.mcdx` file, chosen in a file dialog, into a new worksheet.
+    Import,
     Save,
     SaveAs,
     /// Writes the worksheet to a PDF file, chosen in a file dialog.
@@ -123,6 +125,7 @@ impl Action {
             Action::Open => "Open…",
             Action::OpenRecent(_) => "Open Recent File",
             Action::ClearRecent => "Clear Recent Files",
+            Action::Import => "Import…",
             Action::Save => "Save",
             Action::SaveAs => "Save As…",
             Action::ExportPdf => "Export as PDF…",

@@ -11,7 +11,9 @@ authors.workspace = true
 [dependencies]
 base64.workspace = true
 num-complex.workspace = true
+roxmltree.workspace = true
 thiserror.workspace = true
+zip.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true

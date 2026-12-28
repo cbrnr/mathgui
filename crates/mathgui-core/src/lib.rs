@@ -3,7 +3,7 @@
 //! file format, its plots, its pages with their header and footer, undo and redo, and the
 //! editing tree of formulas with its caret, the
 //! structural editor that changes it, formulas typeset as editing trees, and the Markdown
-//! subset of text regions.
+//! subset of text regions, and the import of MathCAD `.mcdx` files.
 
 pub mod arrange;
 pub mod ast;
@@ -15,6 +15,7 @@ pub mod headers;
 pub mod history;
 pub mod markdown;
 pub mod matrix;
+pub mod mcdx;
 pub mod pages;
 pub mod parse;
 pub mod parts;

@@ -15,8 +15,8 @@ use mathgui_layout::{Fonts, layout_text};
 
 use crate::arrange::{edge, places, selected, window_with};
 use crate::ui::{
-    Dialogs, SVG, calculate, click, click_page, command, drag, jpeg, png, press, press_command,
-    regions, scratch, tour, type_text, window,
+    Dialogs, SVG, calculate, click, click_page, command, drag, jpeg, math, png, press,
+    press_command, regions, scratch, tour, type_text, window,
 };
 
 /// How far below a page the next one's lines begin.
@@ -274,6 +274,13 @@ fn count(data: &[u8], what: &str) -> usize {
 
 /// The PDF file `worksheet` is exported to, named `sheet.mgw`.
 fn export(name: &str, worksheet: &Worksheet) -> Vec<u8> {
+    let (data, notice) = export_telling(name, worksheet);
+    assert_eq!(notice, None);
+    data
+}
+
+/// The PDF file `worksheet` is exported to, and what the window tells then.
+fn export_telling(name: &str, worksheet: &Worksheet) -> (Vec<u8>, Option<String>) {
     let dir = scratch(name);
     let path = dir.join("sheet.mgw");
     std::fs::write(&path, worksheet.write()).expect("written");
@@ -286,11 +293,11 @@ fn export(name: &str, worksheet: &Worksheet) -> Vec<u8> {
     // The results may not be there yet; the file waits for them.
     perform(&mut harness, Action::ExportPdf);
     calculate(&mut harness);
-    assert_eq!(harness.state().notice(), None);
+    let notice = harness.state().notice().map(str::to_owned);
     assert!(!harness.state().modified());
     let data = std::fs::read(dir.join("sheet.pdf")).expect("exported");
     let _ = std::fs::remove_dir_all(dir);
-    data
+    (data, notice)
 }
 
 #[test]
@@ -417,4 +424,28 @@ fn screenshots() {
             .save(dir.join(format!("pages-{name}.png")))
             .expect("the screenshot is written");
     }
+}
+
+#[test]
+fn regions_that_reach_off_the_page_are_marked_and_told_of() {
+    const MARK: &str = "Reaches off the page: the PDF cuts it off here";
+    let marks = |regions: &[(f32, f32, &str)]| {
+        let mut harness = window_with(regions);
+        calculate(&mut harness);
+        harness.run_steps(2);
+        harness.query_all_by_label(MARK).count()
+    };
+    // As close to the edge as a region goes, but on the page.
+    assert_eq!(marks(&[(72.0, 72.0, "a := 1"), (784.0, 120.0, "1")]), 0);
+    // The formula has room, its result has not.
+    assert_eq!(marks(&[(740.0, 72.0, "2/3")]), 0);
+    let off = [(740.0, 72.0, "2/3 ="), (72.0, 120.0, "a := 1")];
+    assert_eq!(marks(&off), 1);
+    let sheet = Worksheet {
+        regions: off.map(|(x, y, text)| math(x, y, text)).into(),
+        ..Worksheet::default()
+    };
+    let (data, notice) = export_telling("off-page", &sheet);
+    assert!(data.starts_with(b"%PDF-"));
+    assert!(notice.is_some_and(|n| n.starts_with("1 region reaches off the page")));
 }

@@ -523,6 +523,7 @@ pub struct Dialogs {
     pub open: Option<PathBuf>,
     pub save: Option<PathBuf>,
     pub picture: Option<PathBuf>,
+    pub import: Option<PathBuf>,
     /// The directory to export to, under the name suggested.
     pub export: Option<PathBuf>,
 }
@@ -534,6 +535,10 @@ impl FileDialogs for Dialogs {
 
     fn save(&mut self, _: &str) -> Option<PathBuf> {
         self.save.clone()
+    }
+
+    fn import(&mut self) -> Option<PathBuf> {
+        self.import.clone()
     }
 
     fn export(&mut self, name: &str) -> Option<PathBuf> {
@@ -2144,4 +2149,46 @@ fn a_region_out_of_sight_is_drawn_once_scrolled_to_with_its_newest_result() {
     let shown = rect_of(&harness, 1);
     // x = 123456, a glyph each.
     assert_eq!(texts_in(&harness, shown), 8);
+}
+
+#[test]
+fn an_imported_worksheet_is_new_and_placed_and_tells_what_is_missing() {
+    let dir = scratch("import");
+    let path = dir.join("beam.mcdx");
+    // Two formulas at almost one height, and a region of a kind MathGUI doesn't have.
+    let worksheet = r#"<worksheet><regions>
+        <region left="0" top="0"><math><define><id labels="VARIABLE">a</id><real>2</real></define></math></region>
+        <region left="0" top="4"><math><define><id labels="VARIABLE">b</id><eval><id labels="VARIABLE">a</id></eval></define></math></region>
+        <region left="0" top="80"><solveBlock/></region>
+    </regions></worksheet>"#;
+    let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).expect("a file"));
+    zip.start_file(
+        "mathcad/worksheet.xml",
+        zip::write::SimpleFileOptions::default(),
+    )
+    .expect("a part");
+    std::io::Write::write_all(&mut zip, worksheet.as_bytes()).expect("written");
+    zip.finish().expect("a zip");
+    let mut harness = window();
+    harness.state_mut().set_dialogs(Box::new(Dialogs {
+        import: Some(path),
+        ..Dialogs::default()
+    }));
+    let ctx = harness.ctx.clone();
+    harness.state_mut().perform(&ctx, Action::Import);
+    // Placing waits for the results.
+    calculate(&mut harness);
+    calculate(&mut harness);
+    let regions = regions(&harness);
+    assert_eq!(regions[0].content, Content::Math("a := 2".into()));
+    assert_eq!(regions[1].content, Content::Math("b := a =".into()));
+    assert!(regions[1].y >= regions[0].y + 16.0, "{regions:?}");
+    assert!(harness.state().modified());
+    assert_eq!(harness.state().path(), None);
+    let notice = harness.state().notice().expect("told");
+    assert!(
+        notice.contains("beam.mcdx") && notice.contains("solveBlock"),
+        "{notice}"
+    );
+    let _ = std::fs::remove_dir_all(dir);
 }

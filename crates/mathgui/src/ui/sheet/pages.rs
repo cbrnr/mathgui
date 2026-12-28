@@ -12,7 +12,7 @@
 
 use std::ops::Range;
 
-use eframe::egui::{self, Pos2, Rect, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
+use eframe::egui::{self, Id, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
 use mathgui_core::pages::PageSize;
 use mathgui_core::space::{Block, room};
 
@@ -141,6 +141,44 @@ impl Sheet {
                     StrokeKind::Inside,
                 );
             }
+        }
+    }
+
+    /// Whether region `index`, its result too, reaches over its page's right edge, where the
+    /// PDF cuts it off.
+    fn is_off_page(&mut self, index: usize) -> bool {
+        let region = &self.state.worksheet.regions[index];
+        let (left, size) = (region.x, region.content.size());
+        let width = size.map_or_else(|| self.laid(index).typeset.size().x, |size| size.0);
+        left + width > self.page_size().width()
+    }
+
+    /// How many regions reach over their page's right edge.
+    pub fn off_page(&mut self) -> usize {
+        (0..self.state.worksheet.regions.len())
+            .filter(|&index| self.is_off_page(index))
+            .count()
+    }
+
+    /// Marks the page's right edge where a region in sight reaches over it.
+    pub(super) fn mark_off_page(&mut self, ui: &Ui, colors: &Colors) {
+        let sight = ui.clip_rect().y_range();
+        for index in 0..self.state.worksheet.regions.len() {
+            let Some(rect) = self.region_rect(index) else {
+                continue;
+            };
+            if !sight.intersects(rect.y_range()) || !self.is_off_page(index) {
+                continue;
+            }
+            let edge = self.paper_rect(0).right();
+            ui.painter()
+                .vline(edge, rect.y_range(), Stroke::new(2.0, colors.error));
+            let mark = Rect::from_x_y_ranges(edge - 4.0..=edge + 4.0, rect.y_range());
+            let id = Id::unique(("mathgui off page", self.state.ids[index]));
+            let label = "Reaches off the page: the PDF cuts it off here";
+            let response = ui.interact(mark, id, Sense::hover());
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, label));
+            response.on_hover_text(label);
         }
     }
 

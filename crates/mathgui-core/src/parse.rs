@@ -565,6 +565,11 @@ const NEG: u8 = 5;
 /// How tightly operators bind that go on with an angle: a power.
 const ANGLE_MIN: u8 = 7;
 
+/// Whether `name` is a word of a piecewise definition or a loop, and so no name.
+pub(crate) fn is_word(name: &str) -> bool {
+    Token::word(name).is_some()
+}
+
 /// How deeply expressions may nest, so a pathological formula can't exhaust the stack.
 const MAX_DEPTH: usize = 200;
 

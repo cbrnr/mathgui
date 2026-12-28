@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use anyhow::Result;
 use eframe::egui::{self, Event, Ui};
 use eframe::egui_wgpu::{WgpuSetup, wgpu::Backends};
+use mathgui_core::mcdx;
 use mathgui_core::pages::PageSize;
 use mathgui_core::worksheet::Worksheet;
 
@@ -78,7 +79,8 @@ const TOUR_SHOWN_KEY: &str = "mathgui.tour_shown";
 pub enum Pending {
     /// An empty worksheet in place of this one.
     New,
-    /// The worksheet in this file in place of this one.
+    /// The worksheet in this file, or a new one read from this `.mcdx` file, in place of
+    /// this one.
     Open(PathBuf),
     /// The tour of MathGUI in place of this one.
     Tour,
@@ -97,6 +99,9 @@ pub struct App {
     dialogs: Box<dyn FileDialogs>,
     /// Where to write a PDF file once the results are computed.
     exporting: Option<PathBuf>,
+    /// The worksheet imported, its regions shown where the file has them until the results
+    /// are computed, which their sizes are measured with to place them.
+    importing: Option<Worksheet>,
     /// What waits for the answer to whether the changes should be saved first.
     question: Option<Pending>,
     /// A message shown until it is dismissed.
@@ -155,6 +160,7 @@ impl App {
             recent: RecentFiles::default(),
             dialogs: Box::new(SystemDialogs),
             exporting: None,
+            importing: None,
             question: None,
             notice: None,
             tour_shown: false,
@@ -276,8 +282,11 @@ impl App {
     }
 
     /// Opens the worksheet in the file at `path`, or tells why it can't. Changes to the one
-    /// shown are lost: ask first ([`Pending::Open`]).
+    /// shown are lost: ask first ([`Pending::Open`]). A `.mcdx` file is imported.
     pub fn open(&mut self, path: &Path) {
+        if document::is_mcdx(path) {
+            return self.import(path);
+        }
         match document::read(path) {
             Ok(worksheet) => {
                 self.saved = worksheet.clone();
@@ -292,6 +301,43 @@ impl App {
                     self.recent.remove(path);
                 }
             }
+        }
+    }
+
+    /// Puts what the `.mcdx` file at `path` holds in place of the worksheet shown, as a
+    /// new worksheet without a file, and tells what wasn't imported. Changes to the one
+    /// shown are lost: ask first ([`Pending::Open`]).
+    fn import(&mut self, path: &Path) {
+        let import = match document::read_mcdx(path) {
+            Ok(import) => import,
+            Err(error) => {
+                self.notice = Some(format!("{error:#}"));
+                return;
+            }
+        };
+        self.saved = empty_worksheet(&self.options.settings);
+        self.sheet.set_worksheet(import.worksheet.clone());
+        self.path = None;
+        if let Some(skipped) = import.summary() {
+            let name = document::name(Some(path));
+            self.notice = Some(format!("Not all of {name} was imported:\n{skipped}"));
+        }
+        self.importing = Some(import.worksheet);
+    }
+
+    /// Places the regions of an import, once the results are computed; the worker wakes
+    /// the window when they are.
+    fn finish_import(&mut self) {
+        if !self.sheet.calculated() {
+            return;
+        }
+        let Some(mut worksheet) = self.importing.take() else {
+            return;
+        };
+        // Not if it was changed, or another worksheet shown, in the meantime.
+        if self.sheet.worksheet() == &worksheet {
+            mcdx::place(&mut worksheet, &self.sheet.measure());
+            self.sheet.set_worksheet(worksheet);
         }
     }
 
@@ -384,9 +430,14 @@ impl App {
             .pdf(&self.worksheet_title())
             .map_err(|reason| anyhow::anyhow!("cannot export the worksheet: {reason}"))
             .and_then(|data| document::write_data(&path, &data));
-        if let Err(error) = written {
-            self.notice = Some(format!("{error:#}"));
-        }
+        self.notice = match (written, self.sheet.off_page()) {
+            (Err(error), _) => Some(format!("{error:#}")),
+            (Ok(()), 0) => return,
+            (Ok(()), 1) => Some("1 region reaches off the page and is cut off in the PDF.".into()),
+            (Ok(()), n) => Some(format!(
+                "{n} regions reach off the page and are cut off in the PDF."
+            )),
+        };
     }
 
     /// Does `pending`, once the changes are saved or the user lets them go: asks first if
@@ -725,6 +776,7 @@ impl App {
         egui::CentralPanel::default()
             .frame(egui::Frame::central_panel(ui.style()).fill(theme::desk_fill(ui.visuals())))
             .show(ui, |ui| self.sheet.show(ui, keys));
+        self.finish_import();
         self.finish_export();
         let menu = self.sheet.take_menu();
         if let Some(action) = context_popup(&ctx, menu, platform, &self.menu_state()) {
@@ -771,6 +823,11 @@ impl App {
                 }
             }
             Action::ClearRecent => self.recent.clear(),
+            Action::Import => {
+                if let Some(path) = self.dialogs.import() {
+                    self.after_saving(ctx, Pending::Open(path));
+                }
+            }
             Action::Save => {
                 self.save();
             }

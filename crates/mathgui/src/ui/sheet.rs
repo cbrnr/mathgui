@@ -48,6 +48,7 @@ use eframe::egui::{
 };
 use mathgui_core::editor::Editor;
 use mathgui_core::history::History;
+use mathgui_core::mcdx::Measured;
 use mathgui_core::parse::{parse, parse_graph};
 use mathgui_core::parts::{self, Levels};
 use mathgui_core::plot::{COLORS, Field};
@@ -888,6 +889,35 @@ impl Sheet {
         self.calculator.done()
     }
 
+    /// The size of each region as it is shown with the results last computed (see
+    /// [`Sheet::calculated`]), to place the regions of an import.
+    pub fn measure(&self) -> Vec<Measured> {
+        let regions = self.state.worksheet.regions.iter().enumerate();
+        regions
+            .map(|(index, region)| {
+                if let Some((width, height)) = region.content.size() {
+                    return Measured {
+                        width,
+                        height,
+                        baseline: 0.0,
+                    };
+                }
+                let shown = self.shown(index);
+                // An error's message is below its formula.
+                let below = match shown {
+                    Shown::Error(_) => 1.5 * FONT_SIZE,
+                    _ => 0.0,
+                };
+                let typeset = self.typeset(index, &shown);
+                Measured {
+                    width: typeset.size().x,
+                    height: typeset.size().y + below,
+                    baseline: typeset.baseline(),
+                }
+            })
+            .collect()
+    }
+
     /// What region `index` shows after its text, from the newest results: none for a
     /// region whose text changed since.
     pub fn shown(&self, index: usize) -> Shown {
@@ -1003,6 +1033,7 @@ impl Sheet {
                     self.reveal = None;
                 }
             }
+            self.mark_off_page(ui, &colors);
             // Over the regions, wherever they are.
             self.plot_panel(ui, keys, &colors);
             // The pages, and their count in headers and footers, go by where the regions were.

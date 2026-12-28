@@ -23,9 +23,12 @@ eframe = { version = "0.38", features = ["persistence"] }
 epaint_default_fonts = "0.38"
 # Headless UI tests.
 egui_kittest = { version = "0.38", features = ["eframe", "wgpu"] }
-# Pictures: PNG and JPEG decoded, pasted pictures encoded as PNG, screenshots of the
-# headless UI tests.
-image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+# Pictures: PNG and JPEG decoded, pasted pictures and an import's bitmaps encoded as PNG,
+# screenshots of the headless UI tests.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp"] }
+# MathCAD's `.mcdx` files: a zip of XML. Only deflate, which they use.
+roxmltree = "0.21"
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 # Today's date in headers and footers, in the system's time zone.
 jiff = { version = "1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
 # Native menu bars on macOS and Windows; default features (GTK) are Linux-only and unused.

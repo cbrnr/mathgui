@@ -3,10 +3,16 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
+use mathgui_core::mcdx::{self, Import};
 use mathgui_core::worksheet::Worksheet;
+
+use crate::ui::picture;
 
 /// The extension of worksheet files.
 pub const EXTENSION: &str = "mgw";
+
+/// The extension of the MathCAD files imported.
+pub const IMPORT_EXTENSION: &str = "mcdx";
 
 /// The extension of the files worksheets are exported to.
 pub const PDF_EXTENSION: &str = "pdf";
@@ -18,6 +24,8 @@ pub trait FileDialogs {
     fn open(&mut self) -> Option<PathBuf>;
     /// Where to save a worksheet, `name` the name suggested; `None` if canceled.
     fn save(&mut self, name: &str) -> Option<PathBuf>;
+    /// The `.mcdx` file to import; `None` if the dialog was canceled.
+    fn import(&mut self) -> Option<PathBuf>;
     /// Where to export a PDF file, `name` the name suggested; `None` if canceled.
     fn export(&mut self, name: &str) -> Option<PathBuf>;
     /// The picture file to put on the page; `None` if the dialog was canceled.
@@ -39,6 +47,12 @@ impl FileDialogs for SystemDialogs {
             .add_filter("MathGUI Worksheet", &[EXTENSION])
             .set_file_name(name)
             .save_file()
+    }
+
+    fn import(&mut self) -> Option<PathBuf> {
+        rfd::FileDialog::new()
+            .add_filter("MathCAD Worksheet", &[IMPORT_EXTENSION])
+            .pick_file()
     }
 
     fn export(&mut self, name: &str) -> Option<PathBuf> {
@@ -65,6 +79,18 @@ const TOUR: &str = include_str!("../../../examples/demo.mgw");
 /// The worksheet with the tour of MathGUI.
 pub fn tour() -> Result<Worksheet> {
     Worksheet::read(TOUR).context("cannot open the tour")
+}
+
+/// Reads the `.mcdx` file at `path`, its regions not yet placed.
+pub fn read_mcdx(path: &Path) -> Result<Import> {
+    let data = std::fs::read(path).with_context(|| format!("cannot read {}", path.display()))?;
+    mcdx::read(&data, &picture::png_of).with_context(|| format!("cannot import {}", path.display()))
+}
+
+/// Whether the file at `path` is a `.mcdx` file, by its name.
+pub fn is_mcdx(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case(IMPORT_EXTENSION))
 }
 
 /// Reads the worksheet in the file at `path`.

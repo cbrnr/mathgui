@@ -7,6 +7,7 @@ mod headers;
 mod history;
 mod markdown;
 mod matrices;
+mod mcdx;
 mod pages;
 mod parts;
 mod piecewise;

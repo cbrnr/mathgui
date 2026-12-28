@@ -78,6 +78,17 @@ fn natural_size(format: Format, data: &[u8]) -> Result<Vec2, String> {
     }
 }
 
+/// A PNG of the picture file `data`, in a format pictures aren't kept in (a bitmap);
+/// `None` if it can't be read.
+pub(crate) fn png_of(data: &[u8]) -> Option<Vec<u8>> {
+    let picture = image::load_from_memory(data).ok()?;
+    let mut png = Vec::new();
+    picture
+        .write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png)
+        .ok()?;
+    Some(png)
+}
+
 pub(crate) fn image_format(format: Format) -> image::ImageFormat {
     match format {
         Format::Jpeg => image::ImageFormat::Jpeg,
