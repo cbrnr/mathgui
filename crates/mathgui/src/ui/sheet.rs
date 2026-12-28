@@ -49,7 +49,7 @@ use eframe::egui::{
 };
 use mathgui_core::editor::Editor;
 use mathgui_core::history::History;
-use mathgui_core::look::Look;
+use mathgui_core::look::{Look, ResultFormat, Rounding};
 use mathgui_core::mcdx::Measured;
 use mathgui_core::pages::MARGIN_Y;
 use mathgui_core::parse::{parse, parse_graph};
@@ -155,11 +155,13 @@ struct Drawn {
 
 /// A region laid out to be shown, kept from frame to frame, with what it was laid out from.
 struct Laid {
-    /// What it holds, its index, the results shown (their number) and the worksheet's look:
+    /// What it holds, its index, the results shown (their number), how its own is
+    /// written, and the worksheet's look:
     /// it is laid out again once one of them differs.
     content: Content,
     index: usize,
     results: Option<u64>,
+    format: ResultFormat,
     look: Look,
     /// What it shows after its text.
     shown: Shown,
@@ -388,6 +390,7 @@ impl Sheet {
         let id = self.new_id();
         self.change(None, |state| {
             state.worksheet.regions.push(Region {
+                rounding: None,
                 x: at.x,
                 y: at.y,
                 content: Content::Picture(picture),
@@ -924,11 +927,86 @@ impl Sheet {
         let Some(outcome) = self.outcome(index) else {
             return Shown::Nothing;
         };
-        match (&outcome.result, outcome.shown(self.look().results)) {
+        match (&outcome.result, outcome.shown(self.format_of(index))) {
             (Err(message), _) => Shown::Error(message.clone()),
             (_, Some(value)) => Shown::Value(value),
             (_, None) => Shown::Nothing,
         }
+    }
+
+    /// How the result of region `index` is written.
+    fn format_of(&self, index: usize) -> ResultFormat {
+        let worksheet = &self.state.worksheet;
+        worksheet.result_format(&worksheet.regions[index])
+    }
+
+    /// The formulas chosen to round the results of: the one edited, or those selected.
+    fn formulas_chosen(&self) -> impl Iterator<Item = usize> {
+        let chosen = match self.editing() {
+            Some(index) => vec![index],
+            None => self.selected(),
+        };
+        let regions = &self.state.worksheet.regions;
+        chosen
+            .into_iter()
+            .filter(|&index| matches!(regions[index].content, Content::Math(_)))
+    }
+
+    /// Those of them that show a result.
+    fn results_chosen(&self) -> impl Iterator<Item = usize> {
+        self.formulas_chosen().filter(|&index| {
+            self.outcome(index)
+                .is_some_and(|outcome| matches!(outcome.result, Ok(Some(_))))
+        })
+    }
+
+    /// Whether a result chosen can have a decimal place more, or fewer.
+    pub fn can_step_decimals(&self, more: bool) -> bool {
+        let last = Rounding::Decimals(if more { Rounding::MOST } else { 0 });
+        self.results_chosen()
+            .any(|index| self.format_of(index).rounding != last)
+    }
+
+    /// Shows the results chosen with a decimal place more, or fewer, than the one of them that
+    /// has the most: all with the same number.
+    pub fn step_decimals(&mut self, more: bool) {
+        let chosen: Vec<usize> = self.results_chosen().collect();
+        let places = chosen.iter().filter_map(|&index| {
+            let Shown::Value(value) = self.shown(index) else {
+                return None;
+            };
+            Some(self.format_of(index).decimals(&value))
+        });
+        let Some(places) = places.max() else {
+            return;
+        };
+        let places = if more {
+            (places + 1).min(Rounding::MOST)
+        } else {
+            places.saturating_sub(1)
+        };
+        self.round(&chosen, Some(Rounding::Decimals(places)));
+    }
+
+    /// Whether a formula chosen has a rounding of its own.
+    pub fn can_reset_decimals(&self) -> bool {
+        let regions = &self.state.worksheet.regions;
+        self.formulas_chosen()
+            .any(|index| regions[index].rounding.is_some())
+    }
+
+    /// Rounds the results chosen as the worksheet's are again.
+    pub fn reset_decimals(&mut self) {
+        let chosen: Vec<usize> = self.formulas_chosen().collect();
+        self.round(&chosen, None);
+    }
+
+    fn round(&mut self, regions: &[usize], rounding: Option<Rounding>) {
+        self.change(None, |state| {
+            for &index in regions {
+                state.worksheet.regions[index].rounding = rounding;
+            }
+        });
     }
 
     fn outcome(&self, index: usize) -> Option<&Outcome> {
@@ -1310,6 +1388,7 @@ impl Sheet {
             && laid.content == *content
             && laid.index == index
             && laid.results == results
+            && laid.format == self.format_of(index)
             && laid.look == self.look()
         {
             return laid.clone();
@@ -1319,6 +1398,7 @@ impl Sheet {
             content: content.clone(),
             index,
             results,
+            format: self.format_of(index),
             look: self.look(),
             typeset: self.typeset(index, &shown),
             shown,
@@ -2196,6 +2276,7 @@ impl Sheet {
         self.clear_selection();
         self.change(Some(group), |state| {
             state.worksheet.regions.push(Region {
+                rounding: None,
                 x: point.x,
                 y: point.y,
                 content,

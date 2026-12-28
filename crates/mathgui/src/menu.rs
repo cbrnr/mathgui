@@ -198,6 +198,16 @@ fn plot_items(platform: Platform) -> Vec<Item> {
         .collect()
 }
 
+/// The items for how a single result is rounded.
+fn decimal_items(platform: Platform) -> [Item; 3] {
+    [
+        Action::FewerDecimals,
+        Action::MoreDecimals,
+        Action::ResetDecimals,
+    ]
+    .map(|act| action(platform, act))
+}
+
 fn region_items(platform: Platform) -> Vec<Item> {
     let mut items = vec![
         action(platform, Action::Cut),
@@ -205,6 +215,8 @@ fn region_items(platform: Platform) -> Vec<Item> {
         action(platform, Action::Duplicate),
         Item::Separator,
     ];
+    items.extend(decimal_items(platform));
+    items.push(Item::Separator);
     items.extend(arrange_items(platform));
     items
 }
@@ -262,7 +274,7 @@ pub fn menu_bar(platform: Platform) -> Vec<Menu> {
     menus.push(Menu {
         title: "Edit",
         role: Role::Plain,
-        items: vec![
+        items: [
             a(Action::Undo),
             a(Action::Redo),
             Item::Separator,
@@ -278,7 +290,11 @@ pub fn menu_bar(platform: Platform) -> Vec<Menu> {
             Item::Separator,
             a(Action::EditGraphically),
             a(Action::EditAsText),
-        ],
+            Item::Separator,
+        ]
+        .into_iter()
+        .chain(decimal_items(platform))
+        .collect(),
     });
     // The menu bar first, as it is the topmost; macOS's is always there.
     let menu_bar_item = (!mac).then(|| a(Action::ToggleMenuBar));

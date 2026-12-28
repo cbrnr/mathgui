@@ -23,16 +23,19 @@ fn reads_regions_and_writes_them_back() {
         worksheet.regions,
         [
             Region {
+                rounding: None,
                 x: 72.0,
                 y: 72.0,
                 content: Content::Math("f(x) := x^2 + 1".into())
             },
             Region {
+                rounding: None,
                 x: 300.0,
                 y: 72.5,
                 content: Content::Text("Notes\n\n@ here".into())
             },
             Region {
+                rounding: None,
                 x: 72.0,
                 y: 120.0,
                 content: Content::Math(String::new())
@@ -67,7 +70,11 @@ fn says_why_a_file_is_not_a_worksheet() {
         ("# mathgui 1\n@math\n", 2, "a region without its place, x,y"),
         ("# mathgui 1\n@math 1;2\n", 2, "1;2 is not a place, x,y"),
         ("# mathgui 1\n@math 1,inf\n", 2, "1,inf is not a place, x,y"),
-        ("# mathgui 1\n@math 1,2 big\n", 2, "big has no meaning here"),
+        (
+            "# mathgui 1\n@math 1,2 big\n",
+            2,
+            "big is not how results are rounded (6 digits or 2 decimals)",
+        ),
         (
             "# mathgui 1\n@math 1,2\na\nb\n",
             2,
@@ -168,6 +175,7 @@ fn a_picture_keeps_its_bytes_in_lines_of_base64() {
     let data: Vec<u8> = (0..=255).collect();
     let worksheet = Worksheet {
         regions: vec![Region {
+            rounding: None,
             x: 72.0,
             y: 120.0,
             content: Content::Picture(Picture {
@@ -234,6 +242,26 @@ fn the_pages_come_before_the_regions() {
     }
 }
 
+#[test]
+fn a_formula_can_round_its_result_as_no_other() {
+    let text = "# mathgui 1\n@results 4 digits prefixes\n@math 0,0 2 decimals\n12300 N =\n\
+                @math 0,40\n12300 N =\n";
+    let worksheet = read(text).expect("a worksheet");
+    assert_eq!(worksheet.write(), text);
+    let report = worksheet.report();
+    let results: Vec<&str> = report
+        .lines()
+        .filter_map(|l| l.split(" = ").nth(1))
+        .collect();
+    assert_eq!(results, ["12.30 kN", "12.3 kN"]);
+    for line in ["@math 0,0 2", "@math 0,0 x digits", "@math 0,0 2 digits x"] {
+        assert!(
+            read(&format!("# mathgui 1\n{line}\n1 =\n")).is_err(),
+            "{line}"
+        );
+    }
+}
+
 /// Regions as the app makes them: a formula without spaces around it, a text without
 /// empty lines at its end.
 fn regions() -> impl Strategy<Value = Region> {
@@ -257,16 +285,25 @@ fn regions() -> impl Strategy<Value = Region> {
                 data: Arc::from(data),
             })),
     ];
-    (place, content).prop_map(|((x, y), content)| Region { x, y, content })
+    (place, content, prop::option::of(roundings())).prop_map(|((x, y), content, rounding)| Region {
+        x,
+        y,
+        // Only formulas have one.
+        rounding: rounding.filter(|_| matches!(content, Content::Math(_))),
+        content,
+    })
+}
+
+fn roundings() -> impl Strategy<Value = Rounding> {
+    prop_oneof![
+        (1u8..=15).prop_map(Rounding::Digits),
+        (0u8..=15).prop_map(Rounding::Decimals),
+    ]
 }
 
 fn looks() -> impl Strategy<Value = Look> {
-    let rounding = prop_oneof![
-        (1u8..=15).prop_map(Rounding::Digits),
-        (0u8..=15).prop_map(Rounding::Decimals),
-    ];
     let imaginary = prop::sample::select(&ImaginaryUnit::ALL);
-    (rounding, any::<[bool; 3]>(), imaginary).prop_map(
+    (roundings(), any::<[bool; 3]>(), imaginary).prop_map(
         |(rounding, [engineering, prefixes, muted_units], imaginary)| Look {
             results: ResultFormat {
                 rounding,

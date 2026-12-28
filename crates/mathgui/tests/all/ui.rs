@@ -132,6 +132,7 @@ pub fn regions(harness: &Harness<'_, App>) -> Vec<Region> {
 
 pub fn math(x: f32, y: f32, text: &str) -> Region {
     Region {
+        rounding: None,
         x,
         y,
         content: Content::Math(text.into()),
@@ -226,6 +227,7 @@ fn a_quote_starts_a_text_region() {
     assert_eq!(
         regions(&harness),
         [Region {
+            rounding: None,
             x: 200.0,
             y: 400.0,
             content: Content::Text("Notes\nmore".into())
@@ -1280,12 +1282,12 @@ fn disabled(harness: &Harness<'_, App>, label: &str) -> bool {
 fn the_palette_types_into_the_formula() {
     let mut harness = window_with_palette(FormulaMode::Graphical);
     // With nothing to put them into, the buttons are disabled.
-    assert!(disabled(&harness, "Square root"));
+    assert!(disabled(&harness, "Square Root"));
     assert!(disabled(&harness, "π"));
     // At the insertion point, a button starts a formula.
     click_page(&mut harness, pos2(72.0, 72.0));
-    assert!(!disabled(&harness, "Square root"));
-    click_button(&mut harness, "Square root");
+    assert!(!disabled(&harness, "Square Root"));
+    click_button(&mut harness, "Square Root");
     type_text(&mut harness, "2*");
     click_button(&mut harness, "π");
     let (tree, _) = edited_tree(&harness).expect("a graphical editor");
@@ -1315,7 +1317,7 @@ fn a_piecewise_definition_is_typed_as_a_tree() {
     let mut harness = window_with_palette(FormulaMode::Graphical);
     click_page(&mut harness, pos2(72.0, 72.0));
     type_text(&mut harness, "f(x):");
-    click_button(&mut harness, "Piecewise definition");
+    click_button(&mut harness, "Piecewise Definition");
     for key in "0 if x=0;x otherwise}".chars() {
         type_text(&mut harness, &key.to_string());
     }
@@ -1367,7 +1369,7 @@ fn the_palette_makes_a_matrix_and_its_transpose() {
     click_page(&mut harness, pos2(72.0, 72.0));
     click_button(
         &mut harness,
-        "Vector or matrix (, across, ; down), or an index",
+        "Vector or Matrix (, across, ; down), or Index",
     );
     type_text(&mut harness, "1,2]");
     click_button(&mut harness, "Transpose");
@@ -1382,18 +1384,18 @@ fn the_palette_makes_a_loop_over_a_range() {
         click_page(&mut harness, pos2(72.0, 72.0));
         click_button(
             &mut harness,
-            "Vector or matrix (, across, ; down), or an index",
+            "Vector or Matrix (, across, ; down), or Index",
         );
         // In graphical mode `for` leaves the fraction.
         type_text(&mut harness, "1/x");
         click_button(
             &mut harness,
-            "An element for each value ([t^2 for t in 0..10])",
+            "Element for Each Value ([t^2 for t in 0..10])",
         );
         type_text(&mut harness, "x in 1");
         click_button(
             &mut harness,
-            "Range (1..n, 0..1 step 0.1), or all of a row or column (A[1, ..])",
+            "Range (1..n, 0..1 step 0.1), or All of a Row or Column (A[1, ..])",
         );
         type_text(&mut harness, "3");
         press(&mut harness, Key::Escape);
@@ -1523,7 +1525,7 @@ fn the_palette_inserts_cases_into_a_formula_edited_as_text() {
     let mut harness = window_with_palette(FormulaMode::Text);
     click_page(&mut harness, pos2(72.0, 72.0));
     type_text(&mut harness, "y := ");
-    click_button(&mut harness, "Piecewise definition");
+    click_button(&mut harness, "Piecewise Definition");
     type_text(&mut harness, "3");
     assert_eq!(
         regions(&harness),
@@ -1552,7 +1554,7 @@ fn the_palette_inserts_text_mode_syntax_into_a_formula_edited_as_text() {
     click_page(&mut harness, pos2(72.0, 72.0));
     type_text(&mut harness, "2*");
     // The text field keeps the keyboard; the caret goes between the parentheses.
-    click_button(&mut harness, "Square root");
+    click_button(&mut harness, "Square Root");
     assert_eq!(harness.state().sheet().editing(), Some(0));
     type_text(&mut harness, "x");
     click_button(&mut harness, "Evaluate");
@@ -2221,6 +2223,7 @@ fn rect_of(harness: &Harness<'_, App>, index: usize) -> egui::Rect {
 fn a_region_out_of_sight_is_drawn_once_scrolled_to_with_its_newest_result() {
     let mut harness = window();
     let region = |y: f32, text: &str| Region {
+        rounding: None,
         x: 72.0,
         y,
         content: Content::Math(text.into()),

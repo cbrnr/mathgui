@@ -250,7 +250,7 @@ fn a_click_on_an_axis_edits_what_is_said_about_it() {
     }
     type_text(&mut harness, "Area");
     assert_eq!(plot(&harness).y.name.as_deref(), Some("Area"));
-    click_shown(&mut harness, "x axis unit: ");
+    click_shown(&mut harness, "x Axis Unit: ");
     assert_eq!(field(&harness), Some(Field::X(Said::Unit)));
 }
 

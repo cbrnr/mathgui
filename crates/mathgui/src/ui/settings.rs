@@ -35,7 +35,7 @@ pub fn settings_window(ctx: &egui::Context, open: &mut bool, settings: &mut Sett
                     });
                     ui.end_row();
                     hint(ui, "System follows the system setting.");
-                    ui.label("New formulas");
+                    ui.label("New Formulas");
                     ui.horizontal(|ui| {
                         for mode in FormulaMode::ALL {
                             focus::control(ui, Ring::Radio, |ui| {
@@ -50,7 +50,7 @@ pub fn settings_window(ctx: &egui::Context, open: &mut bool, settings: &mut Sett
                     hint(ui, &format!("{switch} switches the formula edited."));
                 });
             ui.add_space(14.0);
-            heading(ui, "New worksheets");
+            heading(ui, "New Worksheets");
             format::rows(ui, &mut settings.format);
             ui.add_space(6.0);
             if ui.add(PushButton::new("Restore Defaults")).clicked() {

@@ -106,8 +106,8 @@ fn name(field: Field) -> String {
     match field {
         Field::Curve(index) => format!("Formula {}", index + 1),
         Field::Label(index) => format!("Legend {}", index + 1),
-        Field::X(said) => format!("x axis {}", title(said).to_lowercase()),
-        Field::Y(said) => format!("y axis {}", title(said).to_lowercase()),
+        Field::X(said) => format!("x Axis {}", title(said)),
+        Field::Y(said) => format!("y Axis {}", title(said)),
     }
 }
 
@@ -252,6 +252,7 @@ impl Sheet {
         let group = self.group;
         self.change(Some(group), |state| {
             state.worksheet.regions.push(Region {
+                rounding: None,
                 x: at.x,
                 y: at.y,
                 content: Content::Plot(Box::new(Plot::new(width, SIZE.y))),
@@ -1062,7 +1063,7 @@ impl Sheet {
         if let Some(chosen) = chosen.and_then(|shown| shown.inner) {
             self.change_plot(None, index, |plot| plot.curves[curve] = chosen);
         }
-        response.on_hover_text("Color and line");
+        response.on_hover_text("Color and Line");
     }
 
     /// What is said about the axes of plot `index` (`id`), in two lines from `at` on, `width`

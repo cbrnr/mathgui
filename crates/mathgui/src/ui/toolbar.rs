@@ -55,6 +55,9 @@ pub enum Icon {
     Graphical,
     /// A fraction written with a slash, two boxes beside it: text mode.
     Text,
+    /// A decimal place and an arrow to the left, and two and one to the right.
+    FewerDecimals,
+    MoreDecimals,
     /// `chart.xyaxis.line`: two axes and a curve.
     Plot,
     /// `minus.magnifyingglass`
@@ -106,7 +109,7 @@ pub fn menu_id() -> Id {
 
 /// The buttons, left to right. At the bar's right end on macOS, as in macOS's own apps; at
 /// its left elsewhere, as toolbars are there. A group begins at each of [`GROUPS`].
-pub const TOOLS: [Tool; 7] = [
+pub const TOOLS: [Tool; 9] = [
     Tool {
         action: Action::Open,
         icon: Icon::Open,
@@ -124,6 +127,18 @@ pub const TOOLS: [Tool; 7] = [
         icon: Icon::Text,
         name: "Edit as Text",
         segment: true,
+    },
+    Tool {
+        action: Action::FewerDecimals,
+        icon: Icon::FewerDecimals,
+        name: "Fewer Decimals",
+        segment: false,
+    },
+    Tool {
+        action: Action::MoreDecimals,
+        icon: Icon::MoreDecimals,
+        name: "More Decimals",
+        segment: false,
     },
     Tool {
         action: Action::InsertPlot,
@@ -152,7 +167,7 @@ pub const TOOLS: [Tool; 7] = [
 ];
 
 /// The indices in [`TOOLS`] where a group of buttons begins, after a gap.
-const GROUPS: [usize; 3] = [1, 3, 4];
+const GROUPS: [usize; 4] = [1, 3, 5, 6];
 
 /// Whether button `i` of [`TOOLS`] is joined to the one before it, both segments.
 fn joined(i: usize) -> bool {
@@ -455,6 +470,23 @@ pub fn draw_icon(painter: &Painter, icon: Icon, c: Pos2, stroke: Stroke) {
                 placeholder(painter, c + vec2(dx, 0.0), stroke);
             }
             painter.line_segment([c + vec2(-1.8, 5.0), c + vec2(1.8, -5.0)], stroke);
+        }
+        Icon::FewerDecimals | Icon::MoreDecimals => {
+            // The digits over an arrow 12 points long, 15 tall in all.
+            let more = icon == Icon::MoreDecimals;
+            painter.text(
+                c - vec2(0.0, 3.0),
+                egui::Align2::CENTER_CENTER,
+                if more { ".00" } else { ".0" },
+                egui::FontId::proportional(11.0),
+                stroke.color,
+            );
+            let y = pixel_center(pixels_per_point, c.y + 5.5);
+            let to = if more { 1.0 } else { -1.0 };
+            painter.hline(Rangef::new(c.x - 6.0, c.x + 6.0), y, stroke);
+            let tip = pos2(c.x + 6.0 * to, y);
+            let barb = |dy: f32| tip + vec2(-2.5 * to, dy);
+            painter.line(vec![barb(-2.5), tip, barb(2.5)], stroke);
         }
         Icon::Plot => {
             // Axes 15 points wide and 13 tall, a wave above them.

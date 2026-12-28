@@ -608,6 +608,8 @@ impl App {
             grid: self.options.settings.grid,
             menu_bar: self.options.settings.menu_bar,
             menu_button: self.menu_button.is_some(),
+            decimals: [false, true].map(|more| self.sheet.can_step_decimals(more)),
+            rounded: self.sheet.can_reset_decimals(),
             plot: PlotOption::ALL.map(|option| self.sheet.plot_option(option)),
         }
     }
@@ -882,6 +884,9 @@ impl App {
                 palette: !self.options.settings.palette,
                 ..self.options.settings.clone()
             }),
+            Action::FewerDecimals => self.sheet.step_decimals(false),
+            Action::MoreDecimals => self.sheet.step_decimals(true),
+            Action::ResetDecimals => self.sheet.reset_decimals(),
             Action::Arrange(how) => self.sheet.arrange(how),
             Action::TogglePlot(option) => self.sheet.toggle_plot(option),
             Action::InsertPlot => self.sheet.insert_plot(ctx),
@@ -1005,6 +1010,10 @@ struct AppMenuState {
     menu_bar: bool,
     /// Whether the toolbar has its menu button, for Show Menu to open.
     menu_button: bool,
+    /// Whether the results chosen can have fewer and more decimals, and whether one has a
+    /// rounding of its own.
+    decimals: [bool; 2],
+    rounded: bool,
     /// Whether the plots that [`Action::TogglePlot`] acts on have each [`PlotOption`];
     /// `None` for one that can't be chosen.
     plot: [Option<bool>; PlotOption::ALL.len()],
@@ -1029,6 +1038,9 @@ impl MenuState for AppMenuState {
             Action::EditHeader(_) | Action::InsertField(_) => !self.overlay,
             Action::RemovePageBreak => !self.overlay && self.broken,
             Action::Arrange(how) => !self.overlay && self.selected >= how.least(),
+            Action::FewerDecimals => !self.overlay && self.decimals[0],
+            Action::MoreDecimals => !self.overlay && self.decimals[1],
+            Action::ResetDecimals => !self.overlay && self.rounded,
             Action::TogglePlot(option) => !self.overlay && self.plot[option as usize].is_some(),
             Action::ZoomIn => self.zoom < ZOOMS[ZOOMS.len() - 1] - 1e-3,
             Action::ZoomOut => self.zoom > ZOOMS[0] + 1e-3,

@@ -9,7 +9,8 @@
 //! `@footer center {page} / {pages}` for each text of the header and the footer (at the left,
 //! in the center or at the right; see [`crate::headers`]), then each region as a line
 //! `@math x,y`, `@text x,y`, `@picture x,y WxH format` or `@plot x,y WxH` (its place and a
-//! picture's or plot's size in points) followed by its content. A math region holds one line in text mode's syntax; a
+//! picture's or plot's size in points; after a formula's place how its own result is rounded,
+//! `@math 72,72 2 decimals`, if not as the others) followed by its content. A math region holds one line in text mode's syntax; a
 //! text region any number; a picture its file's bytes in Base64, 76 characters a line; a
 //! plot what it draws and how, a line for each thing (see [`crate::plot`]). A
 //! content line that begins with `@` is written with another `@` before it.
@@ -34,7 +35,7 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use crate::ast::Statement;
 use crate::evaluator::Evaluator;
 use crate::headers::{Edge, Side, Slot};
-use crate::look::{Look, ResultFormat, WorksheetFormat};
+use crate::look::{Look, ResultFormat, Rounding, WorksheetFormat};
 use crate::pages::{LAST_PAGE, Margins, PageSize};
 use crate::plot::{Extent, Plot, Scale, Traced};
 use crate::typeset::ImaginaryUnit;
@@ -62,6 +63,9 @@ pub struct Region {
     pub x: f32,
     pub y: f32,
     pub content: Content,
+    /// What a formula's result is rounded to, if not to what the worksheet's are (see
+    /// [`Worksheet::result_format`]).
+    pub rounding: Option<Rounding>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -238,6 +242,16 @@ impl Worksheet {
         }
     }
 
+    /// How the result of `region`, one of its regions, is written: as the worksheet's are, but
+    /// for a rounding of its own.
+    pub fn result_format(&self, region: &Region) -> ResultFormat {
+        let results = self.look.results;
+        ResultFormat {
+            rounding: region.rounding.unwrap_or(results.rounding),
+            ..results
+        }
+    }
+
     /// Gives it another format. Regions stay where they are on their pages.
     pub fn set_format(&mut self, format: WorksheetFormat) {
         if self.page_size != format.page_size {
@@ -340,7 +354,8 @@ impl Worksheet {
             let (x, y) = (region.x, region.y);
             let content = match &region.content {
                 Content::Math(content) => {
-                    let _ = writeln!(text, "@math {x},{y}");
+                    let rounding = region.rounding.map(|r| format!(" {r}"));
+                    let _ = writeln!(text, "@math {x},{y}{}", rounding.unwrap_or_default());
                     content
                 }
                 Content::Text(content) => {
@@ -404,7 +419,6 @@ impl Worksheet {
     /// curves with how much of the axes it takes, and one with the axes' limits.
     pub fn report(&self) -> String {
         let mut report = String::new();
-        let format = self.look.results;
         let results = self.evaluate();
         let mut outcomes = results.outcomes.iter().peekable();
         let mut plots = results.plots.iter().peekable();
@@ -417,6 +431,7 @@ impl Worksheet {
             let Some(outcome) = outcomes.next_if(|outcome| outcome.region == region) else {
                 continue;
             };
+            let format = self.result_format(&self.regions[region]);
             let written = match &outcome.statement {
                 Some(statement) => statement.to_string(),
                 None => match &self.regions[outcome.region].content {
@@ -504,7 +519,8 @@ const BASE64_LINE: usize = 76;
 /// size.
 #[derive(Clone, Copy, Debug)]
 enum Kind {
-    Math,
+    /// With how its result is rounded.
+    Math(Option<Rounding>),
     Text,
     Picture {
         width: f32,
@@ -537,7 +553,10 @@ fn header(line: &str) -> Result<(Kind, f32, f32), String> {
             .ok_or_else(|| format!("{size} is not a size, WxH"))
     };
     let kind = match kind {
-        "@math" => Kind::Math,
+        "@math" => Kind::Math(match words.next() {
+            Some(count) => Some(Rounding::parse(count, words.next().unwrap_or_default())?),
+            None => None,
+        }),
         "@text" => Kind::Text,
         "@picture" => {
             let (width, height) = size("picture")?;
@@ -580,7 +599,7 @@ impl Reading<'_> {
             message: message.into(),
         };
         let content = match self.kind {
-            Kind::Math => {
+            Kind::Math(_) => {
                 let mut filled = self.lines.iter().filter(|l| !l.trim().is_empty());
                 let formula = filled.next().map_or("", |l| l.trim());
                 if filled.next().is_some() {
@@ -623,7 +642,12 @@ impl Reading<'_> {
                 Content::Plot(Box::new(plot))
             }
         };
+        let rounding = match self.kind {
+            Kind::Math(rounding) => rounding,
+            _ => None,
+        };
         Ok(Region {
+            rounding,
             x: self.x,
             y: self.y,
             content,

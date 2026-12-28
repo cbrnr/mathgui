@@ -129,7 +129,7 @@ pub fn close_button(ui: &mut egui::Ui, bar: egui::Rect, style: &egui::Style) -> 
         egui::WidgetInfo::labeled(
             egui::accesskit::Role::Button,
             ui.is_enabled(),
-            "Close window",
+            "Close Window",
         )
     });
     let visuals = style.interact(&response);

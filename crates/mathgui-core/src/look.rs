@@ -48,7 +48,7 @@ pub struct ResultFormat {
 }
 
 /// What results are rounded to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Rounding {
     /// This many significant digits, zeros at the end left out: 2.5.
     Digits(u8),
@@ -62,8 +62,31 @@ impl Default for Rounding {
     }
 }
 
-/// How many digits or decimal places there are at most: about what a value has.
-const MOST: u8 = 15;
+impl Rounding {
+    /// How many digits or decimal places there are at most: about what a value has.
+    pub const MOST: u8 = 15;
+
+    /// Reads what [`fmt::Display`] writes, from the count and the kind: `4`, `digits`.
+    pub fn parse(count: &str, kind: &str) -> Result<Rounding, String> {
+        match (kind, count.parse::<u8>().ok()) {
+            ("digits", Some(n @ 1..=Rounding::MOST)) => Ok(Rounding::Digits(n)),
+            ("decimals", Some(n @ 0..=Rounding::MOST)) => Ok(Rounding::Decimals(n)),
+            _ => Err(format!(
+                "{} is not how results are rounded (6 digits or 2 decimals)",
+                format!("{count} {kind}").trim()
+            )),
+        }
+    }
+}
+
+impl fmt::Display for Rounding {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Rounding::Digits(n) => write!(f, "{n} digits"),
+            Rounding::Decimals(n) => write!(f, "{n} decimals"),
+        }
+    }
+}
 
 impl ResultFormat {
     /// Reads what [`fmt::Display`] writes: `4 digits`, `2 decimals engineering prefixes`.
@@ -71,17 +94,7 @@ impl ResultFormat {
         let mut words = text.split_whitespace();
         let count = words.next().unwrap_or_default();
         let kind = words.next().unwrap_or_default();
-        let number = count.parse::<u8>().ok();
-        let rounding = match (kind, number) {
-            ("digits", Some(n @ 1..=MOST)) => Rounding::Digits(n),
-            ("decimals", Some(n @ 0..=MOST)) => Rounding::Decimals(n),
-            _ => {
-                return Err(format!(
-                    "{} is not how results are rounded (6 digits or 2 decimals)",
-                    format!("{count} {kind}").trim()
-                ));
-            }
-        };
+        let rounding = Rounding::parse(count, kind)?;
         let mut format = ResultFormat {
             rounding,
             ..ResultFormat::default()
@@ -100,10 +113,7 @@ impl ResultFormat {
 /// As the file and the settings keep it.
 impl fmt::Display for ResultFormat {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.rounding {
-            Rounding::Digits(n) => write!(f, "{n} digits")?,
-            Rounding::Decimals(n) => write!(f, "{n} decimals")?,
-        }
+        write!(f, "{}", self.rounding)?;
         if self.engineering {
             f.write_str(" engineering")?;
         }

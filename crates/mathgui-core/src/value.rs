@@ -235,6 +235,42 @@ impl ResultFormat {
         }
     }
 
+    /// How many decimal places a result this wrote as `shown` has, to go on from with fewer or
+    /// more of them: those of its number with the most. A number with an exponent has those it
+    /// would have without (8 of `1.234e-5`), unless it keeps the exponent with decimal places.
+    pub fn decimals(&self, shown: &str) -> u8 {
+        if let Rounding::Decimals(places) = self.rounding {
+            return places;
+        }
+        let mut most = 0;
+        let mut rest = shown;
+        while let Some(start) = rest.find(|c: char| c.is_ascii_digit()) {
+            rest = &rest[start..];
+            let digits = |text: &str, point: bool| {
+                text.find(|c: char| !(c.is_ascii_digit() || point && c == '.'))
+                    .unwrap_or(text.len())
+            };
+            let (number, after) = rest.split_at(digits(rest, true));
+            let mut places = number
+                .split_once('.')
+                .map_or(0, |(_, places)| places.len() as i32);
+            rest = after;
+            if let Some(after) = after.strip_prefix('e') {
+                let sign = usize::from(after.starts_with('-'));
+                let end = sign + digits(&after[sign..], false);
+                let exponent = after[..end].parse().unwrap_or(0);
+                let without = places - exponent;
+                let keeps = self.engineering || exponent >= 9 || without > PLACES_WRITTEN_OUT;
+                if !keeps {
+                    places = without;
+                }
+                rest = &after[end..];
+            }
+            most = most.max(places);
+        }
+        most.min(Rounding::MOST.into()) as u8
+    }
+
     /// `value`, which isn't 0, in engineering notation.
     fn engineering(&self, value: f64) -> String {
         // The exponent of the value as it is rounded, and the number before it.
@@ -364,6 +400,10 @@ fn significant(value: f64, digits: usize) -> String {
 
 /// How many digits a whole number has at most without an exponent, if fewer are significant.
 const PLAIN: i32 = 6;
+
+/// A small number with more decimal places than this keeps its exponent (see
+/// [`ResultFormat::decimals`]).
+const PLACES_WRITTEN_OUT: i32 = 12;
 
 /// `1.5e9` as 1.5 and 9.
 fn split_exponent(scientific: &str) -> Option<(f64, i32)> {

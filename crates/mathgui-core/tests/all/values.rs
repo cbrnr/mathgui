@@ -78,6 +78,26 @@ fn rounds_to_the_digits_or_decimal_places_asked_for() {
 }
 
 #[test]
+fn decimals_go_on_from_what_is_shown() {
+    for (rounding, shown, decimals) in [
+        ("6 digits", "3.33333", 5),
+        ("6 digits", "125 kg*m^2/s^2", 0),
+        ("6 digits", "(3 - 4.25i) V", 2),
+        ("6 digits", "[1.5, 2; 0.125, 4] m", 3),
+        // As they are without an exponent.
+        ("6 digits", "1.23457e6", 0),
+        ("6 digits", "1.234e-5", 8),
+        // These keep it with decimal places.
+        ("6 digits", "6.62607e-34", 5),
+        ("6 digits", "1.5e12", 1),
+        ("6 digits engineering", "12.5e3", 1),
+        ("2 decimals", "0.0034", 2),
+    ] {
+        assert_eq!(format(rounding).decimals(shown), decimals, "{shown}");
+    }
+}
+
+#[test]
 fn results_take_the_prefix_that_suits_them() {
     let shown = |format: &str, formula: &str| {
         let text = format!("# mathgui 1\n@results {format}\n@math 0,0\n{formula}\n");

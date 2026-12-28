@@ -9,6 +9,7 @@ use mathgui::app::App;
 use mathgui::pdf::{Piece, write};
 use mathgui::ui::sheet::Shown;
 use mathgui_core::headers::{Edge, Side, Slot};
+use mathgui_core::look::Rounding;
 use mathgui_core::pages::{Margins, PageSize};
 use mathgui_core::typeset::ImaginaryUnit;
 use mathgui_core::worksheet::{Content, Format, Picture, Region, Worksheet};
@@ -180,6 +181,7 @@ fn a_page_is_added_once_the_last_one_is_full() {
     let pages = |content: Content, y: f32| {
         let sheet = Worksheet {
             regions: vec![Region {
+                rounding: None,
                 x: 72.0,
                 y,
                 content,
@@ -286,11 +288,11 @@ fn results_are_shown_as_the_worksheet_format_says() {
         let control = harness.get_by_label(label).rect().center();
         click(harness, control);
     };
-    press_label(&mut harness, "SI prefixes");
+    press_label(&mut harness, "SI Prefixes");
     assert_eq!(shown(&mut harness), value("12500.1 N"));
-    press_label(&mut harness, "Engineering notation");
+    press_label(&mut harness, "Engineering Notation");
     assert_eq!(shown(&mut harness), value("12.5001e3 N"));
-    press_label(&mut harness, "Decimal places");
+    press_label(&mut harness, "Decimal Places");
     assert_eq!(shown(&mut harness), value("12.50e3 N"));
     // How many of them, from the menu.
     let menu = harness
@@ -298,7 +300,7 @@ fn results_are_shown_as_the_worksheet_format_says() {
         .rect()
         .center();
     click(&mut harness, menu);
-    press_label(&mut harness, "4 places");
+    press_label(&mut harness, "4 Places");
     assert_eq!(shown(&mut harness), value("12.5001e3 N"));
     // Esc closes the window, not the worksheet's selection.
     press(&mut harness, Key::Escape);
@@ -441,6 +443,7 @@ fn the_tour_exports_as_a_page_of_pdf_for_each_of_its_own() {
 #[test]
 fn pictures_are_exported() {
     let picture = |y: f32, format, data: Vec<u8>| Region {
+        rounding: None,
         x: 72.0,
         y,
         content: Content::Picture(Picture {
@@ -573,6 +576,50 @@ fn regions_that_reach_off_the_page_are_marked_and_told_of() {
     assert!(notice.is_some_and(|n| n.starts_with("1 region reaches off the page")));
 }
 
+#[test]
+fn single_results_are_rounded_on_their_own() {
+    let formula = "10/3 =";
+    let mut harness = window_with(&[(72.0, 72.0, formula), (72.0, 120.0, formula)]);
+    calculate(&mut harness);
+    let shown = |harness: &Harness<'_, App>| {
+        [0, 1].map(|index| match harness.state().sheet().shown(index) {
+            Shown::Value(value) => value,
+            other => format!("{other:?}"),
+        })
+    };
+    // Without a formula chosen, nothing happens.
+    perform(&mut harness, Action::MoreDecimals);
+    assert_eq!(shown(&harness), ["3.33333", "3.33333"]);
+    // The toolbar's buttons begin with what the result shows.
+    let at = edge(&harness, 0);
+    click(&mut harness, at);
+    let press_button = |harness: &mut Harness<'_, App>, label: &str| {
+        let button = harness.get_by_label(label).rect().center();
+        click(harness, button);
+    };
+    for result in ["3.3333", "3.333", "3.33"] {
+        press_button(&mut harness, "Fewer Decimals");
+        assert_eq!(shown(&harness), [result, "3.33333"]);
+    }
+    assert_eq!(regions(&harness)[0].rounding, Some(Rounding::Decimals(2)));
+    // A copy has it too.
+    perform(&mut harness, Action::Duplicate);
+    assert_eq!(regions(&harness)[2].rounding, Some(Rounding::Decimals(2)));
+    // All those selected get the same number, one more than any had.
+    perform(&mut harness, Action::SelectAll);
+    press_button(&mut harness, "More Decimals");
+    assert_eq!(shown(&harness), ["3.333333", "3.333333"]);
+    perform(&mut harness, Action::ResetDecimals);
+    assert_eq!(shown(&harness), ["3.33333", "3.33333"]);
+    press_command(&mut harness, command(), Key::Z);
+    assert_eq!(shown(&harness), ["3.333333", "3.333333"]);
+    // There are never fewer than none.
+    for _ in 0..8 {
+        perform(&mut harness, Action::FewerDecimals);
+    }
+    assert_eq!(shown(&harness), ["3", "3"]);
+}
+
 /// Pictures of the Worksheet Format and Settings windows, light and dark, into the directory
 /// `MATHGUI_SCREENSHOTS`; skipped without it.
 #[test]
@@ -582,6 +629,16 @@ fn screenshots_of_the_format() {
     };
     let dir = std::path::PathBuf::from(dir);
     for (name, theme) in [("light", Theme::Light), ("dark", Theme::Dark)] {
+        let mut harness = window_with(&[(72.0, 72.0, "10/3 =")]);
+        harness.ctx.set_theme(theme);
+        perform(&mut harness, Action::SelectAll);
+        let edit = harness.get_by_label("Edit").rect().center();
+        click(&mut harness, edit);
+        harness.run_steps(4);
+        let picture = harness.render().expect("a picture");
+        picture
+            .save(dir.join(format!("round-{name}.png")))
+            .expect("written");
         for (window, action) in [
             ("format", Action::WorksheetFormat),
             ("settings", Action::Settings),

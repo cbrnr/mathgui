@@ -88,6 +88,12 @@ pub enum Action {
     /// Puts a field that fills itself in into the header or footer edited, or where it
     /// usually goes.
     InsertField(Field),
+    /// Shows the results of the formula edited, or of those selected, with a decimal place
+    /// less.
+    FewerDecimals,
+    MoreDecimals,
+    /// Rounds them as the worksheet's format says again.
+    ResetDecimals,
     /// Aligns or distributes the regions selected.
     Arrange(Arrangement),
     /// Switches how the plot edited, or those selected, are drawn.
@@ -171,6 +177,9 @@ impl Action {
                 Field::Title => "Title",
                 Field::Date => "Date",
             },
+            Action::FewerDecimals => "Fewer Decimals",
+            Action::MoreDecimals => "More Decimals",
+            Action::ResetDecimals => "Reset Decimals",
             Action::Arrange(how) => match how {
                 Arrangement::Left => "Align Left",
                 Arrangement::Center => "Align Center",
