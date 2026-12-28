@@ -158,7 +158,9 @@ proptest! {
     /// shows as 0.
     #[test]
     fn results_of_any_format_read_back(
-        value in prop_oneof![prop::num::f64::NORMAL, -1e7..1e7],
+        // Rounded up, the largest numbers there are would be beyond them.
+        value in prop_oneof![prop::num::f64::NORMAL, -1e7..1e7]
+            .prop_filter("too large", |value| value.abs() < 9e307),
         digits in 1u8..=12,
         engineering in any::<bool>(),
     ) {
