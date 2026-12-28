@@ -96,9 +96,9 @@ impl Sheet {
     }
 
     /// Moves region `id`, whose typing was the undo group `group`, down with everything
-    /// below it, as far as it reaches into regions above. A region it lies on, whose place
-    /// its own line of text is in (a picture it labels), stays under it. Undone with the
-    /// typing; nothing moves where none was.
+    /// below it, as far as it reaches into regions above or over the top margin. A region it
+    /// lies on, whose place its own line of text is in (a picture it labels), stays under it.
+    /// Undone with the typing; nothing moves where none was.
     pub(super) fn room_above(&mut self, id: u64, group: u64) {
         let (Some(index), Some(own)) = (self.index(id), self.drawn(id)) else {
             return;
@@ -126,10 +126,15 @@ impl Sheet {
             .filter(|other| other.x_range().intersects(extent.x_range()) && !other.intersects(line))
             .map(|other| other.bottom() - extent.top())
             .fold(0.0, f32::max);
-        if over <= 0.0 {
+        let below = if over > 0.0 {
+            ((over + EDGE) / GRID).ceil() * GRID
+        } else {
+            0.0
+        };
+        let by = below.max(self.over_margin(id));
+        if by <= 0.0 {
             return;
         }
-        let by = ((over + EDGE) / GRID).ceil() * GRID;
         let point = self.point.map(|p| {
             let moves = self.state.worksheet.below(at).contains(&p.y);
             if moves { p + vec2(0.0, by) } else { p }

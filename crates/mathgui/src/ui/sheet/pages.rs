@@ -144,7 +144,7 @@ impl Sheet {
     }
 
     /// Draws the pages in sight, with their grid if it is shown, and outlined while files are
-    /// dragged over them (`dropping`). While regions are dragged or one is edited, a frame
+    /// dragged over them (`dropping`). While regions are dragged or scaled or one is edited, a frame
     /// shows the margins.
     pub(super) fn show_pages(&self, ui: &Ui, colors: &Colors, dropping: bool) {
         let sight = ui.clip_rect();
@@ -155,7 +155,7 @@ impl Sheet {
             if self.grid {
                 draw_grid(ui.painter(), paper, self.zoom, colors.grid);
             }
-            if self.dragging.is_some() || self.editing.is_some() {
+            if self.dragging.is_some() || self.scaling.is_some() || self.editing.is_some() {
                 let (start, end) = self.state.worksheet.between_margins();
                 let (first, last) = (MARGIN_Y, self.page_size().length() - MARGIN_Y);
                 let place = |x, y| paper.min + vec2(x, y) * self.zoom;

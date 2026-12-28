@@ -1,6 +1,8 @@
 //! Selecting regions with the mouse and the keyboard, and what acts on those selected.
 
-use eframe::egui::{Event, Key, Modifiers, OutputCommand, PointerButton, Pos2, pos2, vec2};
+use eframe::egui::{
+    Event, Key, Modifiers, OutputCommand, PointerButton, Pos2, Shape, Theme, pos2, vec2,
+};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use mathgui::action::Action;
@@ -250,15 +252,16 @@ fn a_picture_is_selected_and_moved_with_the_formulas() {
     assert_eq!(selected(&harness), [0, 1]);
     let from = center(&harness, 1);
     drag(&mut harness, from, from + vec2(16.0, 8.0));
-    assert_eq!(places(&harness), [(88.0, 80.0), (216.0, 96.0)]);
+    assert_eq!(places(&harness), [(88.0, 80.0), (216.0, 88.0)]);
     let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]
 fn regions_stay_on_the_grid_at_the_pages_right_edge() {
     let mut harness = window();
+    // Clicked in the right margin, the insertion point is where that begins.
     click_page(&mut harness, pos2(776.0, 72.0));
-    for _ in 0..3 {
+    for _ in 0..10 {
         press(&mut harness, Key::ArrowRight);
     }
     type_text(&mut harness, "x");
@@ -370,10 +373,10 @@ fn regions_copied_are_pasted_at_the_insertion_point() {
         regions(&harness)[1..]
     );
     let mut other = window();
-    click_page(&mut other, pos2(160.0, 80.0));
+    click_page(&mut other, pos2(160.0, 96.0));
     other.event(Event::Paste(text.clone()));
     other.run_steps(2);
-    let pasted = [math(160.0, 80.0, "b := 2"), math(408.0, 160.0, "c := 3")];
+    let pasted = [math(160.0, 96.0, "b := 2"), math(408.0, 176.0, "c := 3")];
     assert_eq!(regions(&other), pasted);
     assert_eq!(selected(&other), [0, 1]);
     assert_eq!(other.state().sheet().point(), None);
@@ -537,5 +540,157 @@ curve 0 -> 1i
         image.save(file).expect("the screenshot is written");
         let data = harness.state().sheet().pdf("Plots").expect("a file");
         std::fs::write(dir.join("plots.pdf"), data).expect("written");
+    }
+}
+
+/// The region dragged from its edge by `by`, still held.
+fn hold(harness: &mut Harness<'_, App>, index: usize, by: eframe::egui::Vec2) -> Pos2 {
+    let from = edge(harness, index);
+    harness.drag_at(from);
+    harness.step();
+    for step in 1..=5 {
+        harness.hover_at(from + by * step as f32 / 5.0);
+        harness.step();
+    }
+    harness.step();
+    from + by
+}
+
+/// The lines drawn in the accent color, their ends on the first page in points.
+fn guides(harness: &Harness<'_, App>) -> Vec<[Pos2; 2]> {
+    let accent = mathgui::ui::theme::accent(&harness.ctx);
+    let page = harness.state().sheet().on_screen(pos2(0.0, 0.0)).to_vec2();
+    let lines = crate::ui::shapes(harness).into_iter();
+    let lines = lines.filter_map(|shape| match shape {
+        Shape::LineSegment { points, stroke } if stroke.color == accent => {
+            Some(points.map(|at| at - page))
+        }
+        _ => None,
+    });
+    lines.collect()
+}
+
+#[test]
+fn a_region_dragged_goes_in_line_with_margins_and_regions() {
+    const TWO: [(f32, f32, &str); 2] = [(304.0, 200.0, "a := 1"), (400.0, 304.0, "b := 2")];
+    // From its place, and where it goes: near the other's left edge, its baseline, both,
+    // the margin at the left and the one at the top.
+    for (by, to) in [
+        (vec2(-86.0, 40.0), pos2(304.0, 344.0)),
+        (vec2(60.0, -94.0), pos2(460.0, 200.0)),
+        (vec2(-317.0, 40.0), pos2(72.0, 344.0)),
+        (vec2(100.0, -243.0), pos2(500.0, 72.0)),
+        // Too far from anything.
+        (vec2(-80.0, 40.0), pos2(320.0, 344.0)),
+    ] {
+        let mut harness = window_with(&TWO);
+        let at = hold(&mut harness, 1, by);
+        let (x, y) = places(&harness)[1];
+        assert!(
+            (x - to.x).abs() <= 4.0 && (y - to.y).abs() <= 4.0,
+            "{by}: {x}, {y}"
+        );
+        assert!(x % 8.0 == 0.0 && y % 8.0 == 0.0, "{by}: {x}, {y}");
+        // A line shows each it is in line with, while it is dragged.
+        let shown = guides(&harness);
+        let across = shown.iter().any(|[a, b]| a.x == x && b.x == x);
+        let down = shown.iter().any(|[a, b]| a.y == b.y);
+        assert_eq!(across, [72.0, 304.0].contains(&x), "{by}: {shown:?}");
+        assert_eq!(down, [72.0, 200.0].contains(&y), "{by}: {shown:?}");
+        harness.drop_at(at);
+        harness.run_steps(2);
+        assert_eq!(places(&harness)[1], (x, y));
+        assert_eq!(guides(&harness), [] as [[Pos2; 2]; 0]);
+    }
+}
+
+#[test]
+fn alt_places_by_the_grid_alone() {
+    let mut harness = window_with(&[(200.0, 200.0, "a := 1")]);
+    let alt = |harness: &mut Harness<'_, App>, modifiers| {
+        harness.event(Event::ModifiersChanged(modifiers));
+        harness.step();
+    };
+    alt(&mut harness, Modifiers::ALT);
+    let at = hold(&mut harness, 0, vec2(-120.0, 48.0));
+    harness.drop_at(at);
+    harness.run_steps(2);
+    assert_eq!(places(&harness), [(80.0, 248.0)]);
+    press(&mut harness, Key::Escape);
+    click_page(&mut harness, pos2(48.0, 400.0));
+    assert_eq!(harness.state().sheet().point(), Some(pos2(48.0, 400.0)));
+    alt(&mut harness, Modifiers::NONE);
+    click_page(&mut harness, pos2(48.0, 400.0));
+    assert_eq!(harness.state().sheet().point(), Some(pos2(72.0, 400.0)));
+}
+
+#[test]
+fn a_region_is_not_pulled_over_another() {
+    let mut harness = window_with(&[(72.0, 200.0, "a := 1"), (72.0, 304.0, "b := 2")]);
+    // Near the first one's baseline, but at its left edge: below it.
+    let at = hold(&mut harness, 1, vec2(0.0, -80.0));
+    harness.drop_at(at);
+    harness.run_steps(2);
+    assert_eq!(places(&harness)[1], (72.0, 224.0));
+    let (first, second) = (rect(&harness, 0), rect(&harness, 1));
+    assert!(!first.intersects(second));
+}
+
+#[test]
+fn a_click_puts_the_insertion_point_in_line() {
+    for (click, to) in [
+        // The margins, beside and in them.
+        ((80.0, 400.0), (72.0, 400.0)),
+        ((24.0, 400.0), (72.0, 400.0)),
+        ((400.0, 80.0), (400.0, 72.0)),
+        // A column, and a line beside a region.
+        ((312.0, 400.0), (304.0, 400.0)),
+        ((480.0, 208.0), (480.0, 200.0)),
+        ((400.0, 400.0), (400.0, 400.0)),
+        // Beside a region that begins at the margin, for space at its line.
+        ((48.0, 304.0), (48.0, 304.0)),
+    ] {
+        let mut harness = window_with(&[(304.0, 200.0, "a := 1"), (72.0, 304.0, "b := 2")]);
+        click_page(&mut harness, pos2(click.0, click.1));
+        let point = harness.state().sheet().point();
+        assert_eq!(point, Some(pos2(to.0, to.1)), "{click:?}");
+    }
+}
+
+#[test]
+fn the_box_of_a_region_selected_is_where_it_begins() {
+    let mut harness = window_with(&[(72.0, 200.0, "a := 1")]);
+    let at = edge(&harness, 0);
+    click(&mut harness, at);
+    assert_eq!(selected(&harness), [0]);
+    let accent = mathgui::ui::theme::accent(&harness.ctx);
+    let left = harness.state().sheet().on_screen(pos2(72.0, 200.0)).x;
+    let boxes: Vec<f32> = crate::ui::shapes(&harness)
+        .into_iter()
+        .filter_map(|shape| match shape {
+            Shape::Rect(shown) if shown.stroke.color == accent => Some(shown.rect.left()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(boxes, [left]);
+}
+
+#[test]
+fn screenshots_of_a_region_dragged() {
+    let Some(dir) = std::env::var_os("MATHGUI_SCREENSHOTS") else {
+        return;
+    };
+    let dir = std::path::PathBuf::from(dir);
+    for (name, theme) in [("light", Theme::Light), ("dark", Theme::Dark)] {
+        let mut harness = window_with(&[
+            (72.0, 200.0, "a := 1/2"),
+            (304.0, 200.0, "b := 2"),
+            (400.0, 304.0, "c := a + b"),
+        ]);
+        harness.ctx.set_theme(theme);
+        hold(&mut harness, 2, vec2(-90.0, -4.0));
+        let image = harness.render().expect("a screenshot");
+        let path = dir.join(format!("dragged-{name}.png"));
+        image.save(path).expect("written");
     }
 }

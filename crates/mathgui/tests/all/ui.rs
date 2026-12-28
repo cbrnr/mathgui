@@ -426,12 +426,12 @@ fn a_dragged_region_moves_from_one_grid_place_to_the_next() {
     harness.hover_at(from + vec2(3.0, 0.0));
     harness.step();
     assert_eq!(regions(&harness), [math(72.0, 72.0, "x := 1")]);
-    harness.hover_at(from + vec2(13.0, 5.0));
+    harness.hover_at(from + vec2(13.0, 13.0));
     harness.step();
-    assert_eq!(regions(&harness), [math(88.0, 80.0, "x := 1")]);
-    harness.drop_at(from + vec2(13.0, 5.0));
+    assert_eq!(regions(&harness), [math(88.0, 88.0, "x := 1")]);
+    harness.drop_at(from + vec2(13.0, 13.0));
     harness.run_steps(2);
-    assert_eq!(regions(&harness), [math(88.0, 80.0, "x := 1")]);
+    assert_eq!(regions(&harness), [math(88.0, 88.0, "x := 1")]);
 }
 
 #[test]
@@ -845,7 +845,7 @@ fn a_file_that_is_not_a_worksheet_is_not_opened() {
 #[test]
 fn the_caret_goes_where_the_click_is_and_text_begins_at_it() {
     let mut harness = window();
-    for at in [pos2(100.0, 100.0), pos2(203.0, 305.0), pos2(77.0, 211.0)] {
+    for at in [pos2(100.0, 100.0), pos2(203.0, 305.0), pos2(75.0, 211.0)] {
         let screen = harness.state().sheet().on_screen(at);
         click(&mut harness, screen);
         let sheet = harness.state().sheet();
@@ -1160,7 +1160,7 @@ fn an_unfinished_formula_keeps_its_structure() {
     click_page(&mut harness, pos2(72.0, 72.0));
     type_text(&mut harness, "x/");
     press(&mut harness, Key::Escape);
-    assert_eq!(regions(&harness), [math(72.0, 72.0, "((x)/(■))")]);
+    assert_eq!(regions(&harness), [math(72.0, 80.0, "((x)/(■))")]);
     calculate(&mut harness);
     assert_eq!(
         harness.state().sheet().shown(0),
@@ -1398,7 +1398,7 @@ fn the_palette_makes_a_loop_over_a_range() {
         press(&mut harness, Key::Escape);
         assert_eq!(
             regions(&harness),
-            [math(72.0, 72.0, "[1/x for x in 1..3]")],
+            [math(72.0, 80.0, "[1/x for x in 1..3]")],
             "{mode:?}"
         );
     }
@@ -1452,7 +1452,7 @@ fn the_palette_makes_integrals_and_derivatives() {
         assert_eq!(
             texts,
             [
-                math(72.0, 72.0, "integral(3*x^2 for x in 0..2)"),
+                math(72.0, 80.0, "integral(3*x^2 for x in 0..2)"),
                 math(72.0, 144.0, "x := 3"),
                 math(72.0, 192.0, "derivative(x^2, x) ="),
             ],
@@ -1510,7 +1510,7 @@ fn the_palette_makes_a_sum() {
         calculate(&mut harness);
         assert_eq!(
             regions(&harness),
-            [math(72.0, 72.0, "sum(k^2 for k in 1..4) =")],
+            [math(72.0, 88.0, "sum(k^2 for k in 1..4) =")],
             "{mode:?}"
         );
         assert_eq!(harness.state().sheet().shown(0), Shown::Value("30".into()));
@@ -1654,7 +1654,7 @@ fn a_picture_inserted_goes_at_the_insertion_point_at_its_natural_size() {
     assert_eq!(
         (regions.len(), regions[0].x, regions[0].y),
         // Its top at the caret's top, a line's ascent above the baseline.
-        (1, 200.0, 88.0)
+        (1, 200.0, 80.0)
     );
     let inserted = picture(&harness, 0);
     assert_eq!((inserted.width, inserted.height), (120.0, 60.0));
@@ -1715,7 +1715,7 @@ fn a_file_that_is_no_picture_is_not_inserted() {
 #[test]
 fn a_picture_is_selected_moved_and_removed() {
     let (mut harness, dir) = window_with_picture("select", "plot.png", &png(80, 40));
-    click_page(&mut harness, pos2(72.0, 80.0));
+    click_page(&mut harness, pos2(72.0, 88.0));
     insert_picture(&mut harness);
     press(&mut harness, Key::Escape);
     assert_eq!(harness.state().sheet().selected(), []);
@@ -1772,9 +1772,24 @@ fn drag_corner(harness: &mut Harness<'_, App>, by: egui::Vec2) {
 }
 
 #[test]
+fn a_picture_scaled_near_the_right_margin_ends_there() {
+    let (mut harness, dir) = window_with_picture("margin", "plot.png", &png(400, 40));
+    click_page(&mut harness, pos2(200.0, 200.0));
+    insert_picture(&mut harness);
+    // To 710 across, 10 points before it, and its proportions kept.
+    drag_corner(&mut harness, vec2(110.0, 0.0));
+    let scaled = picture(&harness, 0);
+    assert_eq!((scaled.width, scaled.height), (520.0, 52.0));
+    // Not from further away.
+    drag_corner(&mut harness, vec2(-20.0, -2.0));
+    assert_eq!(picture(&harness, 0).width, 500.0);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn dragging_a_pictures_corner_scales_it() {
     let (mut harness, dir) = window_with_picture("scale", "plot.png", &png(100, 50));
-    click_page(&mut harness, pos2(72.0, 80.0));
+    click_page(&mut harness, pos2(72.0, 88.0));
     insert_picture(&mut harness);
     // Its proportions kept: the larger of the two scales wins.
     drag_corner(&mut harness, vec2(100.0, 10.0));
@@ -1806,7 +1821,7 @@ fn a_picture_pasted_goes_at_the_insertion_point_as_a_png() {
     harness.run_steps(2);
     assert_eq!(
         (regions(&harness)[0].x, regions(&harness)[0].y),
-        (160.0, 232.0)
+        (160.0, 224.0)
     );
     let pasted = picture(&harness, 0);
     assert_eq!(pasted.format, Format::Png);

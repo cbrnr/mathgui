@@ -27,6 +27,7 @@
 //! it goes at the insertion point (a file dropped where it is dropped), at most as wide as
 //! the page. A click anywhere on it selects it, a drag moves it, and dragging its corner scales it, keeping its proportions.
 
+mod align;
 mod clipboard;
 mod export;
 mod headers;
@@ -410,19 +411,26 @@ impl Sheet {
     }
 
     /// Where a picture put at the insertion point `point` goes: its top edge at the caret's
-    /// top, on the grid.
+    /// top, on the grid, and so at the margin on a page's first line.
     fn picture_place(&self, point: Pos2) -> Pos2 {
-        snap(pos2(point.x, self.caret_rect(point).top().max(0.0)))
+        let top = (self.caret_rect(point).top() / GRID).floor() * GRID;
+        snap(pos2(point.x, top.max(0.0)))
     }
 
     /// The insertion point a click at `at` (on the page in points at 100 %) puts: the one
-    /// whose caret's middle is nearest to it.
-    fn point_at(&self, at: Pos2) -> Pos2 {
+    /// whose caret's middle is nearest to it, or one near that in line with the margins and
+    /// regions (see [`align`]) unless it goes `by_grid`.
+    fn point_at(&self, at: Pos2, by_grid: bool) -> Pos2 {
         let baseline = at.y - self.caret_rect(Pos2::ZERO).center().y;
         // On the page clicked, also just above its end.
         let worksheet = &self.state.worksheet;
         let end = worksheet.page_top(worksheet.page_of(at.y) + 1) - GRID;
-        let point = snap(pos2(at.x, baseline));
+        let want = pos2(at.x, baseline);
+        let point = if by_grid {
+            snap(want)
+        } else {
+            self.point_in_line(want)
+        };
         self.step_point(pos2(point.x, point.y.min(end)), Vec2::ZERO)
     }
 
@@ -1006,7 +1014,9 @@ impl Sheet {
                 && !(shift && !self.selected.is_empty())
                 && let Some(at) = response.interact_pointer_pos()
             {
-                self.point = self.on_paper(at).then(|| self.point_at(self.place_at(at)));
+                self.point = self
+                    .on_paper(at)
+                    .then(|| self.point_at(self.place_at(at), align::by_grid(ui.ctx())));
                 self.clear_selection();
                 let ended = self.end_graphical();
                 self.ended.extend(ended);
@@ -1017,7 +1027,7 @@ impl Sheet {
                 && self.on_paper(at)
             {
                 self.deselect(ui.ctx());
-                self.point = Some(self.point_at(self.place_at(at)));
+                self.point = Some(self.point_at(self.place_at(at), align::by_grid(ui.ctx())));
                 self.menu = Some((at, ContextMenu::Page));
             }
             let last = self.last_drawn();
@@ -1036,6 +1046,7 @@ impl Sheet {
                 }
             }
             self.mark_off_page(ui, &colors);
+            self.draw_dragged(ui.painter(), &colors);
             // Over the regions, wherever they are.
             self.plot_panel(ui, keys, &colors);
             // The pages, and their count in headers and footers, go by where the regions were.
@@ -1380,14 +1391,13 @@ impl Sheet {
             ctx.set_cursor_icon(CursorIcon::Move);
         }
         if self.is_selected(id) {
-            Sheet::draw_selected(ui.painter(), outer, 2.0 * zoom, colors);
+            Sheet::draw_selected(ui.painter(), rect, colors);
         } else if handle.hovered() || body.hovered() {
-            ui.painter().rect_stroke(
-                outer,
-                2.0 * zoom,
-                Stroke::new(1.0, colors.hover),
-                StrokeKind::Inside,
-            );
+            // Around what it holds, as that is what lines up; the edge around it is only to
+            // drag it by.
+            let stroke = Stroke::new(1.0, colors.hover);
+            ui.painter()
+                .rect_stroke(rect, 0.0, stroke, StrokeKind::Middle);
         }
         // Glyphs may reach a little past the region.
         if ui.is_rect_visible(outer.expand(FONT_SIZE * zoom)) {
@@ -1768,14 +1778,22 @@ impl Sheet {
             let region = &self.state.worksheet.regions[index];
             let at = self.on_screen(pos2(region.x, region.y));
             let wanted = ((pointer - at) / self.zoom).max(Vec2::splat(GRID));
+            // Up to the right margin if that is near.
+            let (x, by_grid) = (region.x, align::by_grid(&corner.ctx));
+            let in_line = |width: f32| match by_grid {
+                true => width,
+                false => self.width_in_line(x, width),
+            };
+            let picture = start * (wanted.x / start.x).max(wanted.y / start.y);
+            let picture = align::widened(picture, in_line(picture.x));
+            let plot = snap(pos2(in_line(wanted.x), wanted.y)).to_vec2();
             match &mut self.state.worksheet.regions[index].content {
-                Content::Picture(picture) => {
-                    let size = start * (wanted.x / start.x).max(wanted.y / start.y);
-                    (picture.width, picture.height) = (size.x.round(), size.y.round());
+                Content::Picture(shown) => {
+                    (shown.width, shown.height) = (picture.x.round(), picture.y.round());
                 }
-                Content::Plot(plot) => {
-                    let size = snap(wanted.to_pos2()).to_vec2().max(LEAST_PLOT);
-                    (plot.width, plot.height) = (size.x, size.y);
+                Content::Plot(shown) => {
+                    let size = plot.max(LEAST_PLOT);
+                    (shown.width, shown.height) = (size.x, size.y);
                 }
                 Content::Math(_) | Content::Text(_) => {}
             }

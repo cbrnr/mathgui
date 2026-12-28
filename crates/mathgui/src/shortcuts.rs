@@ -114,6 +114,7 @@ fn editing(platform: Platform) -> Vec<Row> {
         row("Select the Next Region", "Tab when one is selected"),
         row("Edit the Region Selected", "Return"),
         row("Move the Regions Selected", "Drag an edge, or arrow keys"),
+        row("Place Without Lining Up", "Alt with a click or a drag"),
         row("Delete the Regions Selected", "Delete"),
         row("Arrange the Regions Selected", "Right-click"),
         row("Edit a Plot", "Double-click it, or Return when selected"),

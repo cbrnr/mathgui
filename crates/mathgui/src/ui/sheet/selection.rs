@@ -17,7 +17,7 @@ use crate::menu::ContextMenu;
 
 use super::headers::slot_id;
 use super::pages::right;
-use super::{Colors, GRID, Sheet, State, snap};
+use super::{Colors, GRID, Sheet, State, align, snap};
 
 /// The arrow keys, and the step of the grid each goes.
 const ARROWS: [(Key, Vec2); 4] = [
@@ -409,14 +409,22 @@ impl Sheet {
     }
 
     /// Draws that a region is selected, over `rect`, below its content.
-    pub(super) fn draw_selected(painter: &egui::Painter, rect: Rect, radius: f32, colors: &Colors) {
+    pub(super) fn draw_selected(painter: &egui::Painter, rect: Rect, colors: &Colors) {
         painter.rect(
             rect,
-            radius,
+            0.0,
             tint(colors.active),
             egui::Stroke::new(1.0, colors.active),
-            egui::StrokeKind::Inside,
+            egui::StrokeKind::Middle,
         );
+    }
+
+    /// Draws what the region dragged is in line with.
+    pub(super) fn draw_dragged(&self, painter: &egui::Painter, colors: &Colors) {
+        if let Some(dragging) = &self.dragging {
+            let moving: Vec<u64> = dragging.from.iter().map(|(id, _)| *id).collect();
+            self.draw_lines(painter, dragging.id, &moving, colors);
+        }
     }
 
     /// The places of the regions `ids`.
@@ -430,8 +438,8 @@ impl Sheet {
     }
 
     /// Moves region `id` with a drag of its edge, `handle`, and with it the others selected
-    /// if it is: from one place on the grid to the next as the pointer goes, their
-    /// distances kept. Undo takes the whole drag back.
+    /// if it is: from one place on the grid to the next as the pointer goes, or in
+    /// line with what is near (see [`align`]), their distances kept. Undo takes the whole drag back.
     pub(super) fn drag(&mut self, handle: &egui::Response, id: u64) {
         if handle.drag_started_by(egui::PointerButton::Primary) {
             let mut ids = vec![id];
@@ -456,8 +464,15 @@ impl Sheet {
             && let Some(pointer) = handle.interact_pointer_pos()
             && let Some((_, at)) = dragging.from.first()
         {
-            // By the grid step nearest to where the pointer takes the region dragged.
-            let by = snap(*at + (self.place_at(pointer) - dragging.pressed)) - *at;
+            // By the grid step nearest to where the pointer takes the region dragged, or to
+            // what is near there to line up with.
+            let want = *at + (self.place_at(pointer) - dragging.pressed);
+            let moving: Vec<u64> = dragging.from.iter().map(|(id, _)| *id).collect();
+            let by = if align::by_grid(&handle.ctx) {
+                snap(want) - *at
+            } else {
+                self.drag_in_line(id, *at, want, &moving) - *at
+            };
             let to = moved(&self.state, &dragging.from, by);
             if self.places(&to.iter().map(|(id, _)| *id).collect::<Vec<_>>()) != to {
                 put(&mut self.state, &to);
