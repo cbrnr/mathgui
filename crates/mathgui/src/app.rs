@@ -7,7 +7,6 @@ use anyhow::Result;
 use eframe::egui::{self, Event, Ui};
 use eframe::egui_wgpu::{WgpuSetup, wgpu::Backends};
 use mathgui_core::mcdx;
-use mathgui_core::pages::PageSize;
 use mathgui_core::worksheet::Worksheet;
 
 use crate::action::{Action, PlotOption};
@@ -511,23 +510,15 @@ impl App {
     }
 
     /// Changes the settings; the theme applies from the next frame. A new worksheet still
-    /// empty takes their page size.
+    /// empty takes their page size and margins.
     pub fn set_settings(&mut self, settings: Settings) {
-        let resized = settings.page_size != self.options.settings.page_size;
+        let pages = |settings: &Settings| (settings.page_size, settings.margins);
+        let changed = pages(&settings) != pages(&self.options.settings);
         let new = self.sheet.worksheet() == &empty_worksheet(&self.options.settings);
         self.options.settings = settings;
-        if resized && new && self.path.is_none() {
+        if changed && new && self.path.is_none() {
             self.show_empty();
         }
-    }
-
-    /// Gives the pages of the worksheet shown, and of new ones, this size.
-    fn set_page_size(&mut self, size: PageSize) {
-        self.set_settings(Settings {
-            page_size: size,
-            ..self.options.settings.clone()
-        });
-        self.sheet.set_page_size(size);
     }
 
     /// Has System follow `mode` (the system's app mode, read on Windows and Linux) instead
@@ -722,20 +713,25 @@ impl App {
         }
         shortcuts_window(&ctx, &mut self.shortcuts_open, platform);
         about_window(&ctx, &mut self.about_open);
-        // The page size shown there is the worksheet's.
-        let page_size = self.sheet.page_size();
+        // The page size and margins shown there are the worksheet's.
+        let (page_size, margins) = (self.sheet.page_size(), self.sheet.margins());
         let mut settings = Settings {
             page_size,
+            margins,
             ..self.options.settings.clone()
         };
         if settings_window(&ctx, &mut self.settings_open, &mut settings) {
-            let chosen = settings.page_size;
-            if chosen == page_size {
+            let chosen = (settings.page_size, settings.margins);
+            // Those not changed stay as they are for new worksheets.
+            if chosen.0 == page_size {
                 settings.page_size = self.options.settings.page_size;
             }
+            if chosen.1 == margins {
+                settings.margins = self.options.settings.margins;
+            }
             self.set_settings(settings);
-            if chosen != page_size {
-                self.set_page_size(chosen);
+            if chosen != (page_size, margins) {
+                self.sheet.set_pages(chosen.0, chosen.1);
             }
             self.apply_theme(&ctx);
         }
@@ -982,6 +978,7 @@ impl eframe::App for App {
 fn empty_worksheet(settings: &Settings) -> Worksheet {
     Worksheet {
         page_size: settings.page_size,
+        margins: settings.margins,
         ..Worksheet::default()
     }
 }

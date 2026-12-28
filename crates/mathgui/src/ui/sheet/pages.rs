@@ -13,7 +13,7 @@
 use std::ops::Range;
 
 use eframe::egui::{self, Id, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
-use mathgui_core::pages::PageSize;
+use mathgui_core::pages::{MARGIN_Y, Margins, PageSize};
 use mathgui_core::space::{Block, room};
 
 use super::{Colors, GRID, LINE, START, Sheet, draw_grid};
@@ -42,9 +42,30 @@ impl Sheet {
         self.pages
     }
 
-    /// Gives the worksheet's pages another size.
-    pub fn set_page_size(&mut self, size: PageSize) {
-        self.change(None, |state| state.worksheet.set_page_size(size));
+    pub fn margins(&self) -> Margins {
+        self.state.worksheet.margins
+    }
+
+    /// Gives the worksheet's pages another size or other margins. Regions stay where they are
+    /// across the page.
+    pub fn set_pages(&mut self, size: PageSize, margins: Margins) {
+        self.change(None, |state| {
+            if state.worksheet.page_size != size {
+                state.worksheet.set_page_size(size);
+            }
+            state.worksheet.margins = margins;
+        });
+    }
+
+    /// How wide something put at `x` on the page may be: up to the right margin, or where it
+    /// begins in that, up to the page's edge.
+    pub(super) fn room_right(&self, x: f32) -> f32 {
+        let (_, end) = self.state.worksheet.between_margins();
+        if x < end {
+            end - x
+        } else {
+            self.page_size().width() - x - GRID
+        }
     }
 
     /// How many pages are shown: one more once the last one has no room for another line
@@ -123,7 +144,8 @@ impl Sheet {
     }
 
     /// Draws the pages in sight, with their grid if it is shown, and outlined while files are
-    /// dragged over them (`dropping`).
+    /// dragged over them (`dropping`). While regions are dragged or one is edited, a frame
+    /// shows the margins.
     pub(super) fn show_pages(&self, ui: &Ui, colors: &Colors, dropping: bool) {
         let sight = ui.clip_rect();
         let in_sight = self.page_at(sight.min)..self.page_at(sight.max) + 1;
@@ -132,6 +154,17 @@ impl Sheet {
             draw_paper(ui.painter(), paper, colors);
             if self.grid {
                 draw_grid(ui.painter(), paper, self.zoom, colors.grid);
+            }
+            if self.dragging.is_some() || self.editing.is_some() {
+                let (start, end) = self.state.worksheet.between_margins();
+                let (first, last) = (MARGIN_Y, self.page_size().length() - MARGIN_Y);
+                let place = |x, y| paper.min + vec2(x, y) * self.zoom;
+                ui.painter().rect_stroke(
+                    Rect::from_min_max(place(start, first), place(end, last)),
+                    0.0,
+                    Stroke::new(1.0, colors.margin),
+                    StrokeKind::Middle,
+                );
             }
             if dropping {
                 ui.painter().rect_stroke(
@@ -192,8 +225,9 @@ impl Sheet {
         let worksheet = &self.state.worksheet;
         let page = worksheet.page_of(at);
         let rest = self.blocks_in(at..worksheet.page_top(page + 1));
-        // Low enough for what reaches far above its line, but nothing moves down on its page.
-        let above = rest.iter().map(|b| at - b.top + GRID).fold(START, f32::max);
+        // Low enough for what reaches far above its line to begin below the margin, but nothing moves down on its page.
+        let above = rest.iter().map(|b| at - b.top + MARGIN_Y);
+        let above = above.fold(START, f32::max);
         let on_page = (at - worksheet.page_top(page)).max(2.0 * GRID);
         let margin = ((above / GRID).ceil() * GRID).min(on_page);
         let revealed = self.editing().or_else(|| self.selected().first().copied());
@@ -261,15 +295,17 @@ impl Sheet {
             // As far below what stays as a line is below another.
             (room(&moving, &staying, most + 2.0 * GRID, GRID) - 2.0 * GRID).max(0.0)
         };
-        // The first line with something that doesn't fit: it stays, and all below it.
+        // The first line with something that would reach into the bottom margin: it stays, and all below it.
         let line = moving
             .iter()
-            .filter(|b| b.bottom - up > top)
+            .filter(|b| b.bottom - up > top - MARGIN_Y)
             .map(|b| b.y)
             .reduce(f32::min);
         let rest = line.map(|line| {
             let blocks = moving.iter().filter(|b| b.y >= line);
-            let above = blocks.map(|b| line - b.top + GRID).fold(START, f32::max);
+            let above = blocks
+                .map(|b| line - b.top + MARGIN_Y)
+                .fold(START, f32::max);
             let margin = (above / GRID).ceil() * GRID;
             // With nothing gone from above it, it stays where it is.
             let rest_up = if line > first {

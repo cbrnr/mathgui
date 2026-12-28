@@ -79,6 +79,59 @@ impl PageSize {
     }
 }
 
+/// The room kept free at the left and the right of a worksheet's pages: new regions, headers
+/// and footers begin there. Regions may be moved into it. Those above and below are the same
+/// for all, [`MARGIN_Y`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Margins {
+    Narrow,
+    #[default]
+    Normal,
+    Wide,
+}
+
+impl Margins {
+    pub const ALL: [Margins; 3] = [Margins::Narrow, Margins::Normal, Margins::Wide];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Margins::Narrow => "Narrow",
+            Margins::Normal => "Normal",
+            Margins::Wide => "Wide",
+        }
+    }
+
+    /// The name the file format and the settings use.
+    pub fn name(self) -> &'static str {
+        match self {
+            Margins::Narrow => "narrow",
+            Margins::Normal => "normal",
+            Margins::Wide => "wide",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Margins> {
+        Margins::ALL.into_iter().find(|m| m.name() == name)
+    }
+
+    /// How wide each of the two is, in points: whole steps of the grid, so that regions begin
+    /// right at the left one.
+    pub fn width(self) -> f32 {
+        match self {
+            Margins::Narrow => 24.0,
+            Margins::Normal => 72.0,
+            Margins::Wide => 96.0,
+        }
+    }
+}
+
+/// The margin at the top and the bottom of each page: room for the header and the footer. A
+/// line of text with its baseline a line further down, 72 points, reaches up to it.
+pub const MARGIN_Y: f32 = 56.0;
+
+/// The step of the grid regions are on.
+const GRID: f32 = 8.0;
+
 /// The furthest page there is; what is written further down is on it.
 pub const LAST_PAGE: usize = 99_999;
 
@@ -94,6 +147,20 @@ impl Worksheet {
     /// The page (from 0) the line `y` is on.
     pub fn page_of(&self, y: f32) -> usize {
         self.page_size.page_of(y)
+    }
+
+    /// The left and the right end of the room between the margins, both on the grid: the right
+    /// margin is up to a step wider than the left one.
+    pub fn between_margins(&self) -> (f32, f32) {
+        let margin = self.margins.width();
+        let end = self.page_size.width() - margin;
+        (margin, (end / GRID).floor() * GRID)
+    }
+
+    /// The first and the last line of the room between the margins of `page`.
+    pub fn lines_between_margins(&self, page: usize) -> (f32, f32) {
+        let top = self.page_top(page);
+        (top + MARGIN_Y, top + self.page_size.length() - MARGIN_Y)
     }
 
     /// The first line of `page`.

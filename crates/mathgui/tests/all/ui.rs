@@ -16,7 +16,7 @@ use mathgui::recent::RecentFiles;
 use mathgui::settings::{FormulaMode, Settings};
 use mathgui::ui::Overlay;
 use mathgui::ui::sheet::Shown;
-use mathgui_core::pages::PageSize;
+use mathgui_core::pages::{Margins, PageSize};
 use mathgui_core::rows::{Caret, Step};
 use mathgui_core::worksheet::{Content, Format, Picture, Region, Worksheet};
 
@@ -1676,13 +1676,12 @@ fn a_picture_takes_its_size_from_its_resolution_and_fits_the_page() {
     assert_eq!(inserted.format, Format::Jpeg);
     assert_eq!((inserted.width, inserted.height), (144.0, 72.0));
 
-    // Wider than the page from where it goes: scaled down to fit, its proportions kept.
+    // Wider than the room up to the margin: scaled down to fit, its proportions kept.
     let (mut harness, dir2) = window_with_picture("wide", "wide.png", &png(2000, 1000));
     click_page(&mut harness, pos2(72.0, 72.0));
     insert_picture(&mut harness);
     let inserted = picture(&harness, 0);
-    let page = PageSize::A4.width();
-    assert!(72.0 + inserted.width < page, "{}", inserted.width);
+    assert_eq!(72.0 + inserted.width, 720.0);
     assert!((inserted.width / inserted.height - 2.0).abs() < 1e-3);
     // An SVG's size is its width and height.
     let (mut harness, dir3) = window_with_picture("svg", "circle.svg", SVG.as_bytes());
@@ -1690,10 +1689,10 @@ fn a_picture_takes_its_size_from_its_resolution_and_fits_the_page() {
     let inserted = picture(&harness, 0);
     assert_eq!(inserted.format, Format::Svg);
     assert_eq!((inserted.width, inserted.height), (160.0, 80.0));
-    // Without an insertion point, near the top of an empty page.
+    // Without an insertion point, where the margins of an empty page meet.
     assert_eq!(
         (regions(&harness)[0].x, regions(&harness)[0].y),
-        (72.0, 72.0)
+        (72.0, 56.0)
     );
     for dir in [dir, dir2, dir3] {
         let _ = std::fs::remove_dir_all(dir);
@@ -2111,6 +2110,7 @@ fn settings_are_kept_between_runs() {
         imaginary: mathgui_core::typeset::ImaginaryUnit::J,
         muted_units: false,
         page_size: PageSize::Letter,
+        margins: Margins::Wide,
     };
     let mut storage = Memory::default();
     settings.save(&mut storage);

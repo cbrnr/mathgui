@@ -2,7 +2,8 @@
 //! its evaluation, top to bottom, then left to right.
 //!
 //! The file is UTF-8 text: a first line `# mathgui 1`, then `@page letter` where the pages
-//! aren't A4, `@break 2` for each page (from 1) that begins after a page break and
+//! aren't A4, `@margins narrow` where the margins aren't normal, `@break 2` for each page
+//! (from 1) that begins after a page break and
 //! `@footer center {page} / {pages}` for each text of the header and the footer (at the left,
 //! in the center or at the right; see [`crate::headers`]), then each region as a line
 //! `@math x,y`, `@text x,y`, `@picture x,y WxH format` or `@plot x,y WxH` (its place and a
@@ -31,7 +32,7 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use crate::ast::Statement;
 use crate::evaluator::Evaluator;
 use crate::headers::{Edge, Side, Slot};
-use crate::pages::{LAST_PAGE, PageSize};
+use crate::pages::{LAST_PAGE, Margins, PageSize};
 use crate::plot::{Extent, Plot, Scale, Traced};
 use crate::value::{Value, format, format_as, format_real};
 
@@ -40,6 +41,7 @@ const HEADER: &str = "# mathgui 1";
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Worksheet {
     pub page_size: PageSize,
+    pub margins: Margins,
     /// The pages (from 0, which is never among them) that begin after a page break.
     pub breaks: BTreeSet<usize>,
     /// The texts of the header and the footer, each a line and none of them empty (see
@@ -222,8 +224,8 @@ impl Worksheet {
         }
     }
 
-    /// Reads `line` if it is about the pages: their size, a page break, or a text of the
-    /// header or footer. Whether it is.
+    /// Reads `line` if it is about the pages: their size or margins, a page break, or a text
+    /// of the header or footer. Whether it is.
     fn read_pages(&mut self, line: &str) -> Result<bool, String> {
         let mut words = line.split_whitespace();
         let kind = words.next();
@@ -238,6 +240,10 @@ impl Worksheet {
             Some("@page") => {
                 self.page_size = PageSize::from_name(value)
                     .ok_or_else(|| format!("{value} is not a page size (a4 or letter)"))?;
+            }
+            Some("@margins") => {
+                self.margins = Margins::from_name(value)
+                    .ok_or_else(|| format!("{value} are no margins (narrow, normal or wide)"))?;
             }
             Some("@break") => {
                 let page = value.parse().ok().filter(|p| (2..=LAST_PAGE).contains(p));
@@ -270,6 +276,9 @@ impl Worksheet {
         // Writing to a String can't fail.
         if self.page_size != PageSize::default() {
             let _ = writeln!(text, "@page {}", self.page_size.name());
+        }
+        if self.margins != Margins::default() {
+            let _ = writeln!(text, "@margins {}", self.margins.name());
         }
         for page in &self.breaks {
             let _ = writeln!(text, "@break {}", page + 1);

@@ -118,13 +118,13 @@ Prefixes work (`kWh`, `mA`, `µF`), and so do `bar`,
 `psi`, `mph`, `hp`, `eV`, `°C`, `°F`, and many more.
 @math 456,1232
 s := 120 km
-@math 616,1232
+@math 584,1232
 t := 1.5 h
 @math 456,1272
 v := s/t =
 @math 456,1312
 v = km/h
-@math 616,1312
+@math 584,1312
 v = mph
 @math 456,1352
 m := 1200 kg
@@ -132,7 +132,7 @@ m := 1200 kg
 E := m*v^2/2 = kWh
 @math 456,1440
 T := 25 °C = °F
-@math 616,1440
+@math 584,1352
 sin(30°) =
 @text 72,1496
 ## 6  Complex numbers
@@ -146,19 +146,19 @@ End with `= @` to show a value that way.
 Settings (⌘,) choose whether results show $i$ or $j$.
 @math 456,1528
 z := 3 + 4i
-@math 616,1528
+@math 584,1528
 z^2 =
 @math 456,1560
 abs(z) =
-@math 616,1560
+@math 584,1560
 arg(z) = deg
 @math 456,1592
 sqrt(-9) =
-@math 616,1592
+@math 584,1592
 e^(1i*π) =
 @math 456,1624
 5∠90° =
-@math 616,1624
+@math 584,1624
 z = ∠
 @text 72,1664
 ## 7  Text and pictures
@@ -217,7 +217,7 @@ Then space us evenly.
 ## 10  Pages and PDF
 @text 72,2544
 File → Export as PDF… writes the pages as you see them.
-Settings (⌘,) have the page size, A4 or Letter.
+Settings (⌘,) have the page size and the margins.
 
 Insert → Page Break starts a new page at the caret.
 Backspace at the top of that page removes it.
@@ -225,8 +225,9 @@ Backspace at the top of that page removes it.
 The number at the bottom of each page is
 its footer: click it to change it.
 
-The Insert menu edits the header and footer,
-and has the date and title for them, too.
+The Insert menu edits the header and
+footer, and has fields for them: the date,
+the title, and page numbers.
 @text 72,2704
 ## 11  Vectors and matrices
 @text 72,2736
@@ -263,9 +264,9 @@ element for each value; a second `for` goes across.
 multiplies; the palette has $∑$ and $∏$ too. Of a
 vector, `sum(v)` adds up the elements.
 @math 456,3008
-max([t*(5 - t) for t in 0..5 step 0.1]) =
+max([t*(4 - t) for t in 0..4 step 1]) =
 @math 456,3056
-[i*j for i in 1..2 for j in 1..4] =
+[i*j for i in 1..2 for j in 1..3] =
 @math 456,3112
 sum(k^2 for k in 1..10) =
 @math 616,3112
@@ -290,7 +291,7 @@ t := 5 s
 @math 456,3560
 derivative(v(t), t) =
 @math 456,3592
-root(s(t) - 5 m for t in 0 s..10 s) =
+root(s(t) - 5 m for t in 0 s..9 s) =
 @text 72,3704
 ## 14  Plots
 @text 72,3736

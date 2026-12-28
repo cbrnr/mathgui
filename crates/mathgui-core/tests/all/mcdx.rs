@@ -455,9 +455,9 @@ fn regions_beside_the_page_go_below_their_row() {
     };
     mcdx::place(&mut import.worksheet, &[size; 6]);
     let regions = &import.worksheet.regions;
-    let page = import.worksheet.page_size.width();
+    let (start, end) = import.worksheet.between_margins();
     assert!(
-        regions.iter().all(|r| r.x >= 0.0 && r.x + 300.0 <= page),
+        regions.iter().all(|r| r.x >= start && r.x + 300.0 <= end),
         "{regions:?}"
     );
     let y: Vec<f32> = regions.iter().map(|r| r.y).collect();

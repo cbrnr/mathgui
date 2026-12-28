@@ -32,7 +32,7 @@ use mathgui_core::worksheet::{Content, Region};
 use mathgui_layout::{Graphic, layout_plot};
 
 use super::{
-    Colors, EDGE, FONT_SIZE, GRID, MARGIN, Sheet, Shown, Typeset, baseline, caret_to,
+    Colors, EDGE, FONT_SIZE, MARGIN, Sheet, Shown, Typeset, baseline, caret_to,
     select_clicked_operand, snap, text_mode_levels, tidy_text, units_apart,
 };
 use crate::action::PlotOption;
@@ -244,7 +244,7 @@ impl Sheet {
         let at = self
             .point
             .map_or_else(|| self.free_place(), |point| self.picture_place(point));
-        let room = self.page_size().width() - at.x - GRID;
+        let room = self.room_right(at.x);
         let width = SIZE.x.min(snap(pos2(room, 0.0)).x).max(super::LEAST_PLOT.x);
         self.deselect(ctx);
         let id = self.new_id();

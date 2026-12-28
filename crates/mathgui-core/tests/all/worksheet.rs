@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use mathgui_core::headers::{Edge, Side, Slot};
-use mathgui_core::pages::PageSize;
+use mathgui_core::pages::{Margins, PageSize};
 use mathgui_core::worksheet::{Content, FileError, Format, Picture, Region, Worksheet};
 use proptest::prelude::*;
 
@@ -203,15 +203,18 @@ fn a_picture_format_is_told_by_how_its_file_begins() {
 
 #[test]
 fn the_pages_come_before_the_regions() {
-    let text = "# mathgui 1\n@page letter\n@break 2\n@break 5\n@math 72,72\nx := 1\n";
+    let text =
+        "# mathgui 1\n@page letter\n@margins wide\n@break 2\n@break 5\n@math 72,72\nx := 1\n";
     let worksheet = read(text).expect("a worksheet");
     assert_eq!(worksheet.page_size, PageSize::Letter);
+    assert_eq!(worksheet.margins, Margins::Wide);
     // From 0 here, from 1 in the file.
     assert_eq!(Vec::from_iter(worksheet.breaks.iter().copied()), [1, 4]);
     assert_eq!(worksheet.write(), text);
     for (line, message) in [
         ("@page a3", "a3 is not a page size (a4 or letter)"),
         ("@page", " is not a page size (a4 or letter)"),
+        ("@margins 72", "72 are no margins (narrow, normal or wide)"),
         ("@break 1", "1 is not a page after the first"),
         ("@break 2 3", "3 has no meaning here"),
         ("@header top x", "top is not a side (left, center or right)"),
@@ -260,10 +263,11 @@ proptest! {
         regions in prop::collection::vec(regions(), 0..6),
         breaks in prop::collection::btree_set(1usize..20, 0..4),
         letter in any::<bool>(),
+        margins in prop::sample::select(&Margins::ALL),
         headers in prop::collection::btree_map(slots(), "[@a-z*{}] ?[@a-z*{}]", 0..6),
     ) {
         let page_size = if letter { PageSize::Letter } else { PageSize::A4 };
-        let worksheet = Worksheet { page_size, breaks, headers, regions };
+        let worksheet = Worksheet { page_size, margins, breaks, headers, regions };
         prop_assert_eq!(read(&worksheet.write()), Ok(worksheet));
     }
 }

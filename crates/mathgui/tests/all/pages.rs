@@ -1,14 +1,14 @@
 //! Pages: sheets of paper with gaps between them, page breaks, the page size, and the PDF
 //! file they are exported to.
 
-use eframe::egui::{Color32, Key, Pos2, Theme, pos2, vec2};
+use eframe::egui::{Color32, Key, Pos2, Rect, Shape, Theme, pos2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use mathgui::action::Action;
 use mathgui::app::App;
 use mathgui::pdf::{Piece, write};
 use mathgui_core::headers::{Edge, Side, Slot};
-use mathgui_core::pages::PageSize;
+use mathgui_core::pages::{Margins, PageSize};
 use mathgui_core::typeset::ImaginaryUnit;
 use mathgui_core::worksheet::{Content, Format, Picture, Region, Worksheet};
 use mathgui_layout::{Fonts, layout_text};
@@ -16,7 +16,7 @@ use mathgui_layout::{Fonts, layout_text};
 use crate::arrange::{edge, places, selected, window_with};
 use crate::ui::{
     Dialogs, SVG, calculate, click, click_page, command, drag, jpeg, math, png, press,
-    press_command, regions, scratch, tour, type_text, window,
+    press_command, regions, scratch, shapes, tour, type_text, window,
 };
 
 /// How far below a page the next one's lines begin.
@@ -152,8 +152,8 @@ fn backspace_at_the_top_of_the_page_removes_the_page_break() {
 fn what_fits_on_the_page_before_goes_there_as_the_page_break_goes() {
     let dir = scratch("fits");
     let path = dir.join("sheet.mgw");
-    // Room for one more line on the first page.
-    let text = "# mathgui 1\n@break 2\n@math 72,1048\na := 1\n@math 72,1192\nb := 2\n\
+    // Room for one more line above the first page's bottom margin.
+    let text = "# mathgui 1\n@break 2\n@math 72,1008\na := 1\n@math 72,1192\nb := 2\n\
         @math 72,1300\nc := 3\n@math 72,2300\na =\n";
     std::fs::write(&path, text).expect("written");
     let mut harness = window();
@@ -166,11 +166,11 @@ fn what_fits_on_the_page_before_goes_there_as_the_page_break_goes() {
     perform(&mut harness, Action::RemovePageBreak);
     assert_eq!(breaks(&harness), []);
     let after = lines(&harness);
-    assert!((1064.0..PAGE).contains(&after[1]), "{after:?}");
+    assert!((1024.0..1064.0).contains(&after[1]), "{after:?}");
     // The rest from the page's top on, the next page as it was.
     assert_eq!(after[2..], [PAGE + 72.0, 2300.0]);
     press_command(&mut harness, command(), Key::Z);
-    assert_eq!(lines(&harness), [1048.0, 1192.0, 1300.0, 2300.0]);
+    assert_eq!(lines(&harness), [1008.0, 1192.0, 1300.0, 2300.0]);
     assert_eq!(breaks(&harness), [1]);
 }
 
@@ -263,6 +263,92 @@ fn the_settings_page_size_is_the_worksheets_and_new_ones() {
     click(&mut harness, muted);
     assert!(!harness.state().settings().muted_units);
     assert_eq!(harness.state().settings().page_size, PageSize::A4);
+}
+
+#[test]
+fn new_regions_and_headers_begin_at_the_margins() {
+    let mut harness = window();
+    let choose = |harness: &mut Harness<'_, App>, margins: Margins| {
+        perform(harness, Action::Settings);
+        let radio = harness.get_by_label(margins.label()).rect().center();
+        click(harness, radio);
+        perform(harness, Action::Close);
+    };
+    choose(&mut harness, Margins::Wide);
+    // An empty worksheet isn't changed by it.
+    assert_eq!(harness.state().sheet().margins(), Margins::Wide);
+    assert!(!harness.state().modified());
+    perform(&mut harness, Action::InsertPlot);
+    type_text(&mut harness, "x for x in 0..1");
+    press(&mut harness, Key::Escape);
+    assert_eq!(regions(&harness)[0].x, 96.0);
+    // What is on the page stays where it is, and undo takes the margins back.
+    choose(&mut harness, Margins::Narrow);
+    assert_eq!(harness.state().sheet().margins(), Margins::Narrow);
+    assert_eq!(harness.state().settings().margins, Margins::Narrow);
+    assert_eq!(regions(&harness)[0].x, 96.0);
+    press_command(&mut harness, command(), Key::Z);
+    assert_eq!(harness.state().sheet().margins(), Margins::Wide);
+}
+
+#[test]
+fn a_frame_shows_the_margins_while_a_region_is_edited() {
+    // The frames as high as the room between the margins, from the page's left top corner.
+    let frames = |harness: &Harness<'_, App>| {
+        let page = harness.state().sheet().on_screen(pos2(0.0, 0.0));
+        let frames = shapes(harness).into_iter().filter_map(|shape| match shape {
+            Shape::Rect(frame) if (frame.rect.height() - 1008.0).abs() < 0.1 => {
+                Some(frame.rect.translate(-page.to_vec2()))
+            }
+            _ => None,
+        });
+        frames.collect::<Vec<Rect>>()
+    };
+    let mut harness = window();
+    click_page(&mut harness, pos2(72.0, 96.0));
+    assert_eq!(frames(&harness), []);
+    type_text(&mut harness, "x := 1");
+    // Each side is on the grid.
+    let frame = Rect::from_min_max(pos2(72.0, 56.0), pos2(720.0, 1064.0));
+    assert_eq!(frames(&harness), [frame]);
+    press(&mut harness, Key::Escape);
+    harness.run_steps(2);
+    assert_eq!(frames(&harness), []);
+}
+
+/// Every worksheet that comes with MathGUI, its results too, stays between its margins.
+#[test]
+fn the_examples_are_between_their_margins() {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples");
+    let mut count = 0;
+    for entry in std::fs::read_dir(dir).expect("the examples") {
+        let path = entry.expect("a file").path();
+        if path.extension().is_none_or(|e| e != "mgw") {
+            continue;
+        }
+        count += 1;
+        let mut harness = window();
+        harness.state_mut().open(&path);
+        calculate(&mut harness);
+        let sizes = harness.state().sheet().measure();
+        let sheet = harness.state().sheet().worksheet();
+        let (start, end) = sheet.between_margins();
+        let beyond: Vec<_> = sheet
+            .regions
+            .iter()
+            .zip(sizes)
+            .map(|(region, size)| {
+                let at = pos2(region.x, region.y - size.baseline);
+                let rect = Rect::from_min_size(at, vec2(size.width, size.height));
+                let (first, last) = sheet.lines_between_margins(sheet.page_of(region.y));
+                let room = Rect::from_min_max(pos2(start, first), pos2(end, last));
+                (rect, room)
+            })
+            .filter(|(rect, room)| !room.contains_rect(*rect))
+            .collect();
+        assert!(beyond.is_empty(), "{path:?}: {beyond:?}");
+    }
+    assert!(count > 0);
 }
 
 /// How often `what` is in `data`.

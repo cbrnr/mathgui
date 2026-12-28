@@ -13,10 +13,10 @@ use eframe::egui::{
 };
 use mathgui_core::headers::{Edge, Field, Side, Slot, Values, filled};
 use mathgui_core::markdown::{Block, Inline};
-use mathgui_core::pages::PageSize;
+use mathgui_core::worksheet::Worksheet;
 use mathgui_layout::layout_text;
 
-use super::{Colors, EDGE, MARGIN, START, Sheet, Shown, Typeset, baseline, caret_to};
+use super::{Colors, EDGE, MARGIN, Sheet, Shown, Typeset, baseline, caret_to};
 
 /// The size of headers and footers at 100 %, in points.
 const SIZE: f32 = 12.0;
@@ -43,19 +43,20 @@ pub(super) fn slot_id(slot: Slot) -> Id {
     Id::unique(("mathgui header", slot))
 }
 
-/// Where the line of the header or footer is on a page of `size`: its left and right end,
-/// and its baseline.
-fn line(size: PageSize, edge: Edge) -> (f32, f32, f32) {
+/// Where the line of the header or footer is on the pages of `worksheet`: its left and
+/// right end, and its baseline.
+fn line(worksheet: &Worksheet, edge: Edge) -> (f32, f32, f32) {
     let y = match edge {
         Edge::Header => FROM_EDGE,
-        Edge::Footer => size.length() - FROM_EDGE,
+        Edge::Footer => worksheet.page_size.length() - FROM_EDGE,
     };
-    (START, size.width() - START, y)
+    let (start, end) = worksheet.between_margins();
+    (start, end, y)
 }
 
-/// The left end of what is `width` wide in `slot`, on a page of `size`.
-fn left(size: PageSize, slot: Slot, width: f32) -> f32 {
-    let (left, right, _) = line(size, slot.edge);
+/// The left end of what is `width` wide in `slot`, on the pages of `worksheet`.
+fn left(worksheet: &Worksheet, slot: Slot, width: f32) -> f32 {
+    let (left, right, _) = line(worksheet, slot.edge);
     match slot.side {
         Side::Left => left,
         Side::Center => (left + right - width) / 2.0,
@@ -115,9 +116,9 @@ impl Sheet {
         }
         let blocks = [Block::Line(filled(text, values))];
         let laid = Typeset::Text(layout_text(&self.fonts, &blocks, SIZE, self.imaginary));
-        let size = self.page_size();
-        let (_, _, y) = line(size, slot.edge);
-        let at = pos2(left(size, slot, laid.size().x), y - laid.baseline());
+        let worksheet = &self.state.worksheet;
+        let (_, _, y) = line(worksheet, slot.edge);
+        let at = pos2(left(worksheet, slot, laid.size().x), y - laid.baseline());
         Some((at, laid))
     }
 
@@ -233,7 +234,7 @@ impl Sheet {
         } else {
             return None;
         };
-        let (left, right, _) = line(size, edge);
+        let (left, right, _) = line(&self.state.worksheet, edge);
         let side = match (on_page.x - left) / (right - left) {
             x if x < 1.0 / 3.0 => Side::Left,
             x if x < 2.0 / 3.0 => Side::Center,
@@ -321,11 +322,11 @@ impl Sheet {
     /// The box of `slot` on `page` on the screen, for text `width` wide on it: a third of
     /// the line, or as wide as the text.
     fn header_box(&self, slot: Slot, page: usize, width: f32) -> Rect {
-        let size = self.page_size();
-        let (start, end, y) = line(size, slot.edge);
+        let worksheet = &self.state.worksheet;
+        let (start, end, y) = line(worksheet, slot.edge);
         let width = ((end - start) / 3.0 - 2.0 * EDGE).max(width);
         let height = 1.4 * SIZE;
-        let at = vec2(left(size, slot, width), y - SIZE);
+        let at = vec2(left(worksheet, slot, width), y - SIZE);
         Rect::from_min_size(
             self.paper_rect(page).min + at * self.zoom,
             vec2(width, height) * self.zoom,
@@ -417,7 +418,7 @@ impl Sheet {
             .layout_no_wrap(text.clone(), font.clone(), colors.ink);
         let around = self.header_box(slot, page, galley.size().x / zoom + 2.0);
         // Its baseline where the text's is shown.
-        let (_, _, y) = line(self.page_size(), slot.edge);
+        let (_, _, y) = line(&self.state.worksheet, slot.edge);
         let top = self.paper_rect(page).top() + y * zoom - baseline(ui, &font);
         let rect = Rect::from_min_size(
             pos2(around.left(), top),

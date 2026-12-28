@@ -49,6 +49,7 @@ use eframe::egui::{
 use mathgui_core::editor::Editor;
 use mathgui_core::history::History;
 use mathgui_core::mcdx::Measured;
+use mathgui_core::pages::MARGIN_Y;
 use mathgui_core::parse::{parse, parse_graph};
 use mathgui_core::parts::{self, Levels};
 use mathgui_core::plot::{COLORS, Field};
@@ -102,8 +103,8 @@ const MIN_WIDTH: f32 = 12.0;
 /// The side of the square at a picture's corner that scales it, on screen.
 const CORNER: f32 = 9.0;
 
-/// Where a region goes with no insertion point on an empty page: its left, and its top. Also
-/// how far below its page's top what follows a page break begins.
+/// How far below its page's top what follows a page break begins, a line of text's baseline
+/// too: the line then reaches up to the margin.
 const START: f32 = 72.0;
 
 /// What undo goes back to: the worksheet and its regions' ids, which keep the keyboard in a
@@ -377,12 +378,12 @@ impl Sheet {
     }
 
     /// Puts `picture` on the page as [`Sheet::insert_picture`] does, scaled down to fit the
-    /// page's width from where it goes.
+    /// room between the margins from where it goes.
     fn place_picture(&mut self, ctx: &egui::Context, mut picture: Picture, at: Option<Pos2>) {
         let at = at
             .or_else(|| self.point.map(|point| self.picture_place(point)))
             .unwrap_or_else(|| self.free_place());
-        let room = (self.page_size().width() - at.x - GRID).max(8.0 * GRID);
+        let room = self.room_right(at.x).max(8.0 * GRID);
         if picture.width > room {
             picture.height *= room / picture.width;
             picture.width = room;
@@ -437,14 +438,15 @@ impl Sheet {
         paint_text_cursor(ui, ui.painter(), rect, now - since);
     }
 
-    /// A place below every region, at the page's left; near its top on an empty page.
+    /// A place for a picture or plot below every region, at the left margin; at the top one on
+    /// an empty page.
     fn free_place(&self) -> Pos2 {
         let bottom = self
             .drawn
             .iter()
             .map(|drawn| drawn.extent.bottom() + EDGE + GRID)
-            .fold(START - GRID, f32::max);
-        snap(pos2(START, bottom.max(START)))
+            .fold(MARGIN_Y, f32::max);
+        snap(pos2(self.margins().width(), bottom))
     }
 
     /// How new formulas are edited.
@@ -2697,6 +2699,8 @@ struct Colors {
     active: Color32,
     hover: Color32,
     grid: Color32,
+    /// The lines at the margins.
+    margin: Color32,
     plot: PlotInks,
 }
 
@@ -2717,6 +2721,7 @@ impl Colors {
                 active: accent,
                 hover: Color32::from_gray(90),
                 grid: Color32::from_gray(40),
+                margin: Color32::from_gray(64),
                 plot: PlotInks {
                     number: Color32::from_gray(165),
                     grid: Color32::from_gray(50),
@@ -2751,6 +2756,7 @@ impl Colors {
             active: accent,
             hover: Color32::from_gray(190),
             grid: Color32::from_gray(242),
+            margin: Color32::from_gray(210),
             plot: PlotInks {
                 number: Color32::from_gray(90),
                 grid: Color32::from_gray(228),

@@ -12,7 +12,7 @@ use super::math::{Formula, Translator};
 use super::place::is_beside;
 use super::{Import, McdxError, plot, text};
 use crate::headers::{Edge, Side, Slot};
-use crate::pages::PageSize;
+use crate::pages::{Margins, PageSize};
 use crate::worksheet::{Content, Format, Picture, Region, Worksheet};
 
 /// The most a part of a file may hold, unpacked.
@@ -158,7 +158,10 @@ pub(super) fn read(
     for region in regions {
         reader.region(region);
     }
-    let mut worksheet = Worksheet::default();
+    let mut worksheet = Worksheet {
+        margins: Margins::Narrow,
+        ..Worksheet::default()
+    };
     if reader.zip.paper().is_some_and(|p| p == "letter") {
         worksheet.page_size = PageSize::Letter;
     }
@@ -170,8 +173,9 @@ pub(super) fn read(
     reader
         .regions
         .sort_by(|a, b| by_place((a.x, a.y), (b.x, b.y)));
-    let size = worksheet.page_size;
-    let beside = reader.regions.iter().filter(|r| is_beside(r, size)).count();
+    let (_, end) = worksheet.between_margins();
+    let beside = reader.regions.iter();
+    let beside = beside.filter(|r| is_beside(r, end)).count();
     if beside > 0 {
         let why = "a region beside the page: moved onto it";
         reader.skipped.insert(why.to_owned(), beside);

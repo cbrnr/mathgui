@@ -1,7 +1,7 @@
 //! Where the regions of an imported worksheet go.
 
 use super::GRID;
-use crate::pages::PageSize;
+use crate::pages::MARGIN_Y;
 use crate::worksheet::{Content, Region, Worksheet};
 
 /// The size of a region as it is shown, in points.
@@ -14,9 +14,6 @@ pub struct Measured {
     pub baseline: f32,
 }
 
-/// The space kept at the left and right of the page and at the top and bottom of each.
-const MARGIN_X: f32 = 24.0;
-const MARGIN_Y: f32 = 40.0;
 /// The space kept between a region and the one below it.
 const GAP: f32 = 4.0;
 
@@ -27,17 +24,17 @@ fn up(value: f32) -> f32 {
     (value / GRID).ceil() * GRID
 }
 
-/// Whether the file has `region`, not yet placed, beside a page of `size`, at its right.
-pub(super) fn is_beside(region: &Region, size: PageSize) -> bool {
-    region.x + MARGIN_X >= size.width()
+/// Whether the file has `region`, not yet placed, beside the page, at its right. The page's
+/// right margin begins at `end`.
+pub(super) fn is_beside(region: &Region, end: f32) -> bool {
+    region.x >= end
 }
 
-/// Places the regions of a `row` across a page of `page`: where they were, but beside one
-/// another, further to the left where they would reach over the page's edge. Those with no
-/// room, and those that were beside the page, go into lines of their own. How many regions
+/// Places the regions of a `row` across a page between its margins, `start` and `end`: where
+/// they were, but beside one another, further to the left where they would reach over the
+/// end. Those with no room, and those that were beside the page, go into lines of their own. How many regions
 /// each line holds.
-fn across(row: &mut [(&mut Region, Measured)], page: PageSize) -> Vec<usize> {
-    let end = page.width() - MARGIN_X;
+fn across(row: &mut [(&mut Region, Measured)], start: f32, end: f32) -> Vec<usize> {
     let mut lines = vec![0];
     let mut right = 0.0_f32;
     // Whether this is a line of its own, no longer where the regions were.
@@ -47,14 +44,14 @@ fn across(row: &mut [(&mut Region, Measured)], page: PageSize) -> Vec<usize> {
         let x = if own {
             up(right + BETWEEN)
         } else {
-            let leftmost = up(right + GAP).max(MARGIN_X);
+            let leftmost = up(right + GAP).max(start);
             let last = ((end - size.width) / GRID).floor() * GRID;
-            up(region.x + MARGIN_X).min(last).max(leftmost)
+            up(region.x + start).min(last).max(leftmost)
         };
         let full = !empty && x + size.width > end;
-        if full || (!own && is_beside(region, page)) {
+        if full || (!own && is_beside(region, end)) {
             own = true;
-            region.x = MARGIN_X;
+            region.x = start;
             if !empty {
                 lines.push(0);
             }
@@ -75,8 +72,8 @@ fn across(row: &mut [(&mut Region, Measured)], page: PageSize) -> Vec<usize> {
 /// would overlap a region above or reach over the end of its page. The order of evaluation
 /// stays that of the file. `measured` holds the size of each region, in order.
 pub fn place(worksheet: &mut Worksheet, measured: &[Measured]) {
-    let page = worksheet.page_size;
-    let length = page.length();
+    let (start, end) = worksheet.between_margins();
+    let length = worksheet.page_size.length();
     let mut regions: Vec<(&mut Region, Measured)> = worksheet
         .regions
         .iter_mut()
@@ -92,7 +89,7 @@ pub fn place(worksheet: &mut Worksheet, measured: &[Measured]) {
         let mut rest = &mut *row;
         // Where the row's line before ends.
         let mut above_line = f32::MIN;
-        for count in across(rest, page) {
+        for count in across(rest, start, end) {
             let (row, after) = rest.split_at_mut(count);
             rest = after;
             let above = row.iter().map(|(_, s)| s.baseline).fold(0.0, f32::max);
@@ -110,9 +107,9 @@ pub fn place(worksheet: &mut Worksheet, measured: &[Measured]) {
                 }
             }
             // On one page, if it fits on one.
-            let end = ((y / length).floor() + 1.0) * length;
-            if y + height > end - MARGIN_Y && height <= length - 2.0 * MARGIN_Y {
-                y = end + MARGIN_Y;
+            let page_end = ((y / length).floor() + 1.0) * length;
+            if y + height > page_end - MARGIN_Y && height <= length - 2.0 * MARGIN_Y {
+                y = page_end + MARGIN_Y;
             }
             y = up(y);
             shift = shift.max(y - top);

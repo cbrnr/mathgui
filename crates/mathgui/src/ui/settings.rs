@@ -2,7 +2,7 @@
 
 use eframe::egui::{self, Ui};
 
-use mathgui_core::pages::PageSize;
+use mathgui_core::pages::{Margins, PageSize};
 use mathgui_core::typeset::ImaginaryUnit;
 
 use crate::action::Action;
@@ -57,7 +57,16 @@ pub fn settings_window(ctx: &egui::Context, open: &mut bool, settings: &mut Sett
                         }
                     });
                     ui.end_row();
-                    hint(ui, "For this worksheet and new ones.");
+                    ui.label("Margins");
+                    ui.horizontal(|ui| {
+                        for margins in Margins::ALL {
+                            focus::control(ui, Ring::Radio, |ui| {
+                                ui.radio_value(&mut settings.margins, margins, margins.label())
+                            });
+                        }
+                    });
+                    ui.end_row();
+                    hint(ui, "Both for this worksheet and new ones.");
                     ui.label("Imaginary unit");
                     ui.horizontal(|ui| {
                         for unit in ImaginaryUnit::ALL {
