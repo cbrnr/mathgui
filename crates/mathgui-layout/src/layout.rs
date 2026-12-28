@@ -7,11 +7,14 @@
 //! before it to operate on (`-x`, `x ≔ -1`) has no space around it. The cases of a piecewise
 //! definition go one below the other after a brace, their values and conditions in columns; the
 //! elements of a matrix in rows and columns between brackets. A sum has its limits below and
-//! above its sign.
+//! above its sign, an integral beside it, with an upright `d` before its variable; a derivative is
+//! a fraction of such `d`s before what it is of.
 //!
 //! Coordinates are in points: x from the formula's left edge, y downward from its baseline.
 
-use mathgui_core::commands::{ANGLE, ARROW, EACH_OVER, EACH_TIMES, ELEMENT_OF, RANGE, TRANSPOSE};
+use mathgui_core::commands::{
+    ANGLE, ARROW, EACH_OVER, EACH_TIMES, ELEMENT_OF, INTEGRAL, RANGE, TRANSPOSE,
+};
 use mathgui_core::rows::{CONDITION_WORDS, Caret, LOOP_WORDS, Node, Row, Step};
 use mathgui_core::units::unit_roles_in;
 
@@ -164,8 +167,8 @@ impl Formula {
             let other = match (node, up, step.child) {
                 (Node::Frac { .. }, true, 1) => 0,
                 (Node::Frac { .. }, false, 0) => 1,
-                (Node::Big { above: Some(_), .. }, true, 0) => 1,
-                (Node::Big { above: Some(_), .. }, false, 1) => 0,
+                (Node::Big { above: Some(_), .. } | Node::Integral { .. }, true, 0) => 1,
+                (Node::Big { above: Some(_), .. } | Node::Integral { .. }, false, 1) => 0,
                 (Node::Cases(_), true, child) if child >= 2 => child - 2,
                 (Node::Cases(cases), false, child) if child + 2 < 2 * cases.len() => child + 2,
                 (Node::Matrix(rows), true, child) if child >= rows[0].len() => {
@@ -379,6 +382,9 @@ fn after_word(row: &Row, end: usize) -> bool {
 /// How much larger than the text a sum's sign is.
 const BIG_SIGN: f32 = 1.4;
 
+/// How much larger than the text an integral's sign is.
+const INTEGRAL_SIGN: f32 = 1.7;
+
 struct Layout<'f, 'a> {
     font: &'f MathFont<'a>,
     /// What to set into the formula's row after which of its nodes.
@@ -563,6 +569,27 @@ impl Layout<'_, '_> {
                     let of = child(node.child_count() - 1, size, path);
                     (self.big(big.sign(), below, to, of, size), x)
                 }
+                Node::Integral { .. } => {
+                    let limits = [child(0, script, path), child(1, script, path)];
+                    let (of, by) = (child(2, size, path), child(3, size, path));
+                    (self.integral(limits, of, by, size), x)
+                }
+                Node::Derivative { by, .. } => {
+                    // The order above the bar is a copy, which the caret doesn't visit.
+                    let order = match by.nodes.last() {
+                        Some(Node::Sup(order)) if !order.is_empty() => {
+                            let order = self.row(order, &mut Vec::new(), script, Setting::Math);
+                            Some(Formula {
+                                carets: Vec::new(),
+                                rows: Vec::new(),
+                                ..order
+                            })
+                        }
+                        _ => None,
+                    };
+                    let (by, of) = (child(0, size, path), child(1, size, path));
+                    (self.derivative(order, by, of, size), x)
+                }
                 Node::Cases(cases) => {
                     let rows = cases
                         .iter()
@@ -717,6 +744,69 @@ impl Layout<'_, '_> {
             let (above_x, above_y) = (middle(above.width), -(top + gap + above.descent));
             laid.place(above, above_x, above_y);
         }
+        laid.place(of, start, 0.0);
+        laid
+    }
+
+    /// The sign of an integral with its `limits`, the lower and the upper one, at its right, then
+    /// what is integrated, `of`, and `by` after a `d`.
+    fn integral(&self, [from, to]: [Formula; 2], of: Formula, by: Formula, size: f32) -> Formula {
+        let sign = self.char(INTEGRAL, Class::Ordinary, INTEGRAL_SIGN * size);
+        let thin = 3.0 / 18.0 * size;
+        // The sign's middle on the math axis.
+        let down = (sign.ascent - sign.descent) / 2.0 - self.constant(|c| c.axis_height, size);
+        let (top, bottom) = (sign.ascent - down, sign.descent + down);
+        let mut laid = Formula::default();
+        // The limits' middles at the sign's ends, the lower one further left as the sign leans,
+        // but never into each other.
+        let middle = |limit: &Formula| (limit.ascent - limit.descent) / 2.0;
+        let apart = 0.08 * size;
+        let axis = self.constant(|c| c.axis_height, size);
+        let to_y = (middle(&to) - top + 0.1 * size).min(-axis - apart / 2.0 - to.descent);
+        let from_y = (middle(&from) + bottom - 0.1 * size).max(from.ascent + apart / 2.0 - axis);
+        let (from_x, to_x) = (0.62 * sign.width, sign.width + 0.04 * size);
+        let start = (from_x + from.width).max(to_x + to.width) + thin;
+        let mut place = |part: Formula, x: f32, y: f32| {
+            laid.ascent = laid.ascent.max(part.ascent - y);
+            laid.descent = laid.descent.max(part.descent + y);
+            laid.width = x + part.width;
+            laid.place(part, x, y);
+            laid.width
+        };
+        place(sign, 0.0, down);
+        place(from, from_x, from_y);
+        place(to, to_x, to_y);
+        let end = place(of, start, 0.0);
+        let end = place(self.char('d', Class::Ordinary, size), end + thin, 0.0);
+        let end = place(by, end, 0.0);
+        // A little room, to tell the caret after it from the one at its end.
+        laid.width = end + thin;
+        laid
+    }
+
+    /// A `d` over another one with the variable `by`, before what the derivative is `of`; its
+    /// `order` a superscript of the upper `d`.
+    fn derivative(&self, order: Option<Formula>, by: Formula, of: Formula, size: f32) -> Formula {
+        let thin = 3.0 / 18.0 * size;
+        let with = |after: Option<Formula>| {
+            let mut d = self.char('d', Class::Ordinary, size);
+            if let Some(after) = after {
+                let x = d.width;
+                d.width += after.width;
+                d.ascent = d.ascent.max(after.ascent);
+                d.descent = d.descent.max(after.descent);
+                d.place(after, x, 0.0);
+            }
+            d
+        };
+        let ascent = self.glyph('d', size).ascent;
+        let num = with(order.map(|order| self.sup(order, ascent, size)));
+        let mut laid = self.frac(num, with(Some(by)), size);
+        laid.ascent = laid.ascent.max(of.ascent);
+        laid.descent = laid.descent.max(of.descent);
+        let start = laid.width + thin;
+        // A little room, to tell the caret after it from the one at its end.
+        laid.width = start + of.width + thin;
         laid.place(of, start, 0.0);
         laid
     }

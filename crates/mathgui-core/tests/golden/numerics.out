@@ -1,0 +1,16 @@
+integral(x^2 for x in 0..3) = 9
+integral(1/x for x in 0..1) =  error: the integral from 0 to 1 settles on no value: it may be infinite
+integral(x for x) =  error: after for x comes in: for x in 0..10 (column 17)
+a(t) := {2 m/s^2 if t < 1 s; 0 m/s^2 if t < 3 s; -2 m/s^2 if t < 4 s; 0 m/s^2 otherwise}
+v(t) := integral(a(t) for t in 0..t)
+v(2 s) = 7.2 km/h
+v(4 s) = 0 m/s
+integral(v(t) for t in 0..4 s) = 6 m
+s(t) := (1/2*9.81 m/s^2)*t^2
+t := 2 s
+derivative(s(t), t) = 19.62 m/s
+derivative(s(t), t, 2) = 9.81 m/s^2
+derivative(abs(t - 2 s), t) =  error: it has no derivative at t = 2 s
+root(cos(x) - x for x in 0..1) = 0.739085
+root(s(t) - 10 m for t in 0 s..5 s) = 1427.84 ms
+root(x^2 + 1 for x in 0..1) =  error: no root found: the expression doesn't cross 0 for x from 0 to 1

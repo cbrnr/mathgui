@@ -41,6 +41,10 @@
 //!   `=` brings it back. What is added up goes as far as a product: an operator that binds
 //!   less, typed at its end, leaves it. An operator that binds more, typed after a sum, puts
 //!   the sum in parentheses.
+//! - `∫` makes an integral, the caret at its lower limit, then the upper one, what is
+//!   integrated and the variable after `d`; `∂` a derivative, the caret at the variable below
+//!   the bar, where `^2` gives its order. The selection is what they are of. What a derivative
+//!   is of ends as what a sum adds up does.
 //! - In a plot's formula ([`Editor::for_plot`]) `->` is an arrow, `→`, which leaves fractions,
 //!   roots and scripts, and a `for` belongs to the whole formula.
 //! - Backspace removes the character before the caret; at the start of a structure's row,
@@ -52,9 +56,14 @@
 //! double-click the operand under the pointer ([`Editor::select_operand`]).
 
 use crate::ast::Big;
-use crate::commands::{ANGLE, ARROW, EACH_OVER, EACH_TIMES, ELEMENT_OF, RANGE, TRANSPOSE, command};
+use crate::commands::{
+    ANGLE, ARROW, DERIVATIVE_KEY, EACH_OVER, EACH_TIMES, ELEMENT_OF, INTEGRAL, RANGE, TRANSPOSE,
+    command,
+};
 use crate::parts::{self, Kind, Levels, word};
-use crate::rows::{CONDITION_WORDS, Caret, CaseRows, LOOP_WORDS, Node, OTHERWISE, Row, Step};
+use crate::rows::{
+    CONDITION_WORDS, Caret, CaseRows, LOOP_FUNCTIONS, LOOP_WORDS, Node, OTHERWISE, Row, Step,
+};
 use crate::typeset::DEFINE;
 
 /// A formula being edited: its tree, the caret and the selection.
@@ -104,6 +113,9 @@ const BEFORE_SIGN: &[char] = &[
 const AFTER_TERMS: &[char] = &[
     '*', '\u{B7}', '\u{D7}', '^', '[', '@', ANGLE, EACH_TIMES, EACH_OVER, TRANSPOSE, '.',
 ];
+
+/// Characters that would seem to go on with an integral's variable before them: `dx²`.
+const AFTER_VARIABLE: &[char] = &['^', '[', TRANSPOSE, '.'];
 
 impl Editor {
     /// Editing `root`, the caret at its end.
@@ -287,6 +299,8 @@ impl Editor {
             '@' => self.insert(ANGLE),
             '\u{2211}' => self.big(Big::Sum),
             '\u{220F}' => self.big(Big::Product),
+            INTEGRAL => self.integral(),
+            DERIVATIVE_KEY => self.derivative(),
             '=' | ELEMENT_OF if self.limits(c) => {}
             '\n' | '\r' | '\t' => {}
             c => self.insert(c),
@@ -387,6 +401,28 @@ impl Editor {
         self.wrap(node, 0, 0);
     }
 
+    /// An integral at the caret, the caret at its lower limit; the selection is what is
+    /// integrated.
+    pub fn integral(&mut self) {
+        let of = Row::new(self.take_selection().unwrap_or_default());
+        self.leave_scripts(' ');
+        let node = Node::Integral {
+            from: Row::default(),
+            to: Row::default(),
+            of,
+            by: Row::default(),
+        };
+        self.wrap(node, 0, 0);
+    }
+
+    /// A derivative at the caret, of the selection, the caret at its variable.
+    pub fn derivative(&mut self) {
+        let of = Row::new(self.take_selection().unwrap_or_default());
+        self.leave_scripts(' ');
+        let by = Row::default();
+        self.wrap(Node::Derivative { by, of }, 0, 0);
+    }
+
     /// Puts `c`, `=` or `∈`, into the lower limit the caret is in, and gives the sign the
     /// upper limit that goes with it; whether it did. A second one means something else.
     fn limits(&mut self, c: char) -> bool {
@@ -447,17 +483,21 @@ impl Editor {
         c == ' '
     }
 
-    /// Puts the sum or product just before the caret in parentheses where `c`, typed after it,
-    /// would seem to go on with its terms: `(∑k)·2`.
+    /// Puts the sum, product, derivative or integral just before the caret in parentheses where
+    /// `c`, typed after it, would seem to go on with its terms or its variable: `(∑k)·2`.
     fn group_terms(&mut self, c: char) {
         let Some(at) = self.caret.offset.checked_sub(1) else {
             return;
         };
-        if !AFTER_TERMS.contains(&c) || self.selection().is_some() {
+        if self.selection().is_some() {
             return;
         }
         if let Some(node) = self.row_mut().map(|row| &mut row.nodes[at])
-            && matches!(node, Node::Big { .. })
+            && match node {
+                Node::Big { .. } | Node::Derivative { .. } => AFTER_TERMS.contains(&c),
+                Node::Integral { .. } => AFTER_VARIABLE.contains(&c),
+                _ => false,
+            }
         {
             *node = Node::Paren(Row::new(vec![node.clone()]));
         }
@@ -488,8 +528,8 @@ impl Editor {
             match row.nodes.get(at)? {
                 Node::Matrix(_) => return Some(depth + 1),
                 Node::Paren(_) => {
-                    let named = |big: &Big| {
-                        let name = Row::chars(big.name()).nodes;
+                    let named = |name: &&str| {
+                        let name = Row::chars(name).nodes;
                         let start = at.checked_sub(name.len());
                         start.is_some_and(|start| {
                             row.nodes[start..at] == name
@@ -499,7 +539,7 @@ impl Editor {
                                 )
                         })
                     };
-                    return Big::ALL.iter().any(named).then_some(depth + 1);
+                    return LOOP_FUNCTIONS.iter().any(named).then_some(depth + 1);
                 }
                 node if goes_on(node, path[depth].child) => {}
                 _ => return None,
@@ -1343,7 +1383,16 @@ impl Editor {
             | Node::Sqrt(row)
             | Node::Paren(row)
             | Node::Index(row) => Some((row.nodes.clone(), 0)),
-            Node::Big { .. } if all_empty(node) => Some((Vec::new(), 0)),
+            Node::Big { .. } | Node::Integral { .. } | Node::Derivative { .. }
+                if all_empty(node) =>
+            {
+                Some((Vec::new(), 0))
+            }
+            Node::Integral { from, to, of, by } => {
+                let bare = [from, to, by].into_iter().all(Row::is_empty);
+                bare.then(|| (of.nodes.clone(), 0))
+            }
+            Node::Derivative { by, of } => by.is_empty().then(|| (of.nodes.clone(), 0)),
             Node::Big {
                 below, above, of, ..
             } => {
@@ -1459,7 +1508,13 @@ fn operand_start(row: &Row, end: usize) -> usize {
             }
         }
         Some(
-            Node::Frac { .. } | Node::Sqrt(_) | Node::Matrix(_) | Node::Big { .. } | Node::Cases(_),
+            Node::Frac { .. }
+            | Node::Sqrt(_)
+            | Node::Matrix(_)
+            | Node::Big { .. }
+            | Node::Integral { .. }
+            | Node::Derivative { .. }
+            | Node::Cases(_),
         ) => i -= 1,
         _ => {}
     }

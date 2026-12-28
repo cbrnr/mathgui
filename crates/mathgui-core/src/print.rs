@@ -5,7 +5,9 @@
 
 use std::fmt::{self, Display, Formatter, Write as _};
 
-use crate::ast::{Condition, Expr, Form, Graph, Index, Op, Point, Shape, Statement, Unit};
+use crate::ast::{
+    Condition, DERIVATIVE, Expr, Form, Graph, Index, Op, Point, Shape, Statement, Unit,
+};
 use crate::commands::ANGLE;
 use crate::units;
 
@@ -107,6 +109,20 @@ impl Display for Expr {
                 each.name,
                 each.values
             ),
+            Expr::Over(over, of, span) => {
+                write!(f, "{}({of} for {} in ", over.name(), span.name)?;
+                operand_of(f, &span.from, SUM, true)?;
+                f.write_str("..")?;
+                operand_of(f, &span.to, SUM, true)?;
+                f.write_char(')')
+            }
+            Expr::Derivative(of, by) => {
+                write!(f, "{DERIVATIVE}({of}, {}", by.name)?;
+                if by.order > 1 {
+                    write!(f, ", {}", by.order)?;
+                }
+                f.write_char(')')
+            }
             Expr::Range(from, to, step) => {
                 operand_of(f, from, SUM, true)?;
                 f.write_str("..")?;
@@ -175,6 +191,8 @@ pub(crate) fn takes_index(value: &Expr) -> bool {
             | Expr::Matrix(_)
             | Expr::Loops(..)
             | Expr::Big(..)
+            | Expr::Over(..)
+            | Expr::Derivative(..)
             | Expr::Index(..)
     )
 }
@@ -386,6 +404,8 @@ fn tightness(expr: &Expr) -> u8 {
         | Expr::Matrix(_)
         | Expr::Loops(..)
         | Expr::Big(..)
+        | Expr::Over(..)
+        | Expr::Derivative(..)
         | Expr::Index(..)
         | Expr::Piecewise { .. } => ATOM,
     }

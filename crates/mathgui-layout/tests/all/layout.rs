@@ -310,6 +310,11 @@ fn tree() -> impl Strategy<Value = Row> {
                         above,
                         of
                     }),
+                prop::collection::vec(inner.clone(), 4).prop_map(|rows| {
+                    let [from, to, of, by] = <[Row; 4]>::try_from(rows).unwrap_or_default();
+                    Node::Integral { from, to, of, by }
+                }),
+                (inner.clone(), inner.clone()).prop_map(|(by, of)| Node::Derivative { by, of }),
                 (1..3usize, prop::collection::vec(inner.clone(), 4)).prop_map(
                     |(columns, elements)| {
                         Node::Matrix(elements.chunks(columns).map(<[_]>::to_vec).collect())

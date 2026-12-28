@@ -40,6 +40,10 @@ fn show(row: &Row) -> String {
                 let above = above.as_ref().map(show).unwrap_or_default();
                 format!("{}⟨{};{above};{}⟩", big.sign(), show(below), show(of))
             }
+            Node::Integral { from, to, of, by } => {
+                format!("∫⟨{};{};{};{}⟩", show(from), show(to), show(of), show(by))
+            }
+            Node::Derivative { by, of } => format!("∂⟨{};{}⟩", show(by), show(of)),
             Node::Cases(cases) => {
                 let cases: Vec<String> = cases
                     .iter()

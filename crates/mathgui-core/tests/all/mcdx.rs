@@ -179,11 +179,11 @@ fn an_equation_is_only_shown_and_what_is_not_supported_leaves_a_note() {
         .map(|r| r.content.clone())
         .collect();
     assert_eq!(texts[0], Content::Text("$U = R*I$".into()));
-    let note = Content::Text("**Not imported:** an integral (not yet in MathGUI)".into());
+    let note = Content::Text("**Not imported:** an integral without limits".into());
     assert_eq!(texts[1..], [note.clone(), note]);
     assert_eq!(
         import.summary().as_deref(),
-        Some("\u{2022} an integral (not yet in MathGUI) (2 times)")
+        Some("\u{2022} an integral without limits (2 times)")
     );
 }
 
@@ -467,4 +467,61 @@ fn regions_beside_the_page_go_below_their_row() {
         assert!(y[below] >= y[above] + 40.0, "{y:?}");
     }
     assert_eq!(import.worksheet.order(), [0, 1, 2, 3, 4, 5]);
+}
+
+/// What a sum, an integral or a derivative goes over: `variable`, and `of`.
+fn lambda(variable: &str, of: &str) -> String {
+    format!(
+        "<ml:lambda><ml:boundVars>{}</ml:boundVars>{of}</ml:lambda>",
+        id(variable)
+    )
+}
+
+#[test]
+fn integrals_derivatives_and_roots_are_translated() {
+    let square = || apply("pow", &[id("t"), real("2")]);
+    let bound = |which: &str, of: &str| format!("<ml:{which}Bound>{of}</ml:{which}Bound>");
+    let integral = apply(
+        "integral",
+        &[
+            lambda("t", &square()),
+            bound("lower", &real("0")),
+            bound("upper", &id("t")),
+        ],
+    );
+    let function = format!(
+        "<ml:function>{}<ml:boundVars>{}</ml:boundVars></ml:function>",
+        id("F"),
+        id("t")
+    );
+    let second = |degree: &str| apply("derivative", &[lambda("t", &square()), degree.to_owned()]);
+    let root = call(
+        r#"<ml:id labels="FUNCTION">root</ml:id>"#,
+        &[
+            apply("minus", &[square(), real("2")]),
+            id("t"),
+            real("0"),
+            real("2"),
+        ],
+    );
+    let out = report(&[
+        define(&function, &integral),
+        define(&id("t"), &real("3")),
+        define(&id("a"), &apply("derivative", &[lambda("t", &square())])),
+        define(
+            &id("b"),
+            &second("<ml:degree><ml:real>2</ml:real></ml:degree>"),
+        ),
+        define(&id("c"), &second("<ml:placeholder/>")),
+        define(&id("d"), &root),
+    ]);
+    assert_eq!(
+        out,
+        "F(t) := integral(t^2 for t in 0..t)\n\
+         t := 3\n\
+         a := derivative(t^2, t)\n\
+         b := derivative(t^2, t, 2)\n\
+         c := derivative(t^2, t)\n\
+         d := root(t^2 - 2 for t in 0..2)\n"
+    );
 }

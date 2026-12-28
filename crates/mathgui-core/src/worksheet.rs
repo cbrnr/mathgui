@@ -29,10 +29,9 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 
 use crate::ast::Statement;
-use crate::eval::{EvalError, Scope};
+use crate::evaluator::Evaluator;
 use crate::headers::{Edge, Side, Slot};
 use crate::pages::{LAST_PAGE, PageSize};
-use crate::parse::parse;
 use crate::plot::{Extent, Plot, Scale, Traced};
 use crate::value::{Value, format, format_as, format_real};
 
@@ -332,52 +331,12 @@ impl Worksheet {
     }
 
     /// Evaluates the math regions and plots in [`Worksheet::order`], each after the
-    /// definitions before it; empty formulas are left out.
+    /// definitions before it; empty formulas are left out. An [`Evaluator`] does so again and
+    /// again as the worksheet changes.
     pub fn evaluate(&self) -> Results {
-        let order = self.order();
-        // Of the formulas that aren't empty, the statement, or why there is none.
-        let parsed: Vec<Option<Result<Statement, String>>> = order
-            .iter()
-            .map(|&region| match &self.regions[region].content {
-                Content::Math(text) if !text.trim().is_empty() => {
-                    Some(parse(text).map_err(|error| error.located(text)))
-                }
-                _ => None,
-            })
-            .collect();
-        let defined_after = |at: usize, name: &str| {
-            parsed[at + 1..].iter().any(|statement| {
-                matches!(statement, Some(Ok(Statement::Define { name: n, .. })) if n == name)
-            })
-        };
-        let explain = |at: usize, error: EvalError| match error {
-            EvalError::Undefined(name) if defined_after(at, &name) => {
-                format!("{name} is defined only further down")
-            }
-            error => error.to_string(),
-        };
-        let mut scope = Scope::new();
-        let mut results = Results::default();
-        for (at, (&region, statement)) in order.iter().zip(&parsed).enumerate() {
-            if let Content::Plot(plot) = &self.regions[region].content {
-                let traced = plot.trace(&scope, |error| explain(at, error));
-                results.plots.push((region, traced));
-            }
-            let (statement, result) = match statement {
-                None => continue,
-                Some(Ok(statement)) => (
-                    Some(statement.clone()),
-                    scope.run(statement).map_err(|error| explain(at, error)),
-                ),
-                Some(Err(message)) => (None, Err(message.clone())),
-            };
-            results.outcomes.push(Outcome {
-                region,
-                statement,
-                result,
-            });
-        }
-        results
+        let results = Evaluator::default().evaluate(self, &Arc::default());
+        // Nobody cancels it.
+        results.unwrap_or_default()
     }
 
     /// What `mathgui eval` prints: a line per math region in the order they are

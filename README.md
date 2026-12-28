@@ -7,6 +7,8 @@ A cross-platform worksheet calculator for everyday engineering and science calcu
 - Vectors and matrices (`[1, 2; 3, 4]*[5; 6]`), with determinants, inverses, and functions applied to each element (`sin.(v)`)
 - Ranges (`0..10 step 0.1`) and vectors made element by element (`[t^2 for t in 0..10]`), and rows and columns of a matrix (`A[1, ..]`)
 - Sums and products, `sum(k^2 for k in 1..n)` and `product(…)`, typeset with Σ and Π
+- Integrals (`integral(v(t) for t in 0..10 s)`), derivatives (`derivative(s(t), t)`), and roots (`root(cos(x) - x for x in 0..1)`), all numeric and with units
+- Results that follow each change at once, as only what depends on it is calculated again
 - Units with dimension checks, and a unit of your choice for each result (`v_0 = km/h`)
 - Plots of functions, vectors, and points, with units and logarithmic axes, and of arrows for complex numbers and forces (`0 -> Z_R -> Z`)
 - Text regions in a subset of Markdown, with inline math

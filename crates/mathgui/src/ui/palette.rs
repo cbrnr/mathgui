@@ -8,7 +8,7 @@
 //! a group's labels share one baseline, the group's ink centered up and down.
 
 use eframe::egui::{self, Rect, RichText, Sense, StrokeKind, Ui, pos2, vec2};
-use mathgui_core::commands::{ANGLE, EACH_TIMES, RANGE, TRANSPOSE};
+use mathgui_core::commands::{ANGLE, EACH_TIMES, INTEGRAL, RANGE, TRANSPOSE};
 use mathgui_core::rows::{Node, Row};
 use mathgui_core::typeset::DEFINE;
 use mathgui_layout::{Formula, Item, MathFont, layout};
@@ -156,6 +156,23 @@ fn structures() -> Vec<Entry> {
             "product( for k in 1..)",
             14,
             "Product (product(k for k in 1..n))",
+        ),
+        entry(
+            vec![Node::Char(INTEGRAL)],
+            "∫",
+            "integral( for x in 0..1)",
+            15,
+            "Integral (integral(x^2 for x in 0..1))",
+        ),
+        entry(
+            vec![Node::Frac {
+                num: Row::chars("d"),
+                den: Row::chars("dx"),
+            }],
+            "∂",
+            "derivative(, x)",
+            4,
+            "Derivative (derivative(f(x), x))",
         ),
         entry(vec![Node::Char(DEFINE)], ":", " := ", 0, "Define"),
         entry(vec![Node::Char('=')], "=", " =", 0, "Evaluate"),

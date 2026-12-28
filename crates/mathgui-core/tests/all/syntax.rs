@@ -2,7 +2,8 @@
 //! don't parse.
 
 use mathgui_core::ast::{
-    Big, Case, Comparison, Condition, Expr, Form, Index, Loop, Op, Statement, Unit,
+    Big, Case, Comparison, Condition, Expr, Form, Index, Loop, MAX_ORDER, Op, Over, Span,
+    Statement, Unit, Variable,
 };
 use mathgui_core::parse::{parse, parse_expr, parse_unit};
 use mathgui_core::units::is_angle;
@@ -598,6 +599,26 @@ pub fn exprs() -> impl Strategy<Value = Expr> {
                 .prop_map(|(big, term, name, values)| {
                     let name = name.into();
                     Expr::Big(big, Box::new(term), Box::new(Loop { name, values }))
+                }),
+            (
+                prop::sample::select(Over::ALL.to_vec()),
+                inner.clone(),
+                prop::sample::select(vec!["t", "x", "v_0"]),
+                inner.clone(),
+                inner.clone(),
+            )
+                .prop_map(|(over, of, name, from, to)| {
+                    let name = name.into();
+                    Expr::Over(over, Box::new(of), Box::new(Span { name, from, to }))
+                }),
+            (
+                inner.clone(),
+                prop::sample::select(vec!["t", "x", "v_0"]),
+                1..=MAX_ORDER,
+            )
+                .prop_map(|(of, name, order)| {
+                    let name = name.into();
+                    Expr::Derivative(Box::new(of), Variable { name, order })
                 }),
             (
                 inner.clone(),

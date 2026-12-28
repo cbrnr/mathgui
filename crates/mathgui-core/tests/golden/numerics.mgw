@@ -1,0 +1,33 @@
+# mathgui 1
+@math 72,72
+integral(x^2 for x in 0..3) =
+@math 72,96
+integral(1/x for x in 0..1) =
+@math 72,120
+integral(x for x) =
+@math 72,144
+a(t) := {2 m/s^2 if t < 1 s; 0 m/s^2 if t < 3 s; -2 m/s^2 if t < 4 s; 0 m/s^2 otherwise}
+@math 72,168
+v(t) := integral(a(t) for t in 0..t)
+@math 72,192
+v(2 s) = km/h
+@math 72,216
+v(4 s) =
+@math 72,240
+integral(v(t) for t in 0..4 s) =
+@math 72,264
+s(t) := 1/2*(9.81 m/s^2)*t^2
+@math 72,288
+t := 2 s
+@math 72,312
+derivative(s(t), t) =
+@math 72,336
+derivative(s(t), t, 2) =
+@math 72,360
+derivative(abs(t - 2 s), t) =
+@math 72,384
+root(cos(x) - x for x in 0..1) =
+@math 72,408
+root(s(t) - 10 m for t in 0 s..5 s) = ms
+@math 72,432
+root(x^2 + 1 for x in 0..1) =

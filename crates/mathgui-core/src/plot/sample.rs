@@ -10,7 +10,7 @@ use super::axis::{Name, Scale};
 use super::{Axis, Line, Plot};
 use crate::ast::{Expr, Graph, Point, Shape, Unit};
 use crate::builtins::unit_text;
-use crate::eval::{EvalError, ROUNDING, Scope};
+use crate::eval::{EvalError, Scope, Shared, real};
 use crate::parse::{parse_expr, parse_graph, parse_unit};
 use crate::units::{self, Dim};
 use crate::value::{Scalar, Value, format};
@@ -109,30 +109,6 @@ impl Extent {
         Extent {
             from: self.from.min(other.from),
             to: self.to.max(other.to),
-        }
-    }
-}
-
-/// The dimension that the values on an axis share; none yet while they are plain zeros.
-#[derive(Clone, Copy, Debug, Default)]
-struct Shared(Option<Dim>);
-
-impl Shared {
-    /// Whether `value` has it too, or gives it.
-    fn takes(&mut self, value: Scalar) -> Result<(), EvalError> {
-        if value.is_plain_zero() {
-            return Ok(());
-        }
-        match self.0 {
-            Some(dim) if dim != value.dim => Err(EvalError::Other(format!(
-                "its values are in {} here and in {} there",
-                unit_text(dim),
-                unit_text(value.dim)
-            ))),
-            _ => {
-                self.0 = Some(value.dim);
-                Ok(())
-            }
         }
     }
 }
@@ -389,12 +365,6 @@ fn names(drawn: &[&Trace], complex: bool) -> [Option<Name>; 2] {
     [x.map(|name| Name::Formula(name.to_owned())), y]
 }
 
-/// The real number `value` is but for rounding, if it is one.
-fn real(value: Scalar) -> Option<f64> {
-    let number = value.number;
-    (number.im.abs() <= ROUNDING * number.norm()).then_some(number.re)
-}
-
 fn quantity(number: f64, dim: Dim) -> Scalar {
     Scalar {
         number: number.into(),
@@ -477,31 +447,7 @@ fn found(scope: &Scope, graph: &Graph, page: &Page) -> Result<Found, EvalError> 
 
 /// The ends of a continuous range and their dimension.
 fn ends(scope: &Scope, from: &Expr, to: &Expr, log: bool) -> Result<(f64, f64, Dim), EvalError> {
-    let end = |end: &Expr| {
-        let value = scope.value(end, &[])?;
-        let scalar = match value {
-            Value::Scalar(scalar) => scalar,
-            value => {
-                return Err(other(format!(
-                    "a range goes from one number to another, not {}",
-                    value.describe()
-                )));
-            }
-        };
-        match real(scalar) {
-            Some(number) => Ok((number, scalar)),
-            None => Err(other("a range goes through real numbers")),
-        }
-    };
-    let ((from, first), (to, last)) = (end(from)?, end(to)?);
-    let mut dim = Shared::default();
-    if dim.takes(first).and(dim.takes(last)).is_err() {
-        return Err(other(format!(
-            "a range can't go from {} to {}",
-            unit_text(first.dim),
-            unit_text(last.dim)
-        )));
-    }
+    let (from, to, dim) = scope.ends(from, to)?;
     if from >= to {
         return Err(other("the range is empty: it ends before it begins"));
     }
@@ -510,7 +456,7 @@ fn ends(scope: &Scope, from: &Expr, to: &Expr, log: bool) -> Result<(f64, f64, D
             "the x axis is logarithmic, so the range has to begin above 0",
         ));
     }
-    Ok((from, to, dim.0.unwrap_or(Dim::NONE)))
+    Ok((from, to, dim))
 }
 
 /// The points a formula gives: what they have in common, and why it gives nothing where it does.
@@ -542,14 +488,12 @@ impl<'a> Values<'a> {
     ) -> Result<Option<[f64; 2]>, EvalError> {
         let point = match point {
             Ok(point) => point,
-            // A value may be missing here and there, but not a definition.
-            Err(error @ (EvalError::Undefined(_) | EvalError::DefinedBelow { .. })) => {
-                return Err(error);
-            }
-            Err(error) => {
+            Err(error @ EvalError::Other(_)) => {
                 self.error.get_or_insert(error);
                 return Ok(None);
             }
+            // A value may be missing here and there, but not a definition.
+            Err(error) => return Err(error),
         };
         let (Some(x), Some(y)) = (real(point[0]), real(point[1])) else {
             self.complex = true;

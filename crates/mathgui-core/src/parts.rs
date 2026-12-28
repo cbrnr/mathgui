@@ -186,6 +186,8 @@ fn tokens(row: &Row, condition: bool) -> Vec<Token> {
             | Node::Sqrt(_)
             | Node::Matrix(_)
             | Node::Big { .. }
+            | Node::Integral { .. }
+            | Node::Derivative { .. }
             | Node::Cases(_) => {
                 i = scripts(i + 1);
             }
@@ -802,7 +804,11 @@ pub(crate) fn dotted_sign(c: Option<&char>) -> Option<char> {
 pub(crate) fn takes_index(node: &Node) -> bool {
     match node {
         Node::Char(c) => word(*c) || *c == TRANSPOSE,
-        Node::Sup(_) | Node::Cases(_) | Node::Big { .. } => false,
+        Node::Sup(_)
+        | Node::Cases(_)
+        | Node::Big { .. }
+        | Node::Integral { .. }
+        | Node::Derivative { .. } => false,
         _ => true,
     }
 }

@@ -6,10 +6,13 @@
 //! upright), the units with powers below 0 under a fraction bar. Parentheses go only where
 //! the tree needs them, fewer than in text mode, as a fraction and a superscript already
 //! group their parts. A matrix has its elements in rows and columns, `.*` is ⊙, `./` is ⊘,
-//! and `transpose(A)` a raised T after `A`. The imaginary unit after a number is `i` or `j`, as
+//! and `transpose(A)` a raised T after `A`. An integral has its sign, its limits and a `dt`, and
+//! a derivative a `d/dt` before what it is of. The imaginary unit after a number is `i` or `j`, as
 //! [`ImaginaryUnit`] says: text mode reads both, so the tree's text reads back either way.
 
-use crate::ast::{Condition, Expr, Form, Graph, Index, Loop, Op, Point, Shape, Statement, Unit};
+use crate::ast::{
+    Condition, Expr, Form, Graph, Index, Loop, Op, Over, Point, Shape, Statement, Unit,
+};
 use crate::commands::{ANGLE, ARROW, EACH_OVER, EACH_TIMES, ELEMENT_OF, RANGE, TRANSPOSE};
 use crate::parse::{parse, parse_expr, parse_graph, parse_unit};
 use crate::print::{condition_tightness, polar_quantity, takes_index};
@@ -308,14 +311,15 @@ fn tightness(expr: &Expr) -> u8 {
         Expr::Binary(Op::Add | Op::Sub, ..) => SUM,
         Expr::Binary(Op::Mul | Op::EachMul | Op::EachDiv, ..) => PRODUCT,
         // It goes on to the end of the product after its sign.
-        Expr::Neg(_) | Expr::Big(..) => NEG,
+        Expr::Neg(_) | Expr::Big(..) | Expr::Derivative(..) => NEG,
         Expr::Binary(Op::Polar, ..) => POLAR,
         Expr::Quantity(number, unit) if polar_quantity(number, unit) => POLAR,
         Expr::Quantity(..) => QUANTITY,
         Expr::Number(value) | Expr::Imaginary(value) if shown_number(*value).contains('e') => {
             QUANTITY
         }
-        Expr::Binary(Op::Pow | Op::EachPow, ..) => POWER,
+        // A power after its `dx` would seem to be that of `x`.
+        Expr::Binary(Op::Pow | Op::EachPow, ..) | Expr::Over(Over::Integral, ..) => POWER,
         Expr::Binary(Op::Div, ..)
         | Expr::Number(_)
         | Expr::Imaginary(_)
@@ -324,6 +328,7 @@ fn tightness(expr: &Expr) -> u8 {
         | Expr::CallEach(..)
         | Expr::Matrix(_)
         | Expr::Loops(..)
+        | Expr::Over(Over::Root, ..)
         | Expr::Index(..) => ATOM,
     }
 }
@@ -338,11 +343,7 @@ fn push_expr(out: &mut Vec<Node>, expr: &Expr, imaginary: ImaginaryUnit) {
         Expr::Name(name) => push_name(out, name),
         Expr::Neg(operand) => {
             out.push(Node::Char('-'));
-            let min = if matches!(**operand, Expr::Big(..)) {
-                NEG
-            } else {
-                POLAR
-            };
+            let min = if is_open(operand) { NEG } else { POLAR };
             push_operand(out, operand, min, false, imaginary);
         }
         Expr::Binary(Op::Div, num, den) => out.push(Node::Frac {
@@ -473,6 +474,45 @@ fn push_expr(out: &mut Vec<Node>, expr: &Expr, imaginary: ImaginaryUnit) {
                 of: Row::new(of),
             });
         }
+        Expr::Over(Over::Integral, of, span) => {
+            let end = |end: &Expr| {
+                let mut row = Vec::new();
+                push_operand(&mut row, end, SUM, true, imaginary);
+                Row::new(row)
+            };
+            let mut by = Vec::new();
+            push_name(&mut by, &span.name);
+            out.push(Node::Integral {
+                from: end(&span.from),
+                to: end(&span.to),
+                of: self::expr(of, imaginary),
+                by: Row::new(by),
+            });
+        }
+        Expr::Over(over, of, span) => {
+            let mut inner = self::expr(of, imaginary).nodes;
+            let range = Expr::Range(Box::new(span.from.clone()), Box::new(span.to.clone()), None);
+            let each = Loop {
+                name: span.name.clone(),
+                values: range,
+            };
+            push_loop(&mut inner, &each, imaginary);
+            push_name(out, over.name());
+            out.push(Node::Paren(Row::new(inner)));
+        }
+        Expr::Derivative(expr, variable) => {
+            let mut by = Vec::new();
+            push_name(&mut by, &variable.name);
+            if variable.order > 1 {
+                by.push(Node::Sup(Row::chars(&variable.order.to_string())));
+            }
+            let mut of = Vec::new();
+            push_operand(&mut of, expr, PRODUCT, false, imaginary);
+            out.push(Node::Derivative {
+                by: Row::new(by),
+                of: Row::new(of),
+            });
+        }
         Expr::Range(from, to, step) => {
             push_operand(out, from, SUM, true, imaginary);
             out.push(Node::Char(RANGE));
@@ -526,7 +566,7 @@ fn is_transpose(expr: &Expr) -> bool {
 
 /// `value` before an index or the sign of the transpose, in parentheses if it needs them.
 fn push_indexed(out: &mut Vec<Node>, value: &Expr, imaginary: ImaginaryUnit) {
-    if takes_index(value) && !matches!(value, Expr::Big(..)) {
+    if takes_index(value) && !is_open(value) && !matches!(value, Expr::Over(Over::Integral, ..)) {
         push_expr(out, value, imaginary);
     } else {
         out.push(Node::Paren(self::expr(value, imaginary)));
@@ -605,11 +645,17 @@ fn ends_with_quantity(expr: &Expr) -> bool {
     }
 }
 
-/// Whether `expr`, typeset where it needs no parentheses, ends with a sum or a product with a
-/// big sign, which would take in a factor after it.
+/// Whether `expr` typeset goes as far as the product after its sign: a sum or product with a
+/// big sign, or a derivative.
+fn is_open(expr: &Expr) -> bool {
+    matches!(expr, Expr::Big(..) | Expr::Derivative(..))
+}
+
+/// Whether `expr`, typeset where it needs no parentheses, ends with a sum, a product with a
+/// big sign or a derivative, which would take in a factor after it.
 fn ends_with_big(expr: &Expr) -> bool {
     match expr {
-        Expr::Big(..) => true,
+        Expr::Big(..) | Expr::Derivative(..) => true,
         Expr::Neg(inner) | Expr::Binary(Op::Mul | Op::EachMul | Op::EachDiv, _, inner) => {
             ends_with_big(inner)
         }

@@ -16,7 +16,7 @@ use std::f64::consts::{E, PI};
 
 use num_complex::Complex64;
 
-use crate::ast::Big;
+use crate::ast::{Big, DERIVATIVE, Over};
 use crate::eval::join_elements;
 use crate::matrix::{Matrix, sum_of_products};
 use crate::units::{Dim, default_unit};
@@ -24,7 +24,13 @@ use crate::value::{Scalar, Value, format};
 
 /// Whether `name` is predefined, a constant or a function, and so can't be defined.
 pub fn reserved(name: &str) -> bool {
-    constant(name).is_some() || function(name).is_some()
+    constant(name).is_some() || is_function(name)
+}
+
+/// Whether `name` is a predefined function, one that takes no values but an expression
+/// (`integral`) among them.
+pub fn is_function(name: &str) -> bool {
+    function(name).is_some() || Over::named(name).is_some() || name == DERIVATIVE
 }
 
 /// The value of the constant `name`: `π` and `e`. The imaginary unit is no name, but

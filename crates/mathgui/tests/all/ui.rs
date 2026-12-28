@@ -1392,6 +1392,85 @@ fn the_palette_makes_a_loop_over_a_range() {
 }
 
 #[test]
+fn the_palette_makes_integrals_and_derivatives() {
+    let integral = "Integral (integral(x^2 for x in 0..1))";
+    let derivative = "Derivative (derivative(f(x), x))";
+    for mode in [FormulaMode::Text, FormulaMode::Graphical] {
+        let mut harness = window_with_palette(mode);
+        click_page(&mut harness, pos2(72.0, 72.0));
+        click_button(&mut harness, integral);
+        if mode == FormulaMode::Text {
+            // Between the parentheses, then at the end of the range.
+            type_text(&mut harness, "3*x^2");
+            for _ in 0.." for x in 0..1".len() {
+                press(&mut harness, Key::ArrowRight);
+            }
+            press(&mut harness, Key::Backspace);
+            type_text(&mut harness, "2");
+        } else {
+            // The lower limit, the upper one, what is integrated, its variable.
+            for text in ["0", "2", "3*x^2", "x"] {
+                type_text(&mut harness, text);
+                if text.contains('^') {
+                    // Out of the exponent.
+                    press(&mut harness, Key::ArrowRight);
+                }
+                press(&mut harness, Key::ArrowRight);
+            }
+        }
+        press(&mut harness, Key::Escape);
+        click_page(&mut harness, pos2(72.0, 144.0));
+        type_text(&mut harness, "x := 3");
+        press(&mut harness, Key::Escape);
+        click_page(&mut harness, pos2(72.0, 192.0));
+        click_button(&mut harness, derivative);
+        if mode == FormulaMode::Text {
+            type_text(&mut harness, "x^2");
+            press(&mut harness, Key::End);
+        } else {
+            type_text(&mut harness, "x");
+            press(&mut harness, Key::ArrowRight);
+            type_text(&mut harness, "x^2");
+        }
+        click_button(&mut harness, "Evaluate");
+        press(&mut harness, Key::Escape);
+        calculate(&mut harness);
+        let texts: Vec<_> = regions(&harness);
+        assert_eq!(
+            texts,
+            [
+                math(72.0, 72.0, "integral(3*x^2 for x in 0..2)"),
+                math(72.0, 144.0, "x := 3"),
+                math(72.0, 192.0, "derivative(x^2, x) ="),
+            ],
+            "{mode:?}"
+        );
+        assert_eq!(harness.state().sheet().shown(2), Shown::Value("6".into()));
+    }
+}
+
+#[test]
+fn a_change_does_not_wait_for_a_long_calculation() {
+    // Minutes of work, without a cancellation.
+    let slow = "sum(sum(sin(j*k) for j in 1..20000) for k in 1..20000) =";
+    let mut harness = window();
+    click_page(&mut harness, pos2(72.0, 72.0));
+    type_text(&mut harness, slow);
+    press(&mut harness, Key::Escape);
+    harness.run_steps(3);
+    assert!(!harness.state().sheet().calculated());
+    assert_eq!(harness.state().sheet().shown(0), Shown::Nothing);
+    click_page(&mut harness, pos2(72.0, 72.0));
+    press_command(&mut harness, command(), Key::A);
+    type_text(&mut harness, "1 + 1 =");
+    press(&mut harness, Key::Escape);
+    let start = std::time::Instant::now();
+    calculate(&mut harness);
+    assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
+    assert_eq!(harness.state().sheet().shown(0), Shown::Value("2".into()));
+}
+
+#[test]
 fn the_palette_makes_a_sum() {
     let name = "Sum (sum(k^2 for k in 1..n))";
     for mode in [FormulaMode::Text, FormulaMode::Graphical] {

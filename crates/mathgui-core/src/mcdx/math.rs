@@ -5,7 +5,10 @@ use std::collections::{HashMap, HashSet};
 use roxmltree::{Document, Node};
 
 use super::package::{child, elements};
-use crate::ast::{Big, Case, Comparison, Condition, Expr, Form, Index, Loop, Op, Statement, Unit};
+use crate::ast::{
+    Big, Case, Comparison, Condition, Expr, Form, Index, Loop, MAX_ORDER, Op, Over, Span,
+    Statement, Unit, Variable,
+};
 use crate::builtins;
 use crate::parse::{is_word, parse};
 use crate::units;
@@ -641,8 +644,8 @@ impl Translator {
             }
             "summation" => self.big(Big::Sum, &args),
             "product" => self.big(Big::Product, &args),
-            "integral" => problem("an integral (not yet in MathGUI)"),
-            "derivative" => problem("a derivative (not yet in MathGUI)"),
+            "integral" => self.integral(&args),
+            "derivative" => self.derivative(&args),
             other => problem(format!("an operator MathGUI doesn't have ({other})")),
         }
     }
@@ -653,18 +656,80 @@ impl Translator {
         let [lambda, lower, upper] = args else {
             return problem(WHY);
         };
-        let children: Vec<_> = elements(*lambda).collect();
-        let [variables, body] = two(&children)?;
-        let name = self.name(first(variables)?);
+        let (name, body) = self.lambda(*lambda)?;
         let lower = first(*lower).and_then(|n| self.expr(n))?;
         let upper = first(*upper).and_then(|n| self.expr(n))?;
-        let body = self.single(std::slice::from_ref(&name), |t| t.expr(body))?;
         let values = Expr::Range(Box::new(lower), Box::new(upper), None);
         Ok(Expr::Big(
             big,
             Box::new(body),
             Box::new(Loop { name, values }),
         ))
+    }
+
+    /// The variable of a `lambda`, and what it gives.
+    fn lambda(&mut self, lambda: Node<'_, '_>) -> Result<(String, Expr), Problem> {
+        let children: Vec<_> = elements(lambda).collect();
+        let [variables, body] = two(&children)?;
+        let name = self.name(first(variables)?);
+        let body = self.single(std::slice::from_ref(&name), |t| t.expr(body))?;
+        Ok((name, body))
+    }
+
+    /// An integral from its lower to its upper limit.
+    fn integral(&mut self, args: &[Node<'_, '_>]) -> Result<Expr, Problem> {
+        let [lambda, lower, upper] = args else {
+            return problem("an integral without limits");
+        };
+        let (name, of) = self.lambda(*lambda)?;
+        let from = first(*lower).and_then(|n| self.expr(n))?;
+        let to = first(*upper).and_then(|n| self.expr(n))?;
+        let span = Span { name, from, to };
+        Ok(Expr::Over(Over::Integral, Box::new(of), Box::new(span)))
+    }
+
+    /// A derivative, at the value its variable has.
+    fn derivative(&mut self, args: &[Node<'_, '_>]) -> Result<Expr, Problem> {
+        let (lambda, degree) = match args {
+            [lambda] => (*lambda, None),
+            [lambda, degree] => (*lambda, Some(*degree)),
+            _ => return problem("a derivative MathGUI can't read"),
+        };
+        let (name, of) = self.lambda(lambda)?;
+        // The degree is a number, perhaps in an element of its own, or an empty placeholder.
+        let degree = degree.map(|d| match tag(d) {
+            "degree" => first(d).unwrap_or(d),
+            _ => d,
+        });
+        let order = match degree.filter(|d| !matches!(tag(*d), "placeholder" | "degree")) {
+            None => 1,
+            Some(degree) => match self.expr(degree)? {
+                Expr::Number(n) if n.fract() == 0.0 && (1.0..=MAX_ORDER.into()).contains(&n) => {
+                    n as u32
+                }
+                _ => {
+                    return problem(format!(
+                        "a derivative of an order that isn't from 1 to {MAX_ORDER}"
+                    ));
+                }
+            },
+        };
+        Ok(Expr::Derivative(Box::new(of), Variable { name, order }))
+    }
+
+    /// `root(f(x), x, a, b)`, the root of an expression between two numbers.
+    fn root(&mut self, args: &[Node<'_, '_>]) -> Result<Expr, Problem> {
+        let [of, variable, from, to] = args else {
+            return problem("a root without the numbers it lies between");
+        };
+        if tag(*variable) != "id" {
+            return problem("a root of something else than a variable");
+        }
+        let name = self.name(*variable);
+        let (from, to) = (self.expr(*from)?, self.expr(*to)?);
+        let of = self.single(std::slice::from_ref(&name), |t| t.expr(*of))?;
+        let span = Span { name, from, to };
+        Ok(Expr::Over(Over::Root, Box::new(of), Box::new(span)))
     }
 
     fn call(&mut self, function: Node<'_, '_>, args: &[Node<'_, '_>]) -> Result<Expr, Problem> {
@@ -687,14 +752,17 @@ impl Translator {
                 _ => problem(format!("the keyword {base}")),
             };
         }
-        let values = args
-            .iter()
-            .map(|a| self.expr(*a))
-            .collect::<Result<Vec<_>, _>>()?;
         let known = self
             .names
             .get(&(base.clone(), subscript.clone()))
             .is_some_and(|name| self.defined.contains(name));
+        if base == Over::Root.name() && subscript.is_empty() && !known {
+            return self.root(&args);
+        }
+        let values = args
+            .iter()
+            .map(|a| self.expr(*a))
+            .collect::<Result<Vec<_>, _>>()?;
         let each = values.iter().any(|v| self.spread(v));
         let (name, mut values, numbers) = match builtins::function(&base) {
             Some(builtin) if !known && subscript.is_empty() => {

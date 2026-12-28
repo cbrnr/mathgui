@@ -356,8 +356,29 @@ max([t*(5 - t) for t in 0..5 step 0.1]) =
 sum(k^2 for k in 1..10) =
 @math 616,4168
 product(k for k in 1..5) =
+@text 72,4256
+## 15  Integrals, derivatives, and roots
+@text 72,4288
+`integral(x^2 for x in 0..1)` is typeset with $∫$,
+and `derivative(s(t), t)` as a fraction of d's, at
+the value $t$ has. Both are in the palette, too.
+
+`root(cos(x) - x for x in 0..1)` is the first $x$ in
+the range where the expression is 0.
+@math 456,4256
+v(t) := 3 m/s*(1 - exp(-t/(2 s)))
+@math 456,4296
+s(t) := integral(v(τ) for τ in 0 s..t)
+@math 456,4336
+s(5 s) =
+@math 616,4336
+t := 5 s
+@math 456,4376
+derivative(v(t), t) =
+@math 456,4408
+root(s(t) - 5 m for t in 0 s..10 s) =
 @text 72,4560
-## 15  Plots
+## 16  Plots
 @text 72,4592
 Insert → Plot puts one at the caret. Double-click
 a plot to edit it; its formulas are listed below it:

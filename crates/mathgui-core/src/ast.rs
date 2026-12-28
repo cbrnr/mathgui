@@ -47,6 +47,12 @@ pub enum Expr {
     /// `sum(k^2 for k in 1..n)`, `product(…)`: what the expression gives for each value its
     /// loop goes through, added up or multiplied.
     Big(Big, Box<Expr>, Box<Loop>),
+    /// `integral(t^2 for t in 0..10 s)`, `root(cos(x) - x for x in 0..1)`: what is found of the
+    /// expression over all the numbers from one end to the other.
+    Over(Over, Box<Expr>, Box<Span>),
+    /// `derivative(s(t), t)`, `derivative(s(t), t, 2)`: how fast the expression changes with
+    /// a variable, at the value that one has.
+    Derivative(Box<Expr>, Variable),
     /// `0..10 step 0.1`: a column of numbers from the first up to the second, 1 apart or as
     /// far as the third says.
     Range(Box<Expr>, Box<Expr>, Option<Box<Expr>>),
@@ -102,6 +108,52 @@ impl Big {
     }
 }
 
+/// What is found of an expression over a continuous range.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Over {
+    Integral,
+    /// Where it is 0, the place nearest to the range's start.
+    Root,
+}
+
+impl Over {
+    pub const ALL: [Over; 2] = [Over::Integral, Over::Root];
+
+    /// The function that text mode writes.
+    pub fn name(self) -> &'static str {
+        match self {
+            Over::Integral => "integral",
+            Over::Root => "root",
+        }
+    }
+
+    /// The one that the function `name` writes.
+    pub fn named(name: &str) -> Option<Over> {
+        Over::ALL.into_iter().find(|over| over.name() == name)
+    }
+}
+
+/// The function that text mode writes for [`Expr::Derivative`].
+pub const DERIVATIVE: &str = "derivative";
+
+/// The highest order of a derivative: further ones have too few right digits.
+pub const MAX_ORDER: u32 = 4;
+
+/// All the numbers a variable goes through: `for t in 0..10 s`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Span {
+    pub name: String,
+    pub from: Expr,
+    pub to: Expr,
+}
+
+/// What a derivative is with respect to, and its order, from 1 to [`MAX_ORDER`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Variable {
+    pub name: String,
+    pub order: u32,
+}
+
 /// Which elements, rows or columns an index takes.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Index {
@@ -116,6 +168,14 @@ pub enum Index {
 pub struct Loop {
     pub name: String,
     pub values: Expr,
+}
+
+impl Loop {
+    /// Hands `take` every name in it, as [`Expr::names`] does.
+    pub fn names(&self, take: &mut impl FnMut(&str)) {
+        take(&self.name);
+        self.values.names(take);
+    }
 }
 
 /// A case of a piecewise definition: `0 if x < 0`.
@@ -134,6 +194,23 @@ pub enum Condition {
     Not(Box<Condition>),
     And(Box<Condition>, Box<Condition>),
     Or(Box<Condition>, Box<Condition>),
+}
+
+impl Condition {
+    /// Hands `take` every name in it, as [`Expr::names`] does.
+    pub fn names(&self, take: &mut impl FnMut(&str)) {
+        match self {
+            Condition::Compare(first, rest) => {
+                first.names(take);
+                rest.iter().for_each(|(_, value)| value.names(take));
+            }
+            Condition::Not(inner) => inner.names(take),
+            Condition::And(left, right) | Condition::Or(left, right) => {
+                left.names(take);
+                right.names(take);
+            }
+        }
+    }
 }
 
 /// How two values compare.
@@ -162,6 +239,68 @@ impl Comparison {
 }
 
 impl Expr {
+    /// Hands `take` every name in it, those of functions and of its own variables too, some
+    /// perhaps more than once.
+    pub fn names(&self, take: &mut impl FnMut(&str)) {
+        let mut all = |exprs: &[Expr]| exprs.iter().for_each(|e| e.names(take));
+        match self {
+            Expr::Number(_) | Expr::Imaginary(_) => {}
+            Expr::Name(name) => take(name),
+            Expr::Neg(inner) | Expr::Quantity(inner, _) => inner.names(take),
+            Expr::Binary(_, left, right) => {
+                left.names(take);
+                right.names(take);
+            }
+            Expr::Call(name, args) | Expr::CallEach(name, args) => {
+                all(args);
+                take(name);
+            }
+            Expr::Matrix(rows) => rows.iter().for_each(|row| all(row)),
+            Expr::Loops(element, loops) => {
+                element.names(take);
+                loops.iter().for_each(|each| each.names(take));
+            }
+            Expr::Big(_, term, each) => {
+                term.names(take);
+                each.names(take);
+            }
+            Expr::Over(_, of, span) => {
+                of.names(take);
+                take(&span.name);
+                span.from.names(take);
+                span.to.names(take);
+            }
+            Expr::Derivative(of, by) => {
+                of.names(take);
+                take(&by.name);
+            }
+            Expr::Range(from, to, step) => {
+                from.names(take);
+                to.names(take);
+                if let Some(step) = step {
+                    step.names(take);
+                }
+            }
+            Expr::Index(value, indexes) => {
+                value.names(take);
+                for index in indexes {
+                    if let Index::At(index) = index {
+                        index.names(take);
+                    }
+                }
+            }
+            Expr::Piecewise { cases, otherwise } => {
+                for case in cases {
+                    case.value.names(take);
+                    case.condition.names(take);
+                }
+                if let Some(value) = otherwise {
+                    value.names(take);
+                }
+            }
+        }
+    }
+
     pub fn name(name: &str) -> Expr {
         Expr::Name(name.to_owned())
     }
@@ -236,6 +375,34 @@ pub enum Point {
     Pair(Expr, Expr),
 }
 
+impl Graph {
+    /// Hands `take` every name in it, as [`Expr::names`] does.
+    pub fn names(&self, take: &mut impl FnMut(&str)) {
+        let mut pair = |x: &Expr, y: &Expr| {
+            x.names(take);
+            y.names(take);
+        };
+        match &self.shape {
+            Shape::Value(value) => value.names(take),
+            Shape::Pair(x, y) => pair(x, y),
+            Shape::Arrows(points) => {
+                for point in points {
+                    match point {
+                        Point::At(value) => value.names(take),
+                        Point::Pair(x, y) => {
+                            x.names(take);
+                            y.names(take);
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(each) = &self.each {
+            each.names(take);
+        }
+    }
+}
+
 /// How a value is shown: what follows the `=`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Form {
@@ -278,6 +445,14 @@ pub enum Statement {
 }
 
 impl Statement {
+    /// The expression it defines something as, or shows.
+    pub fn expr(&self) -> &Expr {
+        match self {
+            Statement::Define { body, .. } => body,
+            Statement::Evaluate(expr, _) | Statement::Expr(expr) => expr,
+        }
+    }
+
     /// How the statement shows its value, if it does: in `km/h` for `v = km/h`.
     pub fn form(&self) -> Option<&Form> {
         match self {

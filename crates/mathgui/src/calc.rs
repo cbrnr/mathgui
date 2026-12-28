@@ -1,22 +1,48 @@
 //! Evaluation on a worker thread, so the window never waits for it: each change of the
-//! worksheet sends it a copy, and its results come back when they are ready. A copy that
-//! arrives while it is busy waits; only the newest of those waiting is evaluated.
+//! worksheet sends it a copy, and its results come back when they are ready. Only the newest copy
+//! counts: a new one cancels the evaluation of the one before. What a change doesn't affect isn't
+//! computed again ([`Evaluator`]).
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use eframe::egui;
+use mathgui_core::evaluator::Evaluator;
 use mathgui_core::worksheet::{self, Worksheet};
+
+/// A worksheet to evaluate.
+struct Request {
+    generation: u64,
+    worksheet: Worksheet,
+    /// Set once its results don't count anymore.
+    canceled: Arc<AtomicBool>,
+}
+
+impl Request {
+    /// Its results, but for a canceled one.
+    fn answer(self, evaluator: &mut Evaluator) -> Option<Results> {
+        let results = evaluator.evaluate(&self.worksheet, &self.canceled)?;
+        Some(Results {
+            generation: self.generation,
+            worksheet: self.worksheet,
+            results,
+        })
+    }
+}
 
 /// The worker and the newest results it sent.
 pub struct Calculator {
-    requests: Sender<(u64, Worksheet)>,
+    requests: Sender<Request>,
     results: Receiver<Results>,
     /// The number of the last worksheet sent.
     requested: u64,
+    /// Cancels the evaluation of that one.
+    cancel: Arc<AtomicBool>,
     latest: Option<Results>,
-    /// Whether worksheets are evaluated at once, on the window's thread, as there is no
-    /// worker (the system gave no thread).
-    inline: bool,
+    /// What evaluates worksheets at once, on the window's thread, where there is no worker (the
+    /// system gave no thread).
+    inline: Option<Evaluator>,
 }
 
 /// What evaluating one worksheet gave.
@@ -32,22 +58,17 @@ pub struct Results {
 impl Calculator {
     /// Starts the worker, which wakes `ctx` with each result. It ends with the calculator.
     pub fn new(ctx: &egui::Context) -> Calculator {
-        let (requests, inbox) = mpsc::channel::<(u64, Worksheet)>();
+        let (requests, inbox) = mpsc::channel::<Request>();
         let (outbox, results) = mpsc::channel();
         let ctx = ctx.clone();
         let spawned = std::thread::Builder::new()
             .name("mathgui calculator".into())
             .spawn(move || {
-                while let Ok(mut request) = inbox.recv() {
-                    // Only the newest waiting worksheet is worth evaluating.
-                    while let Ok(newer) = inbox.try_recv() {
-                        request = newer;
-                    }
-                    let (generation, worksheet) = request;
-                    let results = Results {
-                        generation,
-                        results: worksheet.evaluate(),
-                        worksheet,
+                let mut evaluator = Evaluator::default();
+                while let Ok(request) = inbox.recv() {
+                    // All but the newest are canceled.
+                    let Some(results) = request.answer(&mut evaluator) else {
+                        continue;
                     };
                     if outbox.send(results).is_err() {
                         break;
@@ -62,23 +83,27 @@ impl Calculator {
             requests,
             results,
             requested: 0,
+            cancel: Arc::default(),
             latest: None,
-            inline: spawned.is_err(),
+            inline: spawned.is_err().then(Evaluator::default),
         }
     }
 
-    /// Asks for `worksheet` to be evaluated.
+    /// Asks for `worksheet` to be evaluated, in place of the one before.
     pub fn request(&mut self, worksheet: Worksheet) {
         self.requested += 1;
-        if self.inline {
-            self.latest = Some(Results {
-                generation: self.requested,
-                results: worksheet.evaluate(),
-                worksheet,
-            });
+        self.cancel.store(true, Ordering::Relaxed);
+        self.cancel = Arc::default();
+        let request = Request {
+            generation: self.requested,
+            worksheet,
+            canceled: self.cancel.clone(),
+        };
+        if let Some(evaluator) = &mut self.inline {
+            self.latest = request.answer(evaluator);
         } else {
             // The worker ends only when the calculator is dropped.
-            let _ = self.requests.send((self.requested, worksheet));
+            let _ = self.requests.send(request);
         }
     }
 
@@ -100,5 +125,12 @@ impl Calculator {
         self.latest
             .as_ref()
             .is_some_and(|r| r.generation == self.requested)
+    }
+}
+
+impl Drop for Calculator {
+    /// Lets the worker end at once.
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
     }
 }

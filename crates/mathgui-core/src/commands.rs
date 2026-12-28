@@ -65,6 +65,12 @@ pub const ELEMENT_OF: char = '\u{2208}';
 /// `->` as one character: an arrow of a plot.
 pub const ARROW: char = '\u{2192}';
 
+/// The key that makes an integral in graphical mode.
+pub const INTEGRAL: char = '\u{222B}';
+
+/// The key that makes a derivative in graphical mode.
+pub const DERIVATIVE_KEY: char = '\u{2202}';
+
 /// `./` as one character: each element divided by the other's.
 pub const EACH_OVER: char = '\u{2298}';
 

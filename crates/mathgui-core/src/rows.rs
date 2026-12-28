@@ -10,7 +10,7 @@
 //! [`Row::linear`] writes a tree as text mode's syntax, which the parser reads: that is how
 //! graphical mode's formulas get their meaning, and how the file keeps them.
 
-use crate::ast::Big;
+use crate::ast::{Big, DERIVATIVE, Over};
 use crate::commands::ELEMENT_OF;
 use crate::typeset::DEFINE;
 
@@ -54,6 +54,21 @@ pub enum Node {
         /// What is added up or multiplied.
         of: Row,
     },
+    /// An integral, `integral(t^2 for t in 0..1)`.
+    Integral {
+        from: Row,
+        to: Row,
+        of: Row,
+        /// The variable after the `d`, which is drawn but no part of the row.
+        by: Row,
+    },
+    /// A derivative, `derivative(s(t), t)`.
+    Derivative {
+        /// The variable below the bar, after a `d` that is drawn but no part of the row, with
+        /// the derivative's order as a superscript, `t^2`, which is drawn above the bar too.
+        by: Row,
+        of: Row,
+    },
     /// The cases of a piecewise definition, one below the other after a brace. The `if`
     /// before a condition is drawn, but no part of its row.
     Cases(Vec<CaseRows>),
@@ -72,6 +87,9 @@ pub const OTHERWISE: &str = "otherwise";
 
 /// The words of loops and ranges: `[t^2 for t in 0..10 step 2]`.
 pub const LOOP_WORDS: [&str; 3] = ["for", "in", "step"];
+
+/// The functions of an expression whose `for` is in their parentheses.
+pub const LOOP_FUNCTIONS: [&str; 4] = ["sum", "product", "integral", "root"];
 
 /// The words that join conditions.
 pub const CONDITION_WORDS: [&str; 3] = ["and", "or", "not"];
@@ -233,11 +251,7 @@ impl Row {
                     above,
                     of,
                 } => {
-                    if text.ends_with(|c: char| c.is_alphanumeric() || c == '_') {
-                        text.push(' ');
-                    }
-                    text.push_str(big.name());
-                    text.push('(');
+                    start_call(text, big.name());
                     of.write_linear(text);
                     text.push_str(" for ");
                     let equals = below.nodes.iter().position(|n| *n == Node::Char('='));
@@ -257,6 +271,31 @@ impl Row {
                             above.write_linear(text);
                         }
                         _ => below.write_linear(text),
+                    }
+                    text.push(')');
+                }
+                Node::Integral { from, to, of, by } => {
+                    start_call(text, Over::Integral.name());
+                    of.write_linear(text);
+                    text.push_str(" for ");
+                    by.write_linear(text);
+                    text.push_str(" in ");
+                    from.write_linear(text);
+                    text.push_str("..");
+                    to.write_linear(text);
+                    text.push(')');
+                }
+                Node::Derivative { by, of } => {
+                    start_call(text, DERIVATIVE);
+                    of.write_linear(text);
+                    text.push_str(", ");
+                    match by.nodes.split_last() {
+                        Some((Node::Sup(order), name)) => {
+                            Row::new(name.to_vec()).write_linear(text);
+                            text.push_str(", ");
+                            order.write_linear(text);
+                        }
+                        _ => by.write_linear(text),
                     }
                     text.push(')');
                 }
@@ -290,6 +329,15 @@ impl Row {
     }
 }
 
+/// Writes `name` and its `(` after `text`, apart from a name before it.
+fn start_call(text: &mut String, name: &str) {
+    if text.ends_with(|c: char| c.is_alphanumeric() || c == '_') {
+        text.push(' ');
+    }
+    text.push_str(name);
+    text.push('(');
+}
+
 impl Node {
     /// How many rows the node holds.
     pub fn child_count(&self) -> usize {
@@ -300,6 +348,8 @@ impl Node {
             Node::Matrix(rows) => rows.iter().map(Vec::len).sum(),
             Node::Cases(cases) => 2 * cases.len(),
             Node::Big { above, .. } => 2 + usize::from(above.is_some()),
+            Node::Integral { .. } => 4,
+            Node::Derivative { .. } => 2,
         }
     }
 
@@ -313,9 +363,11 @@ impl Node {
         }
     }
 
-    /// Whether the node's row `index` is what a big sign adds up or multiplies.
+    /// Whether the node's row `index` is what a big sign adds up or multiplies, or what a
+    /// derivative is of: nothing marks its end.
     pub fn is_terms(&self, index: usize) -> bool {
-        matches!(self, Node::Big { .. }) && index + 1 == self.child_count()
+        matches!(self, Node::Big { .. } | Node::Derivative { .. })
+            && index + 1 == self.child_count()
     }
 
     /// The node's row `index`, in the order the caret visits them.
@@ -350,6 +402,10 @@ impl Node {
                 },
                 1,
             ) => Some(of),
+            (Node::Integral { from, .. }, 0) => Some(from),
+            (Node::Integral { to, .. }, 1) => Some(to),
+            (Node::Integral { of, .. }, 2) | (Node::Derivative { of, .. }, 1) => Some(of),
+            (Node::Integral { by, .. }, 3) | (Node::Derivative { by, .. }, 0) => Some(by),
             (Node::Matrix(rows), index) => rows.iter().flatten().nth(index),
             (Node::Cases(cases), index) => cases.get(index / 2).map(|case| match index % 2 {
                 0 => &case.value,
@@ -390,6 +446,10 @@ impl Node {
                 },
                 1,
             ) => Some(of),
+            (Node::Integral { from, .. }, 0) => Some(from),
+            (Node::Integral { to, .. }, 1) => Some(to),
+            (Node::Integral { of, .. }, 2) | (Node::Derivative { of, .. }, 1) => Some(of),
+            (Node::Integral { by, .. }, 3) | (Node::Derivative { by, .. }, 0) => Some(by),
             (Node::Matrix(rows), index) => rows.iter_mut().flatten().nth(index),
             (Node::Cases(cases), index) => cases.get_mut(index / 2).map(|case| match index % 2 {
                 0 => &mut case.value,

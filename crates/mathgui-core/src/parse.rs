@@ -41,6 +41,9 @@
 //! - `sum(k^2 for k in 1..n)` adds up what its first part gives for each value of one loop,
 //!   `product(…)` multiplies it; without `for` they are functions of a vector. `∈` is read
 //!   as `in`.
+//! - `integral(t^2 for t in 0..10 s)` and `root(cos(x) - x for x in 0..1)` go through all the
+//!   numbers of a range, which has no step. `derivative(s(t), t)` is with respect to `t`, a
+//!   number after it the derivative's order.
 //! - `A⊤` is read as `transpose(A)`, `⊙` as `.*` and `⊘` as `./`.
 //! - A plot's formulas ([`parse_graph`]) have points `(x, y)` and arrows `a -> b` (`→` is
 //!   read too) besides, and a `for` without brackets: `u(t) for t in 0..20 ms`.
@@ -50,8 +53,8 @@ use std::fmt;
 use std::ops::Range;
 
 use crate::ast::{
-    Big, Case, Comparison, Condition, Expr, Form, Graph, Index, Loop, Op, Point, Shape, Statement,
-    Unit,
+    Big, Case, Comparison, Condition, DERIVATIVE, Expr, Form, Graph, Index, Loop, MAX_ORDER, Op,
+    Over, Point, Shape, Span, Statement, Unit, Variable,
 };
 use crate::builtins;
 use crate::commands::{ANGLE, ARROW, EACH_OVER, EACH_TIMES, ELEMENT_OF, RANGE, TRANSPOSE, command};
@@ -986,10 +989,22 @@ impl Parser {
                 let value = match self.peek() {
                     Token::Open => {
                         self.next();
-                        match Big::named(&name) {
-                            Some(big) => self.big(big)?,
-                            None => Expr::Call(name, self.args()?),
+                        if let Some(big) = Big::named(&name) {
+                            self.big(big)?
+                        } else if let Some(over) = Over::named(&name) {
+                            self.with_names(self.loop_names(), |p| p.over(over))?
+                        } else if name == DERIVATIVE {
+                            let by = self.derivative_name();
+                            self.with_names(by.into_iter().collect(), Self::derivative)?
+                        } else {
+                            Expr::Call(name, self.args()?)
                         }
+                    }
+                    Token::EachOpen if Over::named(&name).is_some() || name == DERIVATIVE => {
+                        return Err(self.error(format!(
+                            "{name} is no function of elements; for a vector of them, write \
+                             [{name}(…) for k in 1..3]"
+                        )));
                     }
                     Token::EachOpen => {
                         self.next();
@@ -1101,12 +1116,111 @@ impl Parser {
     /// The sum or product whose `sum(` or `product(` was taken, and its `)`: with a loop, or
     /// the function of a vector.
     fn big(&mut self, big: Big) -> Result<Expr, ParseError> {
-        // The loop's name is known before the terms that use it are read.
+        self.with_names(self.loop_names(), |parser| parser.big_terms(big))
+    }
+
+    /// What `read` reads, with `names` known as variables of it, as they are only given after
+    /// what uses them.
+    fn with_names(
+        &mut self,
+        names: Vec<String>,
+        read: impl FnOnce(&mut Self) -> Result<Expr, ParseError>,
+    ) -> Result<Expr, ParseError> {
         let params = self.params.len();
-        self.params.extend(self.loop_names());
-        let read = self.big_terms(big);
+        self.params.extend(names);
+        let read = read(self);
         self.params.truncate(params);
         read
+    }
+
+    /// The integral or root whose `integral(` or `root(` was taken, and its `)`.
+    fn over(&mut self, over: Over) -> Result<Expr, ParseError> {
+        let name = over.name();
+        let example = match over {
+            Over::Integral => "integral(x^2 for x in 0..1)",
+            Over::Root => "root(cos(x) - x for x in 0..1)",
+        };
+        if self.peek() == &Token::Close {
+            return Err(self.error(format!("{name} needs an expression: {example}")));
+        }
+        let of = self.expr(0)?;
+        if self.peek() != &Token::For {
+            return Err(self.error(format!("{name} needs a variable and its range: {example}")));
+        }
+        let start = self.span().start;
+        let each = self.one_loop()?;
+        let Expr::Range(from, to, None) = each.values else {
+            return Err(ParseError {
+                message: format!("{name} goes through a whole range, without a step: {example}"),
+                span: start..self.last_end,
+            });
+        };
+        if self.peek() == &Token::For {
+            return Err(self.error(format!("{name} has one for; put another {name} in it")));
+        }
+        self.close()?;
+        let span = Span {
+            name: each.name,
+            from: *from,
+            to: *to,
+        };
+        Ok(Expr::Over(over, Box::new(of), Box::new(span)))
+    }
+
+    /// The name that the derivative whose `(` was taken is with respect to.
+    fn derivative_name(&self) -> Option<String> {
+        let mut depth = 0;
+        for pair in self.tokens[self.at..].windows(2) {
+            match (&pair[0].0, &pair[1].0) {
+                (Token::OpenBracket | Token::Open | Token::EachOpen | Token::OpenBrace, _) => {
+                    depth += 1;
+                }
+                (Token::CloseBracket | Token::Close | Token::CloseBrace, _) if depth == 0 => {
+                    return None;
+                }
+                (Token::CloseBracket | Token::Close | Token::CloseBrace, _) => depth -= 1,
+                (Token::Comma, Token::Name(name)) if depth == 0 => return Some(name.clone()),
+                _ => {}
+            }
+        }
+        None
+    }
+
+    /// The derivative whose `derivative(` was taken, and its `)`.
+    fn derivative(&mut self) -> Result<Expr, ParseError> {
+        const EXAMPLE: &str = "derivative(s(t), t)";
+        if self.peek() == &Token::Close {
+            return Err(self.error(format!("{DERIVATIVE} needs an expression: {EXAMPLE}")));
+        }
+        let of = self.expr(0)?;
+        if self.peek() != &Token::Comma {
+            return Err(self.error(format!("{DERIVATIVE} needs its variable: {EXAMPLE}")));
+        }
+        self.next();
+        let Token::Name(name) = self.peek().clone() else {
+            return Err(self.error(format!("the variable is a name: {EXAMPLE}")));
+        };
+        if builtins::reserved(&name) {
+            return Err(self.error(format!("{name} is predefined and no variable")));
+        }
+        self.next();
+        let mut order = 1;
+        if self.peek() == &Token::Comma {
+            self.next();
+            order = match self.peek() {
+                Token::Number(n) if n.fract() == 0.0 && (1.0..=MAX_ORDER.into()).contains(n) => {
+                    *n as u32
+                }
+                _ => {
+                    return Err(self.error(format!(
+                        "the order of a derivative is a whole number from 1 to {MAX_ORDER}"
+                    )));
+                }
+            };
+            self.next();
+        }
+        self.close()?;
+        Ok(Expr::Derivative(Box::new(of), Variable { name, order }))
     }
 
     fn big_terms(&mut self, big: Big) -> Result<Expr, ParseError> {

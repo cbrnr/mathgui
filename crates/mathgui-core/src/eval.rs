@@ -11,8 +11,15 @@
 //!
 //! Matrices ([`crate::matrix`]) of one shape add, and `*` is the matrix product; `.*`, `./`,
 //! `.^` and `f.(v)` go element by element, a number going with each of them.
+//!
+//! An evaluation can be canceled from another thread ([`Scope::until`]): what repeats itself
+//! looks out for that.
+
+mod continuous;
 
 use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use num_complex::Complex64;
 
@@ -22,6 +29,8 @@ use crate::matrix::Matrix;
 use crate::units;
 use crate::value::{Scalar, Value, format};
 
+pub(crate) use continuous::{Shared, real};
+
 /// Why a statement has no value.
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
 pub enum EvalError {
@@ -30,6 +39,9 @@ pub enum EvalError {
     /// A function uses a name defined only after the function.
     #[error("{function} uses {name}, which is defined below {function}")]
     DefinedBelow { function: String, name: String },
+    /// The evaluation was canceled ([`Scope::until`]).
+    #[error("the evaluation was canceled")]
+    Canceled,
     #[error("{0}")]
     Other(String),
 }
@@ -66,10 +78,12 @@ pub struct Scope {
     definitions: Vec<Definition>,
     /// Where each name is defined, in order.
     by_name: HashMap<String, Vec<usize>>,
+    /// Whether to stop.
+    canceled: Arc<AtomicBool>,
 }
 
-#[derive(Debug)]
-enum Definition {
+#[derive(Clone, Debug)]
+pub(crate) enum Definition {
     Value(Value),
     /// A variable whose value couldn't be computed.
     Failed,
@@ -92,6 +106,33 @@ struct Context<'a> {
 impl Scope {
     pub fn new() -> Scope {
         Scope::default()
+    }
+
+    /// A scope whose evaluations fail with [`EvalError::Canceled`] once `canceled` is set.
+    pub fn until(canceled: Arc<AtomicBool>) -> Scope {
+        Scope {
+            canceled,
+            ..Scope::default()
+        }
+    }
+
+    /// Whether to go on.
+    fn check(&self) -> Result<(), EvalError> {
+        if self.canceled.load(Ordering::Relaxed) {
+            return Err(EvalError::Canceled);
+        }
+        Ok(())
+    }
+
+    /// Which definition `name` stands for after the statements run so far, by its place among
+    /// them; none if it has none.
+    pub(crate) fn place(&self, name: &str) -> Option<usize> {
+        self.by_name.get(name)?.last().copied()
+    }
+
+    /// The definition that `name` stands for after the statements run so far.
+    pub(crate) fn definition(&self, name: &str) -> Option<&Definition> {
+        self.definitions.get(self.place(name)?)
     }
 
     /// Runs `statement` after the ones before: a definition is made (a variable's value
@@ -159,7 +200,8 @@ impl Scope {
         }
     }
 
-    fn define(&mut self, name: &str, definition: Definition) {
+    /// Defines `name`, as running its statement does.
+    pub(crate) fn define(&mut self, name: &str, definition: Definition) {
         let index = self.definitions.len();
         self.definitions.push(definition);
         self.by_name.entry(name.to_owned()).or_default().push(index);
@@ -252,6 +294,8 @@ impl Scope {
                 elements(&value, &indexes)
             }
             Expr::Big(big, term, each) => self.big(*big, term, each, context),
+            Expr::Over(over, of, span) => self.over(*over, of, span, context),
+            Expr::Derivative(of, by) => self.derivative(of, by, context),
             Expr::Loops(element, loops) => self.loops(element, loops, context),
             Expr::Range(from, to, step) => {
                 let end = |end: &Expr| match self.eval(end, context)? {
@@ -300,6 +344,7 @@ impl Scope {
         let mut elements = Vec::with_capacity(rows.len() * width);
         for row in rows {
             params[outer].1 = (*row).into();
+            self.check()?;
             for column in 0..width {
                 if let Some(columns) = columns {
                     params[outer + 1].1 = columns[column].into();
@@ -350,6 +395,7 @@ impl Scope {
         params.push((each.name.as_str(), values.clone()));
         let mut joined: Option<Value> = None;
         for &value in values.elements() {
+            self.check()?;
             params[at].1 = value.into();
             let inner = Context {
                 params: &params,
@@ -403,7 +449,7 @@ impl Scope {
             }
             None => match builtins::constant(name) {
                 Some(value) => Ok(value.into()),
-                None if builtins::function(name).is_some() => {
+                None if builtins::is_function(name) => {
                     Err(other(format!("{name} is a function: write {name}(…)")))
                 }
                 None if matches!(name, "i" | "j") && !self.by_name.contains_key(name) => {
@@ -471,6 +517,7 @@ impl Scope {
                 params,
                 body,
             } => {
+                self.check()?;
                 let bound: Vec<(&str, Value)> =
                     params.iter().map(String::as_str).zip(values).collect();
                 let inner = Context {
