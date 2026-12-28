@@ -1,6 +1,6 @@
 //! Plots put on the page and edited in their panel.
 
-use eframe::egui::{Key, Modifiers, Pos2, pos2, vec2};
+use eframe::egui::{Key, Modifiers, Pos2, Rect, Shape, pos2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use mathgui::action::{Action, PlotOption};
@@ -12,7 +12,7 @@ use mathgui_core::worksheet::{Content, Worksheet};
 use crate::arrange::{right_click, selected, window_of};
 use crate::ui::{
     calculate, click, click_button, click_page, command, double_click, press, press_command,
-    regions, type_text, window_in, window_stepping,
+    regions, shapes, type_text, window_in, window_stepping,
 };
 
 const BOTH: [FormulaMode; 2] = [FormulaMode::Graphical, FormulaMode::Text];
@@ -283,17 +283,20 @@ fn the_plot_stays_as_it_was_while_a_formula_cannot_be_drawn() {
     click(&mut harness, middle);
     press(&mut harness, Key::Enter);
     calculate(&mut harness);
-    let at = on_plot(&harness, pos2(0.0, 0.0));
-    // The strip of the panel's fields shows what the axes have by themselves.
+    // The numbers at the y axis and their places, as they are drawn: not from an image, which
+    // needs a graphics adapter.
+    let strip = Rect::from_min_size(on_plot(&harness, pos2(0.0, 0.0)), vec2(20.0, 150.0));
     let axes = |harness: &mut Harness<'_, App>| {
-        let image = harness.render().expect("an image");
-        let part = |dx: u32, dy: u32| *image.get_pixel(at.x as u32 + dx, at.y as u32 + dy);
-        (0..150)
-            .flat_map(|y| (0..20).map(move |x| (x, y)))
-            .map(|(x, y)| part(x, y))
-            .collect::<Vec<_>>()
+        let texts = shapes(harness).into_iter().filter_map(|shape| match shape {
+            Shape::Text(text) if strip.contains(text.pos) => {
+                Some((text.galley.text().to_owned(), text.pos))
+            }
+            _ => None,
+        });
+        texts.collect::<Vec<_>>()
     };
     let before = axes(&mut harness);
+    assert!(!before.is_empty(), "no numbers at the y axis");
     type_text(&mut harness, "+");
     calculate(&mut harness);
     assert_eq!(formulas(&harness)[0], "x^(2) for x in 0‥3+");

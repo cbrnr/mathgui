@@ -112,6 +112,19 @@ pub fn calculate(harness: &mut Harness<'_, App>) {
     panic!("no results");
 }
 
+/// The shapes last drawn, those in others too.
+pub fn shapes<'a>(harness: &'a Harness<'_, App>) -> Vec<&'a egui::Shape> {
+    let mut left: Vec<_> = harness.output().shapes.iter().map(|c| &c.shape).collect();
+    let mut shapes = Vec::new();
+    while let Some(shape) = left.pop() {
+        match shape {
+            egui::Shape::Vec(inner) => left.extend(inner),
+            _ => shapes.push(shape),
+        }
+    }
+    shapes
+}
+
 pub fn regions(harness: &Harness<'_, App>) -> Vec<Region> {
     harness.state().sheet().worksheet().regions.clone()
 }
