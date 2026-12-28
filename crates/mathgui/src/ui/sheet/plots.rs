@@ -28,7 +28,7 @@ use mathgui_core::print::tidy_graph;
 use mathgui_core::rows::Caret;
 use mathgui_core::typeset::ImaginaryUnit;
 use mathgui_core::value::format_real;
-use mathgui_core::worksheet::{Content, Region, Worksheet};
+use mathgui_core::worksheet::{Content, Region};
 use mathgui_layout::{Graphic, layout_plot};
 
 use super::{
@@ -272,6 +272,15 @@ impl Sheet {
         }
     }
 
+    /// Changes plot `index` with `change` (see [`Sheet::change`]).
+    fn change_plot(&mut self, group: Option<u64>, index: usize, change: impl FnOnce(&mut Plot)) {
+        self.change(group, |state| {
+            if let Content::Plot(plot) = &mut state.worksheet.regions[index].content {
+                change(plot);
+            }
+        });
+    }
+
     /// The text edited of the plot that is.
     pub fn field(&self) -> Option<Field> {
         self.field
@@ -369,10 +378,8 @@ impl Sheet {
             .and_then(|plot| plot.curves.get(curve))
             .is_some_and(|curve| curve.formula.is_empty());
         if empty {
-            self.change(Some(group), |state| {
-                if let Content::Plot(plot) = &mut state.worksheet.regions[index].content {
-                    plot.curves.remove(curve);
-                }
+            self.change_plot(Some(group), index, |plot| {
+                plot.curves.remove(curve);
             });
         }
         empty
@@ -522,34 +529,25 @@ impl Sheet {
         });
     }
 
-    /// How the curve `curve` of plot `index` is drawn, as last found if its formula can't be
-    /// now.
-    fn line_drawn(&self, index: usize, plot: &Plot, curve: usize) -> Line {
-        let trace = |traced: &Traced| match traced.traces.get(curve) {
-            Some(Some(Ok(trace))) => Some(trace.drawing.line()),
+    /// How the curve `curve` of `plot`, which is edited, is drawn: as last found while its
+    /// formula can't be.
+    fn line_drawn(&self, plot: &Plot, curve: usize) -> Line {
+        let said = plot.curves.get(curve).and_then(|curve| curve.line);
+        let found = || match self.sound.as_ref()?.traced.traces.get(curve)? {
+            Some(Ok(trace)) => Some(trace.drawing.line()),
             _ => None,
         };
-        plot.curves
-            .get(curve)
-            .and_then(|curve| curve.line)
-            .or_else(|| self.traced(index).and_then(trace))
-            .or_else(|| self.sound.as_ref().and_then(|sound| trace(&sound.traced)))
-            .unwrap_or(Line::Solid)
+        said.or_else(found).unwrap_or(Line::Solid)
     }
 
-    /// What plot `index` shows, from the newest results: also while only its size changed
-    /// since. None before they are there.
+    /// What plot `index` shows, from the newest results: also while only its size and its looks
+    /// changed since. None before they are there.
     pub(super) fn traced(&self, index: usize) -> Option<&Traced> {
         let results = self.calculator.latest()?;
-        let content = |worksheet: &Worksheet| match &worksheet.regions.get(index)?.content {
-            Content::Plot(plot) => Some(Plot {
-                width: 0.0,
-                height: 0.0,
-                ..(**plot).clone()
-            }),
-            _ => None,
+        let Content::Plot(then) = &results.worksheet.regions.get(index)?.content else {
+            return None;
         };
-        if content(&results.worksheet) != content(&self.state.worksheet) {
+        if !then.traces_as(self.plot(index)?) {
             return None;
         }
         let mut plots = results.results.plots.iter();
@@ -609,7 +607,7 @@ impl Sheet {
     pub(super) fn plot_region(&mut self, ui: &mut Ui, index: usize, colors: &Colors) {
         let zoom = self.zoom;
         let id = self.state.ids[index];
-        let edited = self.field.is_some() && self.editing.is_some_and(|(i, _)| i == id);
+        let edited = self.is_plot_edited(id);
         let region = &self.state.worksheet.regions[index];
         let Content::Plot(plot) = &region.content else {
             return;
@@ -623,15 +621,17 @@ impl Sheet {
         let laid = if edited {
             self.find_sound(index);
             if let Some(color) = self.dimmed(index) {
-                let ink = &mut inks.plot.curves[usize::from(color.saturating_sub(1) % COLORS)];
+                let ink = &mut inks.plot.curves[usize::from(color - 1)];
                 *ink = ink.gamma_multiply(DIMMED);
             }
             self.sound.as_ref().map(|sound| sound.typeset.clone())
         } else {
             None
         };
-        let kept = self.laid(index);
-        let typeset = laid.as_deref().unwrap_or(&kept.typeset);
+        let kept = laid.is_none().then(|| self.laid(index));
+        let Some(typeset) = laid.as_deref().or(kept.as_ref().map(|kept| &kept.typeset)) else {
+            return;
+        };
         if ui.is_rect_visible(rect) {
             typeset.paint(ui.painter(), rect.min, zoom, &inks);
         }
@@ -969,10 +969,10 @@ impl Sheet {
         colors: &Colors,
     ) {
         let zoom = self.zoom;
-        let line = self.line_drawn(index, plot, curve);
+        let line = self.line_drawn(plot, curve);
         let color = plot.color(curve);
         let middle = rect.center() - vec2(PADDING / 2.0 * zoom, 0.0);
-        let ink = |color: u8| colors.plot.curves[usize::from(color - 1)];
+        let ink = |color: u8| colors.plot.curve(color);
         let Some(now) = plot.curves.get(curve) else {
             // Yet to be typed.
             sample(ui.painter(), middle, 14.0 * zoom, zoom, line, ink(color));
@@ -998,11 +998,11 @@ impl Sheet {
         }
         sample(ui.painter(), middle, 14.0 * zoom, zoom, line, ink(color));
 
-        let arrows =
-            parse_graph(&now.formula).is_ok_and(|graph| matches!(graph.shape, Shape::Arrows(_)));
-        // Arrows have no points along them.
-        let lines = if arrows { &Line::ALL[..2] } else { &Line::ALL };
         let chosen = popup.show(|ui| {
+            let arrows = parse_graph(&now.formula)
+                .is_ok_and(|graph| matches!(graph.shape, Shape::Arrows(_)));
+            // Arrows have no points along them.
+            let lines = if arrows { &Line::ALL[..2] } else { &Line::ALL };
             let mut chosen: Option<Curve> = None;
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
@@ -1059,11 +1059,7 @@ impl Sheet {
             chosen
         });
         if let Some(chosen) = chosen.and_then(|shown| shown.inner) {
-            self.change(None, |state| {
-                if let Content::Plot(plot) = &mut state.worksheet.regions[index].content {
-                    plot.curves[curve] = chosen;
-                }
-            });
+            self.change_plot(None, index, |plot| plot.curves[curve] = chosen);
         }
         response.on_hover_text("Color and line");
     }

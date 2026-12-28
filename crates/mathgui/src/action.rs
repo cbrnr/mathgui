@@ -105,6 +105,7 @@ pub enum PlotOption {
 }
 
 impl PlotOption {
+    /// All, in their order above.
     pub const ALL: [PlotOption; 5] = [
         PlotOption::LogX,
         PlotOption::LogY,

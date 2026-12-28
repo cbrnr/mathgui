@@ -162,6 +162,16 @@ fn draw_items(
             run.draw(surface, fonts);
         }
         let mut path = PathBuilder::new();
+        let along = |path: &mut PathBuilder, points: &[[f32; 2]]| {
+            for (index, &[x, y]) in points.iter().enumerate() {
+                let at = origin + Vec2::new(x, y);
+                if index == 0 {
+                    path.move_to(at.x, at.y);
+                } else {
+                    path.line_to(at.x, at.y);
+                }
+            }
+        };
         let rect = |r: &mathgui_layout::Rect| {
             Rect::from_min_max(pos2(r.left, r.top), pos2(r.right, r.bottom))
                 .translate(origin.to_vec2())
@@ -183,27 +193,13 @@ fn draw_items(
                 surface.set_stroke(Some(stroke(color.gamma_multiply(0.5), 1.0)));
             }
             Item::Shape(points) => {
-                for (index, &[x, y]) in points.iter().enumerate() {
-                    let at = origin + Vec2::new(x, y);
-                    if index == 0 {
-                        path.move_to(at.x, at.y);
-                    } else {
-                        path.line_to(at.x, at.y);
-                    }
-                }
+                along(&mut path, points);
                 path.close();
                 surface.set_fill(Some(fill(color)));
                 surface.set_stroke(None);
             }
             Item::Path { points, width } => {
-                for (index, &[x, y]) in points.iter().enumerate() {
-                    let at = origin + Vec2::new(x, y);
-                    if index == 0 {
-                        path.move_to(at.x, at.y);
-                    } else {
-                        path.line_to(at.x, at.y);
-                    }
-                }
+                along(&mut path, points);
                 surface.set_fill(None);
                 surface.set_stroke(Some(stroke(color, *width)));
             }

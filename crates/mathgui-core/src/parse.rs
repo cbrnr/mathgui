@@ -65,6 +65,14 @@ pub struct ParseError {
     pub span: Range<usize>,
 }
 
+impl ParseError {
+    /// What is wrong in `text`, and in which column.
+    pub(crate) fn located(&self, text: &str) -> String {
+        let column = text[..self.span.start].chars().count() + 1;
+        format!("{self} (column {column})")
+    }
+}
+
 /// Reads a statement: a definition, an evaluation, or an expression.
 pub fn parse(text: &str) -> Result<Statement, ParseError> {
     let mut parser = Parser::new(text)?;

@@ -293,7 +293,7 @@ impl Sheet {
     /// menu of its own, which leaves one edited so.
     pub(super) fn right_click(&mut self, id: u64, parts: &[&egui::Response]) {
         if let Some(part) = parts.iter().find(|part| part.secondary_clicked()) {
-            let edited = self.field.is_some() && self.editing.is_some_and(|(i, _)| i == id);
+            let edited = self.is_plot_edited(id);
             if !edited && !self.is_selected(id) {
                 self.select(id);
             }

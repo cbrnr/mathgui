@@ -106,6 +106,16 @@ fn styles_change_how_a_curve_is_drawn() {
     assert!(shapes(&points_only) > 10 && lines(&points_only) == 0);
     assert_eq!(points(&of("style 3"), Ink::Curve(3)).len(), 1);
     assert_eq!(shapes(&plot("curve n for n in 1..4 step 1")), 4);
+    // An arrow in the legend too.
+    let arrow = |style: &str| {
+        let laid = plot(&format!("curve 0 -> 1\nlabel a\n{style}"));
+        let lines = points(&laid, Ink::Curve(1));
+        lines
+            .iter()
+            .filter(|p| p.iter().all(|p| p[1] > laid.frame.bottom))
+            .count()
+    };
+    assert!(arrow("style dashed") > arrow(""));
 }
 
 #[test]

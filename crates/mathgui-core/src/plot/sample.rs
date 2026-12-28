@@ -11,7 +11,7 @@ use super::{Axis, Line, Plot};
 use crate::ast::{Expr, Graph, Point, Shape, Unit};
 use crate::builtins::unit_text;
 use crate::eval::{EvalError, ROUNDING, Scope};
-use crate::parse::{ParseError, parse_expr, parse_graph, parse_unit};
+use crate::parse::{parse_expr, parse_graph, parse_unit};
 use crate::units::{self, Dim};
 use crate::value::{Scalar, Value, format};
 
@@ -98,16 +98,11 @@ impl Traced {
 
 impl Extent {
     fn of(values: impl Iterator<Item = f64>) -> Option<Extent> {
-        values.fold(None, |extent, value| {
-            let extent = extent.unwrap_or(Extent {
-                from: value,
-                to: value,
-            });
-            Some(Extent {
-                from: extent.from.min(value),
-                to: extent.to.max(value),
-            })
-        })
+        let single = values.map(|value| Extent {
+            from: value,
+            to: value,
+        });
+        single.reduce(Extent::with)
     }
 
     fn with(self, other: Extent) -> Extent {
@@ -204,7 +199,7 @@ impl Plot {
                 continue;
             }
             let traced = parse_graph(&curve.formula)
-                .map_err(|error| located(&curve.formula, &error))
+                .map_err(|error| error.located(&curve.formula))
                 .and_then(|graph| {
                     let found = found(scope, &graph, &page).map_err(&explain)?;
                     let (Some(x), Some(y)) = (found.extents[0], found.extents[1]) else {
@@ -243,10 +238,10 @@ impl Plot {
         }
         let drawn: Vec<&Trace> = traces.iter().flatten().flatten().collect();
         let names = names(&drawn, complex);
+        // The x axis has the unit a range is written in.
         let written = drawn.iter().find_map(|trace| range_unit(&trace.graph));
         let sizes = [self.width, self.height];
-        let mut k = 0;
-        let [x, y] = [(names.0, written), (names.1, None)].map(|(name, written)| {
+        let [x, y] = [0, 1].map(|k| {
             let (letter, axis) = axes[k];
             let dim = dims[k].0.unwrap_or(Dim::NONE);
             let unit = match axis_unit(axis, dims[k].0) {
@@ -258,7 +253,7 @@ impl Plot {
             };
             let fits = |unit: &Unit| units::scale(unit).is_some_and(|s| s.dim == dim);
             let count = (sizes[k] / TICK[k]).max(2.0) as usize;
-            let unit = unit.or(written.filter(fits));
+            let unit = unit.or_else(|| written.clone().filter(|unit| k == 0 && fits(unit)));
             let mut scale = Scale::new(dim, unit, axis.log, count);
             for limit in page.given[k].into_iter().flatten() {
                 if !limit.is_plain_zero() && dims[k].0.is_some_and(|dim| dim != limit.dim) {
@@ -289,9 +284,8 @@ impl Plot {
             scale.name = match &axis.name {
                 Some(name) if name.trim().is_empty() => None,
                 Some(name) => Some(Name::Text(name.clone())),
-                None => name,
+                None => names[k].clone(),
             };
-            k += 1;
             scale
         });
         Traced {
@@ -304,12 +298,6 @@ impl Plot {
     }
 }
 
-/// `error` in `text` with where it is, as a formula's is said.
-fn located(text: &str, error: &ParseError) -> String {
-    let column = text[..error.span.start].chars().count() + 1;
-    format!("{error} (column {column})")
-}
-
 /// The limit of an axis that `formula` gives; `log` ones are above 0.
 fn limit(
     scope: &Scope,
@@ -317,17 +305,12 @@ fn limit(
     log: bool,
     explain: impl Fn(EvalError) -> String,
 ) -> Result<Scalar, String> {
-    let expr = parse_expr(formula).map_err(|error| located(formula, &error))?;
+    let expr = parse_expr(formula).map_err(|error| error.located(formula))?;
     let value = scope.value(&expr, &[]).map_err(explain)?;
     match value {
         Value::Scalar(scalar) => match real(scalar) {
-            Some(number) if log && number <= 0.0 => {
-                Err("a logarithmic axis has only numbers above 0".into())
-            }
-            Some(number) => Ok(Scalar {
-                number: number.into(),
-                dim: scalar.dim,
-            }),
+            Some(number) if log && number <= 0.0 => Err(NOT_ABOVE_0.into()),
+            Some(number) => Ok(quantity(number, scalar.dim)),
             None => Err(format!(
                 "a limit is a real number, not {}",
                 format(&scalar.into(), None)
@@ -342,7 +325,7 @@ fn axis_unit(axis: &Axis, dim: Option<Dim>) -> Result<Option<Unit>, String> {
     let Some(text) = &axis.unit else {
         return Ok(None);
     };
-    let unit = parse_unit(text).map_err(|error| located(text, &error))?;
+    let unit = parse_unit(text).map_err(|error| error.located(text))?;
     let scale = units::scale(&unit).ok_or_else(|| format!("{unit} is no unit"))?;
     match dim {
         Some(dim) if dim != scale.dim => Err(format!(
@@ -377,15 +360,15 @@ fn range_unit(graph: &Graph) -> Option<Unit> {
 
 /// What the axes are called if nothing is said: the variable all curves share and the one
 /// curve there is; Re and Im with complex numbers.
-fn names(drawn: &[&Trace], complex: bool) -> (Option<Name>, Option<Name>) {
+fn names(drawn: &[&Trace], complex: bool) -> [Option<Name>; 2] {
     if complex {
-        return (Some(Name::Text("Re".into())), Some(Name::Text("Im".into())));
+        return ["Re", "Im"].map(|name| Some(Name::Text(name.into())));
     }
     let formula = |expr: &Expr| Some(Name::Formula(expr.to_string()));
     if let [trace] = drawn
         && let Shape::Pair(x, y) = &trace.graph.shape
     {
-        return (formula(x), formula(y));
+        return [formula(x), formula(y)];
     }
     let mut variables = drawn.iter().map(|trace| match &trace.graph {
         Graph {
@@ -403,7 +386,7 @@ fn names(drawn: &[&Trace], complex: bool) -> (Option<Name>, Option<Name>) {
         },
         _ => None,
     };
-    (x.map(|name| Name::Formula(name.to_owned())), y)
+    [x.map(|name| Name::Formula(name.to_owned())), y]
 }
 
 /// The real number `value` is but for rounding, if it is one.
@@ -411,6 +394,15 @@ fn real(value: Scalar) -> Option<f64> {
     let number = value.number;
     (number.im.abs() <= ROUNDING * number.norm()).then_some(number.re)
 }
+
+fn quantity(number: f64, dim: Dim) -> Scalar {
+    Scalar {
+        number: number.into(),
+        dim,
+    }
+}
+
+const NOT_ABOVE_0: &str = "a logarithmic axis has only numbers above 0";
 
 fn other(message: impl Into<String>) -> EvalError {
     EvalError::Other(message.into())
@@ -445,8 +437,8 @@ fn found(scope: &Scope, graph: &Graph, page: &Page) -> Result<Found, EvalError> 
             Shape::Arrows(_) => Err(other("arrows are no curve")),
         }
     };
-    let mut values = Values::new(at, page);
-    let drawing = if let Expr::Range(from, to, None) = &each.values {
+    let mut values = Values::new(page);
+    let (drawing, extents) = if let Expr::Range(from, to, None) = &each.values {
         let along_x = matches!(graph.shape, Shape::Value(_));
         let (from, to, dim) = ends(scope, from, to, page.log[0] && along_x)?;
         let log = page.log[0] && along_x;
@@ -456,10 +448,7 @@ fn found(scope: &Scope, graph: &Graph, page: &Page) -> Result<Found, EvalError> 
             _ if log => from * (to / from).powf(part),
             _ => from + (to - from) * part,
         };
-        let mut sample = |part: f64| {
-            let number = t(part).into();
-            values.at(Scalar { number, dim })
-        };
+        let mut sample = |part: f64| values.take(at(quantity(t(part), dim)));
         let (lines, mut extents) = curve(&mut sample, page)?;
         // The axis has all of the range, gaps and all.
         if along_x && !lines.is_empty() {
@@ -467,22 +456,14 @@ fn found(scope: &Scope, graph: &Graph, page: &Page) -> Result<Found, EvalError> 
         }
         (Drawing::Lines(lines), extents)
     } else {
-        let through = scope.value(&each.values, &[])?;
-        if matches!(&through, Value::Matrix(m) if !m.is_vector()) {
-            return Err(other(format!(
-                "{} goes through a vector, not {}",
-                each.name,
-                through.describe()
-            )));
-        }
+        let through = scope.values(each)?;
         let mut points = Vec::new();
         for &t in through.elements() {
-            points.extend(values.at(t)?);
+            points.extend(values.take(at(t))?);
         }
         let extents = seen(&points, page, values.dims);
         (Drawing::Points(points), extents)
     };
-    let (drawing, extents) = drawing;
     if extents.iter().any(Option::is_none) {
         return Err(values.nothing());
     }
@@ -532,9 +513,8 @@ fn ends(scope: &Scope, from: &Expr, to: &Expr, log: bool) -> Result<(f64, f64, D
     Ok((from, to, dim.0.unwrap_or(Dim::NONE)))
 }
 
-/// What a formula gives for its variable, and why it gives nothing where it does.
-struct Values<'a, F> {
-    f: F,
+/// The points a formula gives: what they have in common, and why it gives nothing where it does.
+struct Values<'a> {
     page: &'a Page,
     dims: [Shared; 2],
     /// The first error of the evaluation.
@@ -544,10 +524,9 @@ struct Values<'a, F> {
     low: bool,
 }
 
-impl<'a, F: Fn(Scalar) -> Result<[Scalar; 2], EvalError>> Values<'a, F> {
-    fn new(f: F, page: &'a Page) -> Self {
+impl<'a> Values<'a> {
+    fn new(page: &'a Page) -> Self {
         Values {
-            f,
             page,
             dims: [Shared::default(); 2],
             error: None,
@@ -556,9 +535,12 @@ impl<'a, F: Fn(Scalar) -> Result<[Scalar; 2], EvalError>> Values<'a, F> {
         }
     }
 
-    /// The point for `t`, or none where there is a gap: not real, or no value.
-    fn at(&mut self, t: Scalar) -> Result<Option<[f64; 2]>, EvalError> {
-        let point = match (self.f)(t) {
+    /// Where `point` is, or none where there is a gap: not real, or no value.
+    fn take(
+        &mut self,
+        point: Result<[Scalar; 2], EvalError>,
+    ) -> Result<Option<[f64; 2]>, EvalError> {
+        let point = match point {
             Ok(point) => point,
             // A value may be missing here and there, but not a definition.
             Err(error @ (EvalError::Undefined(_) | EvalError::DefinedBelow { .. })) => {
@@ -591,7 +573,7 @@ impl<'a, F: Fn(Scalar) -> Result<[Scalar; 2], EvalError>> Values<'a, F> {
             );
         }
         if self.low {
-            return other("a logarithmic axis has only numbers above 0");
+            return other(NOT_ABOVE_0);
         }
         let error = self.error.clone();
         error.unwrap_or_else(|| other("there is nothing to draw"))
@@ -652,18 +634,10 @@ fn points(scope: &Scope, shape: &Shape, page: &Page) -> Result<Found, EvalError>
         }
         Shape::Arrows(_) => Vec::new(),
     };
-    let mut at = pairs.iter().copied();
-    let next = std::cell::RefCell::new(&mut at);
-    let mut values = Values::new(
-        |_| {
-            let next = next.borrow_mut().next();
-            next.ok_or_else(|| other("there is nothing to draw"))
-        },
-        page,
-    );
+    let mut values = Values::new(page);
     let mut points = Vec::new();
-    for _ in 0..pairs.len() {
-        points.extend(values.at(Scalar::real(0.0))?);
+    for pair in pairs {
+        points.extend(values.take(Ok(pair))?);
     }
     let extents = seen(&points, page, values.dims);
     if points.is_empty() {
@@ -693,7 +667,7 @@ fn arrows(scope: &Scope, ends: &[Point], graph: &Graph, page: &Page) -> Result<F
                 point[k] = parts[k].number.re;
             }
             if !page.holds(point) {
-                return Err(other("a logarithmic axis has only numbers above 0"));
+                return Err(other(NOT_ABOVE_0));
             }
             points.push(point);
         }
@@ -703,14 +677,7 @@ fn arrows(scope: &Scope, ends: &[Point], graph: &Graph, page: &Page) -> Result<F
     match &graph.each {
         None => chain(&[])?,
         Some(each) => {
-            let through = scope.value(&each.values, &[])?;
-            if matches!(&through, Value::Matrix(m) if !m.is_vector()) {
-                return Err(other(format!(
-                    "{} goes through a vector, not {}",
-                    each.name,
-                    through.describe()
-                )));
-            }
+            let through = scope.values(each)?;
             for &value in through.elements() {
                 chain(&[(each.name.as_str(), value.into())])?;
             }
@@ -734,10 +701,7 @@ fn arrow_end(
     names: &[(&str, Value)],
 ) -> Result<([Scalar; 2], bool), EvalError> {
     let coordinate = |scalar: Scalar| match real(scalar) {
-        Some(number) => Ok(Scalar {
-            number: number.into(),
-            dim: scalar.dim,
-        }),
+        Some(number) => Ok(quantity(number, scalar.dim)),
         None => Err(other(
             "a point's x and y are real numbers; for an arrow to each number of a vector, \
              write 0 -> z for z in v",
@@ -764,11 +728,9 @@ fn arrow_end(
     match &value {
         Value::Scalar(zero) if zero.is_plain_zero() => Ok(([*zero; 2], false)),
         Value::Scalar(scalar) => {
-            let part = |number: f64| Scalar {
-                number: number.into(),
-                dim: scalar.dim,
-            };
-            Ok(([part(scalar.number.re), part(scalar.number.im)], true))
+            let number = scalar.number;
+            let parts = [number.re, number.im].map(|part| quantity(part, scalar.dim));
+            Ok((parts, true))
         }
         Value::Matrix(matrix) if matrix.is_vector() && matrix.elements().len() == 2 => {
             let [x, y] = [matrix.elements()[0], matrix.elements()[1]];

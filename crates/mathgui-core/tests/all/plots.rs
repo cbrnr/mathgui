@@ -441,6 +441,27 @@ fn a_plots_texts_are_read_and_changed_by_their_fields() {
     assert_eq!(plot.y.unit, None);
 }
 
+#[test]
+fn looks_and_size_do_not_change_what_a_plot_is_traced_from() {
+    let mut plot = Plot::new(320.0, 200.0);
+    plot.set_text(Field::Curve(0), "x for x in 0..1");
+    let before = plot.clone();
+    plot.set_text(Field::Label(0), "line");
+    plot.curves[0].line = Some(Line::Dashed);
+    plot.curves[0].color = Some(3);
+    (plot.width, plot.grid, plot.origin) = (400.0, true, true);
+    assert!(plot.traces_as(&before));
+    for (field, text) in [
+        (Field::Curve(0), "x for x in 0..2"),
+        (Field::Curve(1), "2"),
+        (Field::Y(Said::To), "3"),
+    ] {
+        let mut other = before.clone();
+        other.set_text(field, text);
+        assert!(!other.traces_as(&before), "{field:?}");
+    }
+}
+
 proptest! {
     #[test]
     fn a_plots_formula_typeset_reads_as_the_same(graph in graphs()) {

@@ -956,16 +956,9 @@ struct AppMenuState {
     menu_bar: bool,
     /// Whether the toolbar has its menu button, for Show Menu to open.
     menu_button: bool,
-    /// Whether the plots that [`Action::TogglePlot`] acts on have each of [`PlotOption::ALL`];
+    /// Whether the plots that [`Action::TogglePlot`] acts on have each [`PlotOption`];
     /// `None` for one that can't be chosen.
     plot: [Option<bool>; PlotOption::ALL.len()],
-}
-
-impl AppMenuState {
-    fn plot_option(&self, option: PlotOption) -> Option<bool> {
-        let at = PlotOption::ALL.iter().position(|o| *o == option)?;
-        self.plot[at]
-    }
 }
 
 impl MenuState for AppMenuState {
@@ -987,7 +980,7 @@ impl MenuState for AppMenuState {
             Action::EditHeader(_) | Action::InsertField(_) => !self.overlay,
             Action::RemovePageBreak => !self.overlay && self.broken,
             Action::Arrange(how) => !self.overlay && self.selected >= how.least(),
-            Action::TogglePlot(option) => !self.overlay && self.plot_option(option).is_some(),
+            Action::TogglePlot(option) => !self.overlay && self.plot[option as usize].is_some(),
             Action::ZoomIn => self.zoom < ZOOMS[ZOOMS.len() - 1] - 1e-3,
             Action::ZoomOut => self.zoom > ZOOMS[0] + 1e-3,
             Action::ActualSize => (self.zoom - 1.0).abs() > 1e-3,
@@ -1005,7 +998,7 @@ impl MenuState for AppMenuState {
             Action::EditAsText => Some(self.text_mode == Some(true)),
             Action::TogglePalette => Some(self.palette),
             Action::ToggleGrid => Some(self.grid),
-            Action::TogglePlot(option) => Some(self.plot_option(option) == Some(true)),
+            Action::TogglePlot(option) => Some(self.plot[option as usize] == Some(true)),
             _ => None,
         }
     }

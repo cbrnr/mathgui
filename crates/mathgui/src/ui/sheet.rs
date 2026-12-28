@@ -494,6 +494,11 @@ impl Sheet {
         })
     }
 
+    /// Whether region `id` is the plot edited.
+    fn is_plot_edited(&self, id: u64) -> bool {
+        self.field.is_some() && self.editing.is_some_and(|(i, _)| i == id)
+    }
+
     /// The text of region `index` that is edited: a formula's or text region's whole, in a
     /// plot the field's.
     fn edited_text(&self, index: usize) -> &str {
@@ -832,22 +837,17 @@ impl Sheet {
         }
         if let Some((id, _)) = self.editing {
             let index = self.index(id);
+            let (old, old_id) = (self.field, self.text_id(id));
             if let Some(index) = index {
-                let old = self.field;
                 self.keep_field(index);
-                // From a legend text that is gone to a formula's line.
-                if matches!(old, Some(Field::Label(_)))
-                    && self.field != old
-                    && self.mode_of(id) == FormulaMode::Graphical
-                {
-                    if let Some(old) = old {
-                        ctx.memory_mut(|m| m.surrender_focus(plots::field_id(id, old)));
-                    }
-                    self.editor = Some(self.editor_for(id, index));
-                }
             }
+            // From a legend text that is gone, to a formula's line.
+            let to_formula = matches!(old, Some(Field::Label(_)))
+                && self.field != old
+                && self.mode_of(id) == FormulaMode::Graphical;
             match index {
-                Some(index) if self.editor.is_some() => {
+                Some(index) if self.editor.is_some() || to_formula => {
+                    ctx.memory_mut(|m| m.surrender_focus(old_id));
                     self.editor = Some(self.editor_for(id, index));
                 }
                 Some(index) => {
@@ -1198,10 +1198,11 @@ impl Sheet {
     fn region(&mut self, ui: &mut Ui, index: usize, colors: &Colors) -> Option<u64> {
         let id = self.state.ids[index];
         let editing = self.editing.is_some_and(|(i, _)| i == id);
-        if let Content::Picture(_) = self.state.worksheet.regions[index].content {
+        let content = &self.state.worksheet.regions[index].content;
+        if let Content::Picture(_) = content {
             self.picture_region(ui, index, colors);
             None
-        } else if let Content::Plot(_) = self.state.worksheet.regions[index].content {
+        } else if let Content::Plot(_) = content {
             self.plot_region(ui, index, colors);
             None
         } else if editing && self.editor.is_some() {
@@ -1238,6 +1239,7 @@ impl Sheet {
             result: dim(ink),
             result_unit: dim(unit),
             link: colors.link,
+            error: colors.error,
             plot: colors.plot,
         }
     }
@@ -2322,8 +2324,8 @@ impl Typeset {
                     Ink::Grid => plot.grid,
                     Ink::Axis => plot.axis,
                     Ink::Zero => plot.zero,
-                    Ink::Curve(color) => plot.curves[usize::from(color.saturating_sub(1) % COLORS)],
-                    Ink::Error => plot.error,
+                    Ink::Curve(color) => plot.curve(color),
+                    Ink::Error => inks.error,
                 };
                 vec![Part::new(&graphic.items, Vec2::ZERO, color)]
             }
@@ -2372,6 +2374,7 @@ struct Inks {
     result: Color32,
     result_unit: Color32,
     link: Color32,
+    error: Color32,
     plot: PlotInks,
 }
 
@@ -2383,10 +2386,16 @@ struct PlotInks {
     axis: Color32,
     /// The lines at 0 where no axis is.
     zero: Color32,
-    error: Color32,
     /// Of the curves, in order. Each is 3:1 against the paper or more, and neighbors, and the
     /// first four among each other, can be told apart with impaired color vision too.
     curves: [Color32; COLORS as usize],
+}
+
+impl PlotInks {
+    /// Of the curves' `color`, from 1.
+    fn curve(&self, color: u8) -> Color32 {
+        self.curves[usize::from(color - 1)]
+    }
 }
 
 /// Paints laid out `items` from `origin`, `zoom` times as large, each in the color
@@ -2682,7 +2691,6 @@ impl Colors {
                     grid: Color32::from_gray(50),
                     axis: Color32::from_gray(175),
                     zero: Color32::from_gray(80),
-                    error: Color32::from_rgb(255, 110, 100),
                     curves: [
                         Color32::from_rgb(0x22, 0x68, 0xf0),
                         Color32::from_rgb(0xe7, 0x66, 0x24),
@@ -2717,7 +2725,6 @@ impl Colors {
                 grid: Color32::from_gray(228),
                 axis: Color32::from_gray(70),
                 zero: Color32::from_gray(190),
-                error: Color32::from_rgb(200, 30, 30),
                 curves: [
                     Color32::from_rgb(0x00, 0x6a, 0xa5),
                     Color32::from_rgb(0xd4, 0x54, 0x1a),

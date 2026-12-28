@@ -6,14 +6,14 @@
 //!
 //! Coordinates are in points: x from the plot's left edge, y downward from its top.
 
-use mathgui_core::ast::{Graph, Shape};
+use mathgui_core::ast::Graph;
 use mathgui_core::markdown::{Block, inlines};
 use mathgui_core::plot::{Drawing, Line, Name, Plot, Scale, Trace, Traced};
 use mathgui_core::rows::{Node, Row};
 use mathgui_core::typeset::{self, ImaginaryUnit};
 
 use crate::font::Fonts;
-use crate::layout::{Item, Rect, layout, layout_unit};
+use crate::layout::{Formula, Item, Rect, layout, layout_unit};
 use crate::text::layout_text;
 
 /// A plot laid out: what to draw, and what each item is, for its color.
@@ -30,7 +30,7 @@ pub struct Graphic {
     pub legend: Vec<(usize, Rect)>,
     /// The x and the y axis as they are drawn: with one scale for both, one of them goes on
     /// further than what is shown needs.
-    pub axes: Option<Box<[Scale; 2]>>,
+    pub axes: Option<[Scale; 2]>,
 }
 
 /// What an item of a plot is.
@@ -95,7 +95,10 @@ struct Piece {
 
 impl Piece {
     fn row(fonts: &Fonts, row: &Row, size: f32) -> Piece {
-        let laid = layout(&fonts.math, row, size);
+        Piece::from(layout(&fonts.math, row, size))
+    }
+
+    fn from(laid: Formula) -> Piece {
         Piece {
             items: laid.items,
             width: laid.width,
@@ -184,16 +187,13 @@ impl Graphic {
         let short = AXIS_HEAD[0] / 2.0 / long;
         let end = [0, 1].map(|k| to[k] - (to[k] - from[k]) * short);
         self.line(&[from, end], AXIS, Ink::Axis);
-        self.tip(from, to, long, AXIS_HEAD, Ink::Axis);
+        self.head(from, to, AXIS_HEAD, Ink::Axis);
     }
 
-    /// The head of an arrow that ends at `to`, coming from `from`, which is `long` away.
-    fn head(&mut self, from: [f32; 2], to: [f32; 2], long: f32, ink: Ink) {
-        self.tip(from, to, long, HEAD, ink);
-    }
-
-    /// An arrowhead of a size, its length and half its width, smaller on a shorter arrow.
-    fn tip(&mut self, from: [f32; 2], to: [f32; 2], long: f32, size: [f32; 2], ink: Ink) {
+    /// The head of an arrow from `from` that ends at `to`, of a size, its length and half its
+    /// width, but smaller on a shorter arrow.
+    fn head(&mut self, from: [f32; 2], to: [f32; 2], size: [f32; 2], ink: Ink) {
+        let long = (to[0] - from[0]).hypot(to[1] - from[1]).max(1e-3);
         let (dx, dy) = ((to[0] - from[0]) / long, (to[1] - from[1]) / long);
         let scale = (long / size[0]).min(1.0);
         let (length, half) = (size[0] * scale, size[1] * scale);
@@ -219,28 +219,7 @@ pub fn layout_plot(
     let (mut x, mut y) = (traced.x.clone(), traced.y.clone());
 
     let legend = legend(fonts, plot, traced, imaginary);
-    let mut bottom = plot.height;
-    for line in legend.iter().rev() {
-        let (ascent, descent) = line.iter().fold((0.0_f32, 0.0_f32), |(a, d), entry| {
-            (a.max(entry.piece.ascent), d.max(entry.piece.descent))
-        });
-        let baseline = bottom - descent;
-        let width: f32 = line.iter().map(Entry::width).sum::<f32>() + ENTRIES * gaps(line);
-        let mut at = ((plot.width - width) / 2.0).max(0.0);
-        for entry in line {
-            entry.place(&mut graphic, at, baseline);
-            let rect = Rect {
-                left: at,
-                top: baseline - ascent,
-                right: at + entry.width(),
-                bottom: baseline + descent,
-            };
-            graphic.legend.push((entry.curve, rect));
-            at += entry.width() + ENTRIES;
-        }
-        bottom = baseline - ascent - 2.0;
-    }
-
+    let end = place_legend(&mut graphic, &legend, plot);
     let x_name = name(fonts, &x, imaginary);
     let y_name = name(fonts, &y, imaginary);
     let number = |label: &str| {
@@ -265,7 +244,6 @@ pub fn layout_plot(
     let y_line = y_name.ascent.max(digits.ascent) + y_name.descent;
     let top = (y_line + 3.0).max(BEYOND + 2.0);
     let below = GAP + line(&digits) + line(&x_name).max(1.0) + 2.0;
-    let end = bottom;
     let numbers_width = |y: &Scale| {
         let (ticks, _) = y.ticks();
         ticks
@@ -322,7 +300,7 @@ pub fn layout_plot(
         }
     }
     graphic.frame = frame;
-    graphic.axes = Some(Box::new([x.clone(), y.clone()]));
+    graphic.axes = Some([x.clone(), y.clone()]);
     let across = |place: f64| frame.left + place as f32 * (frame.right - frame.left);
     let down = |place: f64| frame.bottom - place as f32 * (frame.bottom - frame.top);
 
@@ -418,7 +396,8 @@ pub fn layout_plot(
             }
             at = axis_y - TICK;
         }
-        graphic.place(piece.shift_left(axis_x - GAP), 0.0, at, Ink::Number);
+        let left = axis_x - GAP - piece.width;
+        graphic.place(piece, left, at, Ink::Number);
     }
     let names = numbers + digits.descent + x_name.ascent + 2.0;
     // Each name by its axis's arrow, and the power of ten beside it.
@@ -456,19 +435,6 @@ pub fn layout_plot(
     graphic
 }
 
-impl Piece {
-    /// It ends at `right`.
-    fn shift_left(mut self, right: f32) -> Piece {
-        let by = right - self.width;
-        self.items = self
-            .items
-            .into_iter()
-            .map(|item| item.shifted(by, 0.0))
-            .collect();
-        self
-    }
-}
-
 /// An axis's name with its unit: `t (ms)`; the unit alone without a name.
 fn name(fonts: &Fonts, scale: &Scale, imaginary: ImaginaryUnit) -> Piece {
     let name = match &scale.name {
@@ -482,36 +448,27 @@ fn name(fonts: &Fonts, scale: &Scale, imaginary: ImaginaryUnit) -> Piece {
         return name;
     };
     let unit = Row::new(vec![Node::Paren(typeset::unit(unit))]);
-    let laid = layout_unit(&fonts.math, &unit, SIZE);
-    let unit = Piece {
-        items: laid.items,
-        width: laid.width,
-        ascent: laid.ascent,
-        descent: laid.descent,
-    };
+    let unit = Piece::from(layout_unit(&fonts.math, &unit, SIZE));
     name.then(unit, 0.3 * SIZE)
 }
 
 /// The room between two entries of the legend.
 const ENTRIES: f32 = 16.0;
 
-/// How many gaps are between the entries of a line.
-fn gaps(line: &[Entry]) -> f32 {
-    line.len().saturating_sub(1) as f32
-}
-
 /// A curve in the legend: how it is drawn, and what it is called.
 struct Entry {
     /// The curve's index.
     curve: usize,
     piece: Piece,
-    looks: Option<(Looks, Ink)>,
+    /// None if it can't be drawn.
+    looks: Option<Looks>,
 }
 
 #[derive(Clone, Copy)]
-enum Looks {
-    Line(Line),
-    Arrow,
+struct Looks {
+    line: Line,
+    arrow: bool,
+    ink: Ink,
 }
 
 impl Entry {
@@ -522,21 +479,19 @@ impl Entry {
 
     fn place(&self, graphic: &mut Graphic, x: f32, baseline: f32) {
         let mut at = x;
-        if let Some((looks, ink)) = self.looks {
+        if let Some(Looks { line, arrow, ink }) = self.looks {
             let y = baseline - 0.25 * SIZE;
             let (from, to) = ([x, y], [x + SAMPLE, y]);
-            match looks {
-                Looks::Arrow => {
-                    graphic.line(&[from, [to[0] - HEAD[0] / 2.0, y]], LINE, ink);
-                    graphic.head(from, to, SAMPLE, ink);
+            let dashed = line == Line::Dashed;
+            if arrow {
+                graphic.curve(&[from, [to[0] - HEAD[0] / 2.0, y]], dashed, ink);
+                graphic.head(from, to, HEAD, ink);
+            } else {
+                if line != Line::Points {
+                    graphic.curve(&[from, to], dashed, ink);
                 }
-                Looks::Line(line) => {
-                    if line != Line::Points {
-                        graphic.curve(&[from, to], line == Line::Dashed, ink);
-                    }
-                    if matches!(line, Line::Points | Line::Both) {
-                        graphic.dot([x + SAMPLE / 2.0, y], ink);
-                    }
+                if matches!(line, Line::Points | Line::Both) {
+                    graphic.dot([x + SAMPLE / 2.0, y], ink);
                 }
             }
             at += SAMPLE + GAP;
@@ -575,14 +530,14 @@ fn legend(
                     None if !several => continue,
                     None => formula(&trace.graph),
                 };
-                let looks = match trace.graph.shape {
-                    Shape::Arrows(_) => Looks::Arrow,
-                    _ => Looks::Line(curve.line.unwrap_or(trace.drawing.line())),
-                };
                 Entry {
                     curve: index,
                     piece,
-                    looks: Some((looks, Ink::Curve(plot.color(index)))),
+                    looks: Some(Looks {
+                        line: curve.line.unwrap_or(trace.drawing.line()),
+                        arrow: matches!(trace.drawing, Drawing::Arrows(_)),
+                        ink: Ink::Curve(plot.color(index)),
+                    }),
                 }
             }
             Some(Err(_)) => Entry {
@@ -607,6 +562,33 @@ fn legend(
         }
     }
     lines
+}
+
+/// Puts the `lines` of the legend at the bottom of `plot`: how far down the rest may go.
+fn place_legend(graphic: &mut Graphic, lines: &[Vec<Entry>], plot: &Plot) -> f32 {
+    let mut bottom = plot.height;
+    for line in lines.iter().rev() {
+        let (ascent, descent) = line.iter().fold((0.0_f32, 0.0_f32), |(a, d), entry| {
+            (a.max(entry.piece.ascent), d.max(entry.piece.descent))
+        });
+        let baseline = bottom - descent;
+        let width: f32 = line.iter().map(Entry::width).sum();
+        let width = width + ENTRIES * (line.len() - 1) as f32;
+        let mut at = ((plot.width - width) / 2.0).max(0.0);
+        for entry in line {
+            entry.place(graphic, at, baseline);
+            let rect = Rect {
+                left: at,
+                top: baseline - ascent,
+                right: at + entry.width(),
+                bottom: baseline + descent,
+            };
+            graphic.legend.push((entry.curve, rect));
+            at += entry.width() + ENTRIES;
+        }
+        bottom = baseline - ascent - 2.0;
+    }
+    bottom
 }
 
 /// The axes `x` and `y`, and their frame in `room`, with a unit as long on one as on the other:
@@ -713,7 +695,7 @@ fn draw(
                     graphic.curve(&piece, dashed, ink);
                 }
                 if tip {
-                    graphic.head(small(a), small(b), long as f32, ink);
+                    graphic.head(small(a), small(b), HEAD, ink);
                 }
             }
         }

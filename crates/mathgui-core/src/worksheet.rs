@@ -340,10 +340,7 @@ impl Worksheet {
             .iter()
             .map(|&region| match &self.regions[region].content {
                 Content::Math(text) if !text.trim().is_empty() => {
-                    Some(parse(text).map_err(|error| {
-                        let column = text[..error.span.start].chars().count() + 1;
-                        format!("{error} (column {column})")
-                    }))
+                    Some(parse(text).map_err(|error| error.located(text)))
                 }
                 _ => None,
             })

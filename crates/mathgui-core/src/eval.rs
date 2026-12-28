@@ -142,12 +142,21 @@ impl Scope {
 
     /// What `expr` gives after the statements run so far, with a value for each of `names`.
     pub(crate) fn value(&self, expr: &Expr, names: &[(&str, Value)]) -> Result<Value, EvalError> {
-        let context = Context {
+        self.eval(expr, self.now(names))
+    }
+
+    /// The vector, or the number, that `each` goes through after the statements run so far.
+    pub(crate) fn values(&self, each: &Loop) -> Result<Value, EvalError> {
+        self.loop_values(each, self.now(&[]))
+    }
+
+    /// Where an expression after the statements run so far is, with a value for each of `names`.
+    fn now<'a>(&self, names: &'a [(&'a str, Value)]) -> Context<'a> {
+        Context {
             before: self.definitions.len(),
             params: names,
             function: None,
-        };
-        self.eval(expr, context)
+        }
     }
 
     fn define(&mut self, name: &str, definition: Definition) {

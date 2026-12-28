@@ -201,6 +201,15 @@ impl Plot {
             } == Plot::new(self.width, self.height)
     }
 
+    /// Whether `other` is traced from the same things: all but its size and its looks.
+    pub fn traces_as(&self, other: &Plot) -> bool {
+        let formulas = other.curves.iter().map(|curve| &curve.formula);
+        self.curves.iter().map(|c| &c.formula).eq(formulas)
+            && self.x == other.x
+            && self.y == other.y
+            && self.equal == other.equal
+    }
+
     /// An empty plot of a size in points.
     pub fn new(width: f32, height: f32) -> Plot {
         Plot {
