@@ -9,7 +9,7 @@ use eframe::egui::{
 
 use crate::action::Action;
 use crate::keymap::Platform;
-use crate::menu::{ContextMenu, Item, RECENT_FILES, SystemItem, menu_bar};
+use crate::menu::{ContextMenu, Item, RECENT_FILES, SystemItem, menu_bar, offered};
 use crate::shortcuts::overview;
 use crate::ui::{Overlay, OverlayWindow, theme, window_title};
 
@@ -54,7 +54,8 @@ pub fn egui_menus(ui: &mut Ui, platform: Platform, state: &dyn MenuState) -> Opt
 }
 
 /// The menu a right click on the worksheet opens, at the place `open` has if one asks for it
-/// this frame, and shown while it is open. Returns the action of a clicked item.
+/// this frame, and shown while it is open, without what can't be done there (see
+/// [`offered`]). Returns the action of a clicked item.
 pub fn context_popup(
     ctx: &egui::Context,
     open: Option<(egui::Pos2, ContextMenu)>,
@@ -67,13 +68,14 @@ pub fn context_popup(
         egui::Popup::open_id(ctx, id);
     }
     let (at, menu) = ctx.data(|d| d.get_temp::<(egui::Pos2, ContextMenu)>(id))?;
+    let items = offered(menu.items(platform), |action| state.enabled(action));
     let mut clicked = None;
     egui::Popup::new(id, ctx.clone(), at, egui::LayerId::background())
         .kind(egui::PopupKind::Menu)
         .open_memory(None)
         .layout(Layout::top_down_justified(Align::Min))
         .style(egui::containers::menu::menu_style)
-        .show(|ui| menu_items(ui, &menu.items(platform), platform, state, &mut clicked));
+        .show(|ui| menu_items(ui, &items, platform, state, &mut clicked));
     clicked
 }
 

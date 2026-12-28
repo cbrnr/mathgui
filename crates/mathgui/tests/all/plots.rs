@@ -471,7 +471,7 @@ fn a_right_click_chooses_the_axes_and_the_grid() {
     let mut harness = window_of(&Worksheet::read(PARABOLA).expect("a worksheet"));
     let middle = on_plot(&harness, pos2(160.0, 80.0));
     right_click(&mut harness, middle);
-    assert!(harness.query_by_label_contains("Align Left").is_some());
+    assert!(harness.query_by_label_contains("Duplicate").is_some());
     click_button(&mut harness, "Grid Lines");
     assert!(plot(&harness).grid);
     right_click(&mut harness, middle);
@@ -485,7 +485,7 @@ fn a_right_click_chooses_the_axes_and_the_grid() {
     // While the plot is edited, it stays so.
     press(&mut harness, Key::Enter);
     right_click(&mut harness, middle);
-    assert!(harness.query_by_label_contains("Align Left").is_none());
+    assert!(harness.query_by_label_contains("Duplicate").is_none());
     click_button(&mut harness, "Logarithmic y Axis");
     assert!(plot(&harness).y.log);
     assert_eq!(field(&harness), Some(Field::Curve(0)));

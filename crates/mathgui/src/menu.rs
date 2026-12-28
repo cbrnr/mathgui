@@ -191,6 +191,20 @@ impl ContextMenu {
     }
 }
 
+/// `items` without the groups between separators that have nothing to offer, no item in them
+/// `enabled`: a right click's menu shows what can be done there, the menu bar all there is.
+pub fn offered(items: Vec<Item>, enabled: impl Fn(Action) -> bool) -> Vec<Item> {
+    let offers = |group: &&[Item]| {
+        leaves(group).into_iter().any(|item| match item {
+            Item::Action { action, .. } => enabled(*action),
+            _ => true,
+        })
+    };
+    let groups = items.split(|item| *item == Item::Separator);
+    let groups: Vec<&[Item]> = groups.filter(offers).collect();
+    groups.join(&Item::Separator)
+}
+
 fn plot_items(platform: Platform) -> Vec<Item> {
     let options = PlotOption::ALL.into_iter();
     options

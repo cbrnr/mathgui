@@ -337,14 +337,28 @@ fn a_right_click_opens_the_menu_of_the_regions_selected() {
         places(&harness),
         [(72.0, 72.0), (72.0, 136.0), (72.0, 200.0)]
     );
-    // On a region not selected, it selects that one.
+    // Two have no gaps to make equal.
+    click_page(&mut harness, pos2(400.0, 400.0));
+    for index in [0, 1] {
+        let edge = edge(&harness, index);
+        with_shift(&mut harness, |h| click(h, edge));
+    }
+    let at = center(&harness, 1);
+    right_click(&mut harness, at);
+    assert!(harness.query_by_label("Align Left").is_some());
+    assert!(harness.query_by_label("Distribute Vertically").is_none());
+    press(&mut harness, Key::Escape);
+    // On a region not selected, it selects that one, which has nothing to be aligned with, and
+    // no result to round.
     click_page(&mut harness, pos2(400.0, 400.0));
     let at = center(&harness, 2);
     right_click(&mut harness, at);
     assert_eq!(selected(&harness), [2]);
-    assert!(harness.query_by_label("Align Left").is_some());
-    press(&mut harness, Key::Escape);
+    assert!(harness.query_by_label_contains("Duplicate").is_some());
     assert!(harness.query_by_label("Align Left").is_none());
+    assert!(harness.query_by_label("Reset Decimals").is_none());
+    press(&mut harness, Key::Escape);
+    assert!(harness.query_by_label_contains("Duplicate").is_none());
     assert_eq!(selected(&harness), [2]);
 }
 
