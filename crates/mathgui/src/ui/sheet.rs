@@ -49,6 +49,7 @@ use eframe::egui::{
 };
 use mathgui_core::editor::Editor;
 use mathgui_core::history::History;
+use mathgui_core::look::Look;
 use mathgui_core::mcdx::Measured;
 use mathgui_core::pages::MARGIN_Y;
 use mathgui_core::parse::{parse, parse_graph};
@@ -154,12 +155,12 @@ struct Drawn {
 
 /// A region laid out to be shown, kept from frame to frame, with what it was laid out from.
 struct Laid {
-    /// What it holds, its index, the results shown (their number) and the imaginary unit's letter:
+    /// What it holds, its index, the results shown (their number) and the worksheet's look:
     /// it is laid out again once one of them differs.
     content: Content,
     index: usize,
     results: Option<u64>,
-    imaginary: ImaginaryUnit,
+    look: Look,
     /// What it shows after its text.
     shown: Shown,
     typeset: Typeset,
@@ -174,10 +175,6 @@ pub struct Sheet {
     zoom: f32,
     /// Whether the page shows the grid.
     grid: bool,
-    /// The letter the imaginary unit is shown as.
-    imaginary: ImaginaryUnit,
-    /// Whether units are drawn in [`Colors::unit`], apart from names.
-    muted_units: bool,
     /// Where typing starts a region (the left end of its baseline), on the page in points at
     /// 100 %.
     point: Option<Pos2>,
@@ -277,8 +274,6 @@ impl Sheet {
             next_id: 0,
             zoom: 1.0,
             grid: false,
-            imaginary: ImaginaryUnit::I,
-            muted_units: true,
             point: None,
             reveal_point: false,
             caret: None,
@@ -405,7 +400,7 @@ impl Sheet {
     /// The insertion point's caret at `point`, on the page in points at 100 %: a line of
     /// text's height, `point` the left end of its baseline.
     pub fn caret_rect(&self, point: Pos2) -> Rect {
-        let line = Typeset::text(&self.fonts, "x", self.imaginary);
+        let line = Typeset::text(&self.fonts, "x", self.look().imaginary);
         let top = point.y - line.baseline();
         Rect::from_min_size(pos2(point.x, top), vec2(0.0, line.size().y))
     }
@@ -467,14 +462,9 @@ impl Sheet {
         self.grid = grid;
     }
 
-    /// Whether units are drawn muted, apart from names, in formulas and results.
-    pub fn set_muted_units(&mut self, muted: bool) {
-        self.muted_units = muted;
-    }
-
-    /// The letter formulas and results show the imaginary unit as.
-    pub fn set_imaginary(&mut self, imaginary: ImaginaryUnit) {
-        self.imaginary = imaginary;
+    /// How the worksheet looks: its results, the imaginary unit's letter, its units.
+    fn look(&self) -> Look {
+        self.state.worksheet.look
     }
 
     /// How the formula `id` is edited.
@@ -555,7 +545,7 @@ impl Sheet {
         };
         let made = self.trees.get(&(id, text.to_owned())).filter(|_| !parses);
         made.cloned()
-            .unwrap_or_else(|| typeset(text, self.imaginary))
+            .unwrap_or_else(|| typeset(text, self.look().imaginary))
     }
 
     /// Switches the formula edited between graphical mode and text mode, the caret at its
@@ -934,7 +924,7 @@ impl Sheet {
         let Some(outcome) = self.outcome(index) else {
             return Shown::Nothing;
         };
-        match (&outcome.result, outcome.shown()) {
+        match (&outcome.result, outcome.shown(self.look().results)) {
             (Err(message), _) => Shown::Error(message.clone()),
             (_, Some(value)) => Shown::Value(value),
             (_, None) => Shown::Nothing,
@@ -1265,7 +1255,7 @@ impl Sheet {
     fn inks(&self, shown: &Shown, colors: &Colors) -> Inks {
         let error = matches!(shown, Shown::Error(_));
         let ink = if error { colors.error } else { colors.ink };
-        let unit = if self.muted_units && !error {
+        let unit = if self.look().muted_units && !error {
             colors.unit
         } else {
             ink
@@ -1292,15 +1282,18 @@ impl Sheet {
     fn typeset(&self, index: usize, shown: &Shown) -> Typeset {
         let id = self.state.ids[index];
         match &self.state.worksheet.regions[index].content {
-            Content::Math(text) => {
-                Typeset::math(&self.fonts, &self.rows_for(id, text), shown, self.imaginary)
-            }
-            Content::Text(text) => Typeset::text(&self.fonts, text, self.imaginary),
-            Content::Picture(_) => Typeset::text(&self.fonts, "", self.imaginary),
+            Content::Math(text) => Typeset::math(
+                &self.fonts,
+                &self.rows_for(id, text),
+                shown,
+                self.look().imaginary,
+            ),
+            Content::Text(text) => Typeset::text(&self.fonts, text, self.look().imaginary),
+            Content::Picture(_) => Typeset::text(&self.fonts, "", self.look().imaginary),
             Content::Plot(plot) => {
                 let size = vec2(plot.width, plot.height);
                 let graphic = self.traced(index).map_or_else(Graphic::default, |traced| {
-                    layout_plot(&self.fonts, plot, traced, self.imaginary)
+                    layout_plot(&self.fonts, plot, traced, self.look().imaginary)
                 });
                 Typeset::Plot(Box::new(graphic), size)
             }
@@ -1317,7 +1310,7 @@ impl Sheet {
             && laid.content == *content
             && laid.index == index
             && laid.results == results
-            && laid.imaginary == self.imaginary
+            && laid.look == self.look()
         {
             return laid.clone();
         }
@@ -1326,7 +1319,7 @@ impl Sheet {
             content: content.clone(),
             index,
             results,
-            imaginary: self.imaginary,
+            look: self.look(),
             typeset: self.typeset(index, &shown),
             shown,
         });
@@ -1824,7 +1817,12 @@ impl Sheet {
         };
         // No result while the formula is edited: all inside the edge is what was typed. An
         // error still shows, below.
-        let laid = Typeset::math(&self.fonts, editor.root(), &Shown::Nothing, self.imaginary);
+        let laid = Typeset::math(
+            &self.fonts,
+            editor.root(),
+            &Shown::Nothing,
+            self.look().imaginary,
+        );
         let at = self.on_screen(pos2(region.x, region.y)) - vec2(0.0, laid.baseline() * zoom);
         let size = laid.size();
         let rect = Rect::from_min_size(
@@ -1983,6 +1981,7 @@ impl Sheet {
         let Some((id, group)) = self.editing else {
             return;
         };
+        let imaginary = self.look().imaginary;
         let Some(editor) = &mut self.editor else {
             return;
         };
@@ -2001,9 +2000,9 @@ impl Sheet {
                     }
                     Event::Paste(text) => {
                         editor.insert_row(if editor.is_plots() {
-                            typeset::graph_formula(text, self.imaginary)
+                            typeset::graph_formula(text, imaginary)
                         } else {
-                            typeset::formula(text, self.imaginary)
+                            typeset::formula(text, imaginary)
                         });
                         changed = true;
                     }

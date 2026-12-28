@@ -16,6 +16,7 @@ use mathgui::recent::RecentFiles;
 use mathgui::settings::{FormulaMode, Settings};
 use mathgui::ui::Overlay;
 use mathgui::ui::sheet::Shown;
+use mathgui_core::look::{Look, ResultFormat, Rounding, WorksheetFormat};
 use mathgui_core::pages::{Margins, PageSize};
 use mathgui_core::rows::{Caret, Step};
 use mathgui_core::worksheet::{Content, Format, Picture, Region, Worksheet};
@@ -2122,10 +2123,19 @@ fn settings_are_kept_between_runs() {
         formula_mode: FormulaMode::Text,
         palette: false,
         grid: true,
-        imaginary: mathgui_core::typeset::ImaginaryUnit::J,
-        muted_units: false,
-        page_size: PageSize::Letter,
-        margins: Margins::Wide,
+        format: WorksheetFormat {
+            page_size: PageSize::Letter,
+            margins: Margins::Wide,
+            look: Look {
+                results: ResultFormat {
+                    rounding: Rounding::Decimals(3),
+                    engineering: true,
+                    prefixes: false,
+                },
+                imaginary: mathgui_core::typeset::ImaginaryUnit::J,
+                muted_units: false,
+            },
+        },
     };
     let mut storage = Memory::default();
     settings.save(&mut storage);

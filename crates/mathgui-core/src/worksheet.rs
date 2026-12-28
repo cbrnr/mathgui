@@ -2,7 +2,9 @@
 //! its evaluation, top to bottom, then left to right.
 //!
 //! The file is UTF-8 text: a first line `# mathgui 1`, then `@page letter` where the pages
-//! aren't A4, `@margins narrow` where the margins aren't normal, `@break 2` for each page
+//! aren't A4, `@margins narrow` where the margins aren't normal, `@results 2 decimals prefixes`,
+//! `@imaginary j` and `@units plain` where they look otherwise than by default (see
+//! [`crate::look`]), `@break 2` for each page
 //! (from 1) that begins after a page break and
 //! `@footer center {page} / {pages}` for each text of the header and the footer (at the left,
 //! in the center or at the right; see [`crate::headers`]), then each region as a line
@@ -32,9 +34,11 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use crate::ast::Statement;
 use crate::evaluator::Evaluator;
 use crate::headers::{Edge, Side, Slot};
+use crate::look::{Look, ResultFormat, WorksheetFormat};
 use crate::pages::{LAST_PAGE, Margins, PageSize};
 use crate::plot::{Extent, Plot, Scale, Traced};
-use crate::value::{Value, format, format_as, format_real};
+use crate::typeset::ImaginaryUnit;
+use crate::value::{Value, format_real};
 
 const HEADER: &str = "# mathgui 1";
 
@@ -42,6 +46,7 @@ const HEADER: &str = "# mathgui 1";
 pub struct Worksheet {
     pub page_size: PageSize,
     pub margins: Margins,
+    pub look: Look,
     /// The pages (from 0, which is never among them) that begin after a page break.
     pub breaks: BTreeSet<usize>,
     /// The texts of the header and the footer, each a line and none of them empty (see
@@ -224,8 +229,26 @@ impl Worksheet {
         }
     }
 
-    /// Reads `line` if it is about the pages: their size or margins, a page break, or a text
-    /// of the header or footer. Whether it is.
+    /// What the Worksheet Format window sets.
+    pub fn format(&self) -> WorksheetFormat {
+        WorksheetFormat {
+            page_size: self.page_size,
+            margins: self.margins,
+            look: self.look,
+        }
+    }
+
+    /// Gives it another format. Regions stay where they are on their pages.
+    pub fn set_format(&mut self, format: WorksheetFormat) {
+        if self.page_size != format.page_size {
+            self.set_page_size(format.page_size);
+        }
+        self.margins = format.margins;
+        self.look = format.look;
+    }
+
+    /// Reads `line` if it is about the pages or the look: the pages' size or margins, how
+    /// results or units are shown, a page break, or a text of the header or footer. Whether it is.
     fn read_pages(&mut self, line: &str) -> Result<bool, String> {
         let mut words = line.split_whitespace();
         let kind = words.next();
@@ -234,6 +257,10 @@ impl Worksheet {
             .find(|e| kind.and_then(|k| k.strip_prefix('@')) == Some(e.name()));
         if let Some(edge) = edge {
             return self.read_header(edge, line).map(|()| true);
+        }
+        if kind == Some("@results") {
+            self.look.results = ResultFormat::parse(&line["@results".len()..])?;
+            return Ok(true);
         }
         let value = words.next().unwrap_or_default();
         match kind {
@@ -244,6 +271,19 @@ impl Worksheet {
             Some("@margins") => {
                 self.margins = Margins::from_name(value)
                     .ok_or_else(|| format!("{value} are no margins (narrow, normal or wide)"))?;
+            }
+            Some("@imaginary") => {
+                self.look.imaginary = ImaginaryUnit::ALL
+                    .into_iter()
+                    .find(|u| value == u.letter().to_string())
+                    .ok_or_else(|| format!("{value} is not the imaginary unit (i or j)"))?;
+            }
+            Some("@units") => {
+                self.look.muted_units = match value {
+                    "muted" => true,
+                    "plain" => false,
+                    _ => return Err(format!("{value} is not how units look (muted or plain)")),
+                };
             }
             Some("@break") => {
                 let page = value.parse().ok().filter(|p| (2..=LAST_PAGE).contains(p));
@@ -279,6 +319,15 @@ impl Worksheet {
         }
         if self.margins != Margins::default() {
             let _ = writeln!(text, "@margins {}", self.margins.name());
+        }
+        if self.look.results != ResultFormat::default() {
+            let _ = writeln!(text, "@results {}", self.look.results);
+        }
+        if self.look.imaginary != ImaginaryUnit::default() {
+            let _ = writeln!(text, "@imaginary {}", self.look.imaginary.letter());
+        }
+        if !self.look.muted_units {
+            text.push_str("@units plain\n");
         }
         for page in &self.breaks {
             let _ = writeln!(text, "@break {}", page + 1);
@@ -355,6 +404,7 @@ impl Worksheet {
     /// curves with how much of the axes it takes, and one with the axes' limits.
     pub fn report(&self) -> String {
         let mut report = String::new();
+        let format = self.look.results;
         let results = self.evaluate();
         let mut outcomes = results.outcomes.iter().peekable();
         let mut plots = results.plots.iter().peekable();
@@ -382,9 +432,9 @@ impl Worksheet {
                     let written = written
                         .strip_suffix(&format!(" = {form}"))
                         .unwrap_or(&written);
-                    writeln!(report, "{written} = {}", format_as(value, form))
+                    writeln!(report, "{written} = {}", format.value_as(value, form))
                 }
-                (_, Ok(Some(value))) => writeln!(report, "{written} {}", format(value, None)),
+                (_, Ok(Some(value))) => writeln!(report, "{written} {}", format.value(value, None)),
                 (_, Ok(None)) => writeln!(report, "{written}"),
                 (_, Err(message)) => writeln!(report, "{written}  error: {message}"),
             };
@@ -433,14 +483,17 @@ fn report_plot(report: &mut String, plot: &Plot, traced: &Traced) {
 }
 
 impl Outcome {
-    /// The value as the region shows it after its formula, in the unit and form the
-    /// statement asks for (`3.6 km/h`, `5∠30°`); none for a definition, an expression or an error.
-    pub fn shown(&self) -> Option<String> {
+    /// The value as the region shows it after its formula, written as `format` says, in the
+    /// unit and form the statement asks for (`3.6 km/h`, `5∠30°`); none for a definition, an expression or an error.
+    pub fn shown(&self, format: ResultFormat) -> Option<String> {
         let Ok(Some(value)) = &self.result else {
             return None;
         };
         let form = self.statement.as_ref().and_then(Statement::form);
-        Some(form.map_or_else(|| format(value, None), |form| format_as(value, form)))
+        Some(form.map_or_else(
+            || format.value(value, None),
+            |form| format.value_as(value, form),
+        ))
     }
 }
 

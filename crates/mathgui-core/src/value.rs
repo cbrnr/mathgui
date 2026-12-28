@@ -5,6 +5,7 @@ use num_complex::Complex64;
 
 use crate::ast::{Form, Unit};
 use crate::commands::ANGLE;
+use crate::look::{ResultFormat, Rounding};
 use crate::matrix::Matrix;
 use crate::units::{self, Dim};
 
@@ -74,62 +75,206 @@ impl From<Scalar> for Value {
     }
 }
 
-/// How many significant digits results show.
-const DIGITS: i32 = 6;
-
-/// `value` as a result shows it: its number in `unit`, or else in the unit
-/// [`units::default_unit`] gives, then the unit (`9.81 m/s^2`, `(3 - 4i) Ω`). A `unit`
-/// whose dimension isn't `value`'s is left out. A matrix has its elements in brackets, the
-/// unit after them if they share it (`[1, 2; 3, 4] N`), else each its own; of many rows
-/// or columns only the first and the last ones. See [`format_number`].
+/// `value` as a result shows it by default, with 6 significant digits; see
+/// [`ResultFormat::value`].
 pub fn format(value: &Value, unit: Option<&Unit>) -> String {
-    format_with(value, unit, format_number)
+    ResultFormat::default().value(value, unit)
 }
 
-/// `value` as a statement that asks for `form` shows it: as [`format`] does, or in polar
-/// form (`138.838∠-43.927° Ω`, see [`format_polar`]).
+/// `value` as a statement that asks for `form` shows it by default; see
+/// [`ResultFormat::value_as`].
 pub fn format_as(value: &Value, form: &Form) -> String {
-    let number = if form.polar {
-        format_polar
-    } else {
-        format_number
-    };
-    format_with(value, form.unit.as_ref(), number)
+    ResultFormat::default().value_as(value, form)
 }
 
-/// `value` in `unit` as [`format`] shows it, its numbers written by `write`.
-fn format_with(value: &Value, unit: Option<&Unit>, write: fn(Complex64) -> String) -> String {
-    let Some(dim) = value.dim() else {
-        // Elements of different units.
-        return elements(value, |e| format_with(&e.into(), None, write));
-    };
-    let scaled = |unit: Unit| units::scale(&unit).map(|scale| (unit, scale));
-    let unit = unit
-        .cloned()
-        .and_then(scaled)
-        .filter(|(_, scale)| scale.dim == dim)
-        .or_else(|| units::default_unit(dim).and_then(scaled));
-    let Some((unit, scale)) = unit else {
-        return elements(value, |e| write(e.number));
-    };
-    let text = elements(value, |e| {
-        // A plain 0 fits the others' unit as it is.
-        if e.is_plain_zero() && !dim.is_none() {
-            write(e.number)
+impl ResultFormat {
+    /// `value` as a result shows it: its number in `unit`, or else in the unit
+    /// [`units::default_unit`] gives, with a prefix if this has them, then the unit
+    /// (`9.81 m/s^2`, `(3 - 4i) Ω`). A `unit` whose dimension isn't `value`'s is left out. A
+    /// matrix has its elements in brackets, the unit after them if they share it
+    /// (`[1, 2; 3, 4] N`), else each its own; of many rows or columns only the first and the
+    /// last ones. See [`ResultFormat::number`].
+    pub fn value(&self, value: &Value, unit: Option<&Unit>) -> String {
+        self.write(value, unit, ResultFormat::number)
+    }
+
+    /// `value` as a statement that asks for `form` shows it: as [`ResultFormat::value`]
+    /// does, or in polar form (`138.838∠-43.927° Ω`, see [`ResultFormat::polar`]).
+    pub fn value_as(&self, value: &Value, form: &Form) -> String {
+        let number = if form.polar {
+            ResultFormat::polar
         } else {
-            write(e.number / scale.factor - scale.offset)
+            ResultFormat::number
+        };
+        self.write(value, form.unit.as_ref(), number)
+    }
+
+    /// `value` in `unit` as [`ResultFormat::value`] shows it, its numbers written by `write`.
+    fn write(
+        &self,
+        value: &Value,
+        unit: Option<&Unit>,
+        write: fn(&ResultFormat, Complex64) -> String,
+    ) -> String {
+        let Some(dim) = value.dim() else {
+            // Elements of different units.
+            return elements(value, |e| self.write(&e.into(), None, write));
+        };
+        let scaled = |unit: Unit| units::scale(&unit).map(|scale| (unit, scale));
+        let unit = unit
+            .cloned()
+            .and_then(scaled)
+            .filter(|(_, scale)| scale.dim == dim)
+            .or_else(|| self.own_unit(value, dim).and_then(scaled));
+        let Some((unit, scale)) = unit else {
+            return elements(value, |e| write(self, e.number));
+        };
+        let text = elements(value, |e| {
+            // A plain 0 fits the others' unit as it is.
+            if e.is_plain_zero() && !dim.is_none() {
+                write(self, e.number)
+            } else {
+                write(self, e.number / scale.factor - scale.offset)
+            }
+        });
+        // A unit that is only a degree sign follows its number without a space: 30°.
+        let space = if unit.to_string() == "\u{B0}" {
+            ""
+        } else {
+            " "
+        };
+        if text.contains(' ') && matches!(value, Value::Scalar(_)) {
+            format!("({text}){space}{unit}")
+        } else {
+            format!("{text}{space}{unit}")
         }
-    });
-    // A unit that is only a degree sign follows its number without a space: 30°.
-    let space = if unit.to_string() == "\u{B0}" {
-        ""
-    } else {
-        " "
-    };
-    if text.contains(' ') && matches!(value, Value::Scalar(_)) {
-        format!("({text}){space}{unit}")
-    } else {
-        format!("{text}{space}{unit}")
+    }
+
+    /// The unit `value`, of `dim`, is shown in when none is asked for:
+    /// [`units::default_unit`], or, with prefixes, that with the one that puts the largest
+    /// element, as it is rounded, between 1 and 1000. A matrix whose smallest element would
+    /// be below 0.001 then, and a value beyond the prefixes, have none.
+    fn own_unit(&self, value: &Value, dim: Dim) -> Option<Unit> {
+        let plain = units::default_unit(dim)?;
+        if !self.prefixes {
+            return Some(plain);
+        }
+        let sizes = || value.elements().iter().map(|e| e.number.norm());
+        let largest = sizes().fold(0.0, f64::max);
+        let smallest = sizes()
+            .filter(|&size| size > NOISE * largest)
+            .fold(largest, f64::min);
+        let prefixed = units::prefixed(&plain);
+        let suits = |factor: f64| self.round(largest / factor) < 1000.0;
+        let chosen = prefixed
+            .iter()
+            .find(|(_, factor)| suits(*factor))
+            .or(prefixed.last())
+            .filter(|(_, factor)| {
+                let (from, to) = (smallest / factor, largest / factor);
+                let single = matches!(value, Value::Scalar(_));
+                self.round(to) >= 1.0 && to < 1e6 && (single || from >= 1e-3)
+            });
+        Some(chosen.map_or(plain, |(unit, _)| unit.clone()))
+    }
+
+    /// `number` as a result shows it, in text mode's syntax: its real part as
+    /// [`ResultFormat::real`] writes it, complex as `3 - 4i`, the imaginary unit as `1i`, as
+    /// text mode reads it. A part smaller than 10⁻¹⁵ of the other is rounding noise and left
+    /// out.
+    pub fn number(&self, number: Complex64) -> String {
+        let Complex64 { re, im } = denoised(number);
+        let imaginary = |im: f64| format!("{}i", self.real(im));
+        match (re, im) {
+            (_, 0.0) => self.real(re),
+            (0.0, _) => imaginary(im),
+            (_, _) if im < 0.0 => format!("{} - {}", self.real(re), imaginary(-im)),
+            _ => format!("{} + {}", self.real(re), imaginary(im)),
+        }
+    }
+
+    /// `number` by its magnitude and its angle in degrees, above -180 and up to 180:
+    /// `5∠53.1301°`, as text mode reads it. Rounding noise is left out as in
+    /// [`ResultFormat::number`]. The angle has no powers of ten but where it is tiny.
+    pub fn polar(&self, number: Complex64) -> String {
+        let number = denoised(number);
+        let angle = ResultFormat {
+            engineering: false,
+            ..*self
+        };
+        format!(
+            "{}{ANGLE}{}\u{B0}",
+            self.real(number.norm()),
+            angle.real(number.arg().to_degrees())
+        )
+    }
+
+    /// `value` rounded: to significant digits, zeros at the end dropped, with an exponent
+    /// from 10⁶ up (or where it has more digits than are shown) and below 10⁻⁴ (`1.5e9`); or
+    /// to decimal places, all of them shown, with an exponent from 10⁹ up, and to as many
+    /// significant digits and one where nothing would be left of it. In engineering notation
+    /// it is a number from 1 to 1000 and an exponent of whole threes (`12.5e3`).
+    pub fn real(&self, value: f64) -> String {
+        match self.rounding {
+            Rounding::Digits(_) if value == 0.0 => "0".into(),
+            Rounding::Decimals(places) if value == 0.0 => fixed(0.0, places.into()),
+            _ if self.engineering => self.engineering(value),
+            Rounding::Digits(digits) => significant(value, digits.into()),
+            Rounding::Decimals(places) => {
+                let decimals = usize::from(places);
+                if value.abs() >= 1e9 {
+                    return format!("{value:.decimals$e}");
+                }
+                let text = fixed(value, decimals);
+                if text.parse() == Ok(0.0) {
+                    significant(value, decimals + 1)
+                } else {
+                    text
+                }
+            }
+        }
+    }
+
+    /// `value`, which isn't 0, in engineering notation.
+    fn engineering(&self, value: f64) -> String {
+        // The exponent of the value as it is rounded, and the number before it.
+        let scientific = match self.rounding {
+            Rounding::Digits(digits) => format!("{value:.*e}", usize::from(digits.max(1)) - 1),
+            Rounding::Decimals(_) => format!("{value:e}"),
+        };
+        let Some((mantissa, exponent)) = split_exponent(&scientific) else {
+            return scientific;
+        };
+        let mut power = exponent.div_euclid(3) * 3;
+        let shift = exponent.rem_euclid(3);
+        let mut number = mantissa * 10f64.powi(shift);
+        let text = match self.rounding {
+            Rounding::Digits(digits) => {
+                let decimals = (i32::from(digits) - 1 - shift).max(0) as usize;
+                trim_zeros(&fixed(number, decimals)).to_owned()
+            }
+            Rounding::Decimals(places) => {
+                if self.round(number.abs()) >= 1000.0 {
+                    number /= 1000.0;
+                    power += 3;
+                }
+                fixed(number, places.into())
+            }
+        };
+        if power == 0 {
+            text
+        } else {
+            format!("{text}e{power}")
+        }
+    }
+
+    /// `value` as near as it is shown.
+    fn round(&self, value: f64) -> f64 {
+        let text = match self.rounding {
+            Rounding::Digits(digits) => format!("{value:.*e}", usize::from(digits.max(1)) - 1),
+            Rounding::Decimals(places) => fixed(value, places.into()),
+        };
+        text.parse().unwrap_or(value)
     }
 }
 
@@ -171,57 +316,59 @@ fn elements(value: &Value, write: impl Fn(Scalar) -> String) -> String {
     }
 }
 
-/// `number` as a result shows it, in text mode's syntax: 6 significant digits, trailing
-/// zeros dropped, with an exponent from 10⁶ up and below 10⁻⁴ (`1.5e9`); complex as
-/// `3 - 4i`, the imaginary unit as `1i`, as text mode reads it. A part smaller than 10⁻¹⁵
-/// of the other is rounding noise and left out.
+/// `number` as a result shows it by default; see [`ResultFormat::number`].
 pub fn format_number(number: Complex64) -> String {
-    let Complex64 { re, im } = denoised(number);
-    let imaginary = |im: f64| format!("{}i", format_real(im));
-    match (re, im) {
-        (_, 0.0) => format_real(re),
-        (0.0, _) => imaginary(im),
-        (_, _) if im < 0.0 => format!("{} - {}", format_real(re), imaginary(-im)),
-        _ => format!("{} + {}", format_real(re), imaginary(im)),
-    }
+    ResultFormat::default().number(number)
 }
 
-/// `number` by its magnitude and its angle in degrees, above -180 and up to 180:
-/// `5∠53.1301°`, as text mode reads it. Rounding noise is left out as in
-/// [`format_number`].
-pub fn format_polar(number: Complex64) -> String {
-    let number = denoised(number);
-    format!(
-        "{}{ANGLE}{}\u{B0}",
-        format_real(number.norm()),
-        format_real(number.arg().to_degrees())
-    )
+/// `value` with 6 significant digits; see [`ResultFormat::real`].
+pub fn format_real(value: f64) -> String {
+    ResultFormat::default().real(value)
 }
+
+/// A part of a number this much smaller than the rest is rounding noise.
+const NOISE: f64 = 1e-15;
 
 /// `number` with a part smaller than 10⁻¹⁵ of the other, rounding noise, as 0.
 fn denoised(number: Complex64) -> Complex64 {
-    let noise = 1e-15 * number.re.abs().max(number.im.abs());
+    let noise = NOISE * number.re.abs().max(number.im.abs());
     let clean = |part: f64| if part.abs() <= noise { 0.0 } else { part };
     Complex64::new(clean(number.re), clean(number.im))
 }
 
-/// `value` with [`DIGITS`] significant digits (see [`format_number`]).
-pub fn format_real(value: f64) -> String {
-    if value == 0.0 {
-        return "0".into();
-    }
+/// `value` with this many decimal places.
+fn fixed(value: f64, decimals: usize) -> String {
+    format!("{value:.decimals$}")
+}
+
+/// `value`, which isn't 0, with at most `digits` significant digits (see
+/// [`ResultFormat::real`]).
+fn significant(value: f64, digits: usize) -> String {
+    let digits = digits.max(1);
     // The exponent after rounding: 999999.7 is 1e6.
-    let scientific = format!("{value:.*e}", (DIGITS - 1) as usize);
-    let Some((mantissa, exponent)) = scientific.split_once('e') else {
+    let scientific = format!("{value:.*e}", digits - 1);
+    let Some((_, exponent)) = split_exponent(&scientific) else {
         return scientific;
     };
-    let exponent: i32 = exponent.parse().unwrap_or(0);
-    if (-4..DIGITS).contains(&exponent) {
-        let decimals = (DIGITS - 1 - exponent).max(0) as usize;
-        trim_zeros(&format!("{value:.decimals$}")).to_owned()
+    let digits = digits as i32;
+    if (-4..digits.max(PLAIN)).contains(&exponent) {
+        let decimals = (digits - 1 - exponent).max(0) as usize;
+        // Rounded before: of 3 digits, 12345 is 12300.
+        let rounded = scientific.parse().unwrap_or(value);
+        trim_zeros(&fixed(rounded, decimals)).to_owned()
     } else {
+        let mantissa = scientific.split('e').next().unwrap_or(&scientific);
         format!("{}e{exponent}", trim_zeros(mantissa))
     }
+}
+
+/// How many digits a whole number has at most without an exponent, if fewer are significant.
+const PLAIN: i32 = 6;
+
+/// `1.5e9` as 1.5 and 9.
+fn split_exponent(scientific: &str) -> Option<(f64, i32)> {
+    let (mantissa, exponent) = scientific.split_once('e')?;
+    Some((mantissa.parse().ok()?, exponent.parse().ok()?))
 }
 
 /// `number` without the zeros that end its fraction, and its point if nothing is left after

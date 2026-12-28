@@ -6,6 +6,7 @@
 pub mod dialogs;
 pub mod focus;
 pub mod fonts;
+pub mod format;
 pub mod menus;
 pub mod palette;
 pub mod picture;
@@ -182,12 +183,19 @@ impl<'a> OverlayWindow<'a> for egui::Window<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Overlay {
     Settings,
+    /// Worksheet Format.
+    Format,
     Shortcuts,
     About,
 }
 
 impl Overlay {
-    pub const ALL: [Overlay; 3] = [Overlay::Settings, Overlay::Shortcuts, Overlay::About];
+    pub const ALL: [Overlay; 4] = [
+        Overlay::Settings,
+        Overlay::Format,
+        Overlay::Shortcuts,
+        Overlay::About,
+    ];
 
     /// The window's id, which also names its layer, so the one in front can be found.
     pub fn id(self) -> eframe::egui::Id {

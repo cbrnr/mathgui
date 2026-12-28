@@ -1,12 +1,13 @@
 //! Pages: sheets of paper with gaps between them, page breaks, the page size, and the PDF
 //! file they are exported to.
 
-use eframe::egui::{Color32, Key, Pos2, Rect, Shape, Theme, pos2, vec2};
+use eframe::egui::{self, Color32, Key, Pos2, Rect, Shape, Theme, pos2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use mathgui::action::Action;
 use mathgui::app::App;
 use mathgui::pdf::{Piece, write};
+use mathgui::ui::sheet::Shown;
 use mathgui_core::headers::{Edge, Side, Slot};
 use mathgui_core::pages::{Margins, PageSize};
 use mathgui_core::typeset::ImaginaryUnit;
@@ -234,50 +235,87 @@ fn return_goes_on_on_the_next_page_when_one_is_full() {
 }
 
 #[test]
-fn the_settings_page_size_is_the_worksheets_and_new_ones() {
+fn the_format_is_the_worksheets_and_settings_have_that_of_new_ones() {
     let mut harness = window();
-    let choose = |harness: &mut Harness<'_, App>, size: PageSize| {
-        perform(harness, Action::Settings);
-        let radio = harness.get_by_label(size.label()).rect().center();
-        click(harness, radio);
+    let choose = |harness: &mut Harness<'_, App>, window: Action, label: &str| {
+        perform(harness, window);
+        let control = harness.get_by_label(label).rect().center();
+        click(harness, control);
         perform(harness, Action::Close);
     };
     let size = |harness: &Harness<'_, App>| harness.state().sheet().page_size();
     assert_eq!(size(&harness), PageSize::A4);
-    // An empty worksheet isn't changed by it.
-    choose(&mut harness, PageSize::Letter);
+    // A new worksheet still empty follows the settings, and isn't changed by it.
+    choose(&mut harness, Action::Settings, "Letter");
     assert_eq!(size(&harness), PageSize::Letter);
     assert!(!harness.state().modified());
-    // One with something on it is, and undo takes it back.
+    // One with something on it doesn't.
     click_page(&mut harness, pos2(72.0, 72.0));
-    type_text(&mut harness, "x := 1");
+    type_text(&mut harness, "x := 12500 N =");
     press(&mut harness, Key::Escape);
-    choose(&mut harness, PageSize::A4);
-    assert_eq!(size(&harness), PageSize::A4);
-    assert_eq!(harness.state().settings().page_size, PageSize::A4);
+    choose(&mut harness, Action::Settings, "A4");
+    assert_eq!(size(&harness), PageSize::Letter);
+    // Its own format is set apart from the settings, and undo takes it back.
+    choose(&mut harness, Action::WorksheetFormat, "A4");
+    choose(&mut harness, Action::WorksheetFormat, "Muted");
+    let sheet = harness.state().sheet().worksheet();
+    assert_eq!(sheet.page_size, PageSize::A4);
+    assert!(!sheet.look.muted_units);
+    assert!(harness.state().settings().format.look.muted_units);
+    press_command(&mut harness, command(), Key::Z);
+    assert!(harness.state().sheet().worksheet().look.muted_units);
     press_command(&mut harness, command(), Key::Z);
     assert_eq!(size(&harness), PageSize::Letter);
-    // Another setting changed leaves new worksheets' size alone.
-    perform(&mut harness, Action::Settings);
-    let muted = harness.get_by_label("Muted").rect().center();
-    click(&mut harness, muted);
-    assert!(!harness.state().settings().muted_units);
-    assert_eq!(harness.state().settings().page_size, PageSize::A4);
+}
+
+#[test]
+fn results_are_shown_as_the_worksheet_format_says() {
+    let mut harness = window();
+    click_page(&mut harness, pos2(72.0, 72.0));
+    type_text(&mut harness, "x := 12500.123 N =");
+    press(&mut harness, Key::Escape);
+    let shown = |harness: &mut Harness<'_, App>| {
+        calculate(harness);
+        harness.state().sheet().shown(0)
+    };
+    let value = |text: &str| Shown::Value(text.into());
+    // New worksheets have prefixes.
+    assert_eq!(shown(&mut harness), value("12.5001 kN"));
+    perform(&mut harness, Action::WorksheetFormat);
+    let press_label = |harness: &mut Harness<'_, App>, label: &str| {
+        let control = harness.get_by_label(label).rect().center();
+        click(harness, control);
+    };
+    press_label(&mut harness, "SI prefixes");
+    assert_eq!(shown(&mut harness), value("12500.1 N"));
+    press_label(&mut harness, "Engineering notation");
+    assert_eq!(shown(&mut harness), value("12.5001e3 N"));
+    press_label(&mut harness, "Decimal places");
+    assert_eq!(shown(&mut harness), value("12.50e3 N"));
+    // How many of them, from the menu.
+    let menu = harness
+        .get_by_role(egui::accesskit::Role::ComboBox)
+        .rect()
+        .center();
+    click(&mut harness, menu);
+    press_label(&mut harness, "4 places");
+    assert_eq!(shown(&mut harness), value("12.5001e3 N"));
+    // Esc closes the window, not the worksheet's selection.
+    press(&mut harness, Key::Escape);
+    assert!(!harness.state().format_open());
 }
 
 #[test]
 fn new_regions_and_headers_begin_at_the_margins() {
     let mut harness = window();
     let choose = |harness: &mut Harness<'_, App>, margins: Margins| {
-        perform(harness, Action::Settings);
+        perform(harness, Action::WorksheetFormat);
         let radio = harness.get_by_label(margins.label()).rect().center();
         click(harness, radio);
         perform(harness, Action::Close);
     };
     choose(&mut harness, Margins::Wide);
-    // An empty worksheet isn't changed by it.
     assert_eq!(harness.state().sheet().margins(), Margins::Wide);
-    assert!(!harness.state().modified());
     perform(&mut harness, Action::InsertPlot);
     type_text(&mut harness, "x for x in 0..1");
     press(&mut harness, Key::Escape);
@@ -285,7 +323,6 @@ fn new_regions_and_headers_begin_at_the_margins() {
     // What is on the page stays where it is, and undo takes the margins back.
     choose(&mut harness, Margins::Narrow);
     assert_eq!(harness.state().sheet().margins(), Margins::Narrow);
-    assert_eq!(harness.state().settings().margins, Margins::Narrow);
     assert_eq!(regions(&harness)[0].x, 96.0);
     press_command(&mut harness, command(), Key::Z);
     assert_eq!(harness.state().sheet().margins(), Margins::Wide);
@@ -534,4 +571,29 @@ fn regions_that_reach_off_the_page_are_marked_and_told_of() {
     let (data, notice) = export_telling("off-page", &sheet);
     assert!(data.starts_with(b"%PDF-"));
     assert!(notice.is_some_and(|n| n.starts_with("1 region reaches off the page")));
+}
+
+/// Pictures of the Worksheet Format and Settings windows, light and dark, into the directory
+/// `MATHGUI_SCREENSHOTS`; skipped without it.
+#[test]
+fn screenshots_of_the_format() {
+    let Some(dir) = std::env::var_os("MATHGUI_SCREENSHOTS") else {
+        return;
+    };
+    let dir = std::path::PathBuf::from(dir);
+    for (name, theme) in [("light", Theme::Light), ("dark", Theme::Dark)] {
+        for (window, action) in [
+            ("format", Action::WorksheetFormat),
+            ("settings", Action::Settings),
+        ] {
+            let mut harness = window_with(&[(72.0, 72.0, "x := 12500 N =")]);
+            harness.ctx.set_theme(theme);
+            perform(&mut harness, action);
+            harness.run_steps(12);
+            let picture = harness.render().expect("a picture");
+            picture
+                .save(dir.join(format!("{window}-{name}.png")))
+                .expect("written");
+        }
+    }
 }

@@ -5,7 +5,9 @@ use std::path::Path;
 use std::sync::Arc;
 
 use mathgui_core::headers::{Edge, Side, Slot};
+use mathgui_core::look::{Look, ResultFormat, Rounding};
 use mathgui_core::pages::{Margins, PageSize};
+use mathgui_core::typeset::ImaginaryUnit;
 use mathgui_core::worksheet::{Content, FileError, Format, Picture, Region, Worksheet};
 use proptest::prelude::*;
 
@@ -215,6 +217,13 @@ fn the_pages_come_before_the_regions() {
         ("@page a3", "a3 is not a page size (a4 or letter)"),
         ("@page", " is not a page size (a4 or letter)"),
         ("@margins 72", "72 are no margins (narrow, normal or wide)"),
+        (
+            "@results 0 digits",
+            "0 digits is not how results are rounded (6 digits or 2 decimals)",
+        ),
+        ("@results 2 decimals x", "x has no meaning here"),
+        ("@imaginary k", "k is not the imaginary unit (i or j)"),
+        ("@units red", "red is not how units look (muted or plain)"),
         ("@break 1", "1 is not a page after the first"),
         ("@break 2 3", "3 has no meaning here"),
         ("@header top x", "top is not a side (left, center or right)"),
@@ -251,6 +260,25 @@ fn regions() -> impl Strategy<Value = Region> {
     (place, content).prop_map(|((x, y), content)| Region { x, y, content })
 }
 
+fn looks() -> impl Strategy<Value = Look> {
+    let rounding = prop_oneof![
+        (1u8..=15).prop_map(Rounding::Digits),
+        (0u8..=15).prop_map(Rounding::Decimals),
+    ];
+    let imaginary = prop::sample::select(&ImaginaryUnit::ALL);
+    (rounding, any::<[bool; 3]>(), imaginary).prop_map(
+        |(rounding, [engineering, prefixes, muted_units], imaginary)| Look {
+            results: ResultFormat {
+                rounding,
+                engineering,
+                prefixes,
+            },
+            imaginary,
+            muted_units,
+        },
+    )
+}
+
 fn slots() -> impl Strategy<Value = Slot> {
     let edge = prop::sample::select(&Edge::ALL);
     let side = prop::sample::select(&Side::ALL);
@@ -264,10 +292,11 @@ proptest! {
         breaks in prop::collection::btree_set(1usize..20, 0..4),
         letter in any::<bool>(),
         margins in prop::sample::select(&Margins::ALL),
+        look in looks(),
         headers in prop::collection::btree_map(slots(), "[@a-z*{}] ?[@a-z*{}]", 0..6),
     ) {
         let page_size = if letter { PageSize::Letter } else { PageSize::A4 };
-        let worksheet = Worksheet { page_size, margins, breaks, headers, regions };
+        let worksheet = Worksheet { page_size, margins, look, breaks, headers, regions };
         prop_assert_eq!(read(&worksheet.write()), Ok(worksheet));
     }
 }

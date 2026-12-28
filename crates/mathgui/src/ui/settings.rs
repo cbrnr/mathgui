@@ -2,13 +2,11 @@
 
 use eframe::egui::{self, Ui};
 
-use mathgui_core::pages::{Margins, PageSize};
-use mathgui_core::typeset::ImaginaryUnit;
-
 use crate::action::Action;
 use crate::keymap::{Keymap, Platform};
 use crate::settings::{FormulaMode, Settings, Theme};
 use crate::ui::focus::{self, Ring};
+use crate::ui::format;
 use crate::ui::push_button::PushButton;
 use crate::ui::{Overlay, OverlayWindow, window_title};
 
@@ -21,8 +19,10 @@ pub fn settings_window(ctx: &egui::Context, open: &mut bool, settings: &mut Sett
         .resizable(false)
         .min_width(WIDTH)
         .show_overlay(ctx, Overlay::Settings, open, |ui| {
+            heading(ui, "General");
             egui::Grid::new("settings")
                 .num_columns(2)
+                .min_col_width(LABELS)
                 .spacing([GAP, 6.0])
                 .show(ui, |ui| {
                     ui.label("Theme");
@@ -48,43 +48,10 @@ pub fn settings_window(ctx: &egui::Context, open: &mut bool, settings: &mut Sett
                         .map(|c| c.display(Platform::current()))
                         .unwrap_or_default();
                     hint(ui, &format!("{switch} switches the formula edited."));
-                    ui.label("Page size");
-                    ui.horizontal(|ui| {
-                        for size in PageSize::ALL {
-                            focus::control(ui, Ring::Radio, |ui| {
-                                ui.radio_value(&mut settings.page_size, size, size.label())
-                            });
-                        }
-                    });
-                    ui.end_row();
-                    ui.label("Margins");
-                    ui.horizontal(|ui| {
-                        for margins in Margins::ALL {
-                            focus::control(ui, Ring::Radio, |ui| {
-                                ui.radio_value(&mut settings.margins, margins, margins.label())
-                            });
-                        }
-                    });
-                    ui.end_row();
-                    hint(ui, "Both for this worksheet and new ones.");
-                    ui.label("Imaginary unit");
-                    ui.horizontal(|ui| {
-                        for unit in ImaginaryUnit::ALL {
-                            focus::control(ui, Ring::Radio, |ui| {
-                                let label = unit.letter().to_string();
-                                ui.radio_value(&mut settings.imaginary, unit, label)
-                            });
-                        }
-                    });
-                    ui.end_row();
-                    hint(ui, "Typing either works.");
-                    ui.label("Units");
-                    focus::control(ui, Ring::Checkbox, |ui| {
-                        ui.checkbox(&mut settings.muted_units, "Muted")
-                    });
-                    ui.end_row();
-                    hint(ui, "Drawn in gray, apart from names.");
                 });
+            ui.add_space(14.0);
+            heading(ui, "New worksheets");
+            format::rows(ui, &mut settings.format);
             ui.add_space(6.0);
             if ui.add(PushButton::new("Restore Defaults")).clicked() {
                 // What the View menu sets stays as it is.
@@ -99,14 +66,26 @@ pub fn settings_window(ctx: &egui::Context, open: &mut bool, settings: &mut Sett
     *settings != before
 }
 
+/// The label columns' least width, so that all begin their values at one place.
+pub(super) const LABELS: f32 = 100.0;
+
 /// Space between the label and value columns.
-const GAP: f32 = 12.0;
+pub(super) const GAP: f32 = 12.0;
 
 /// The window's least width: room for the longest row on one line.
-const WIDTH: f32 = 300.0;
+pub(super) const WIDTH: f32 = 300.0;
+
+/// The heading of a group of rows: larger than their text, as the interface's font has no
+/// bold one.
+fn heading(ui: &mut Ui, text: &str) {
+    ui.label(egui::RichText::new(text).size(HEADING).strong());
+    ui.add_space(4.0);
+}
+
+const HEADING: f32 = 18.0;
 
 /// A hint below a row, in the value's column.
-fn hint(ui: &mut Ui, text: &str) {
+pub(super) fn hint(ui: &mut Ui, text: &str) {
     ui.label("");
     ui.add(super::hint(text));
     ui.end_row();

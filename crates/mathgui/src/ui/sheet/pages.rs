@@ -13,6 +13,7 @@
 use std::ops::Range;
 
 use eframe::egui::{self, Id, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
+use mathgui_core::look::WorksheetFormat;
 use mathgui_core::pages::{MARGIN_Y, Margins, PageSize};
 use mathgui_core::space::{Block, room};
 
@@ -46,15 +47,9 @@ impl Sheet {
         self.state.worksheet.margins
     }
 
-    /// Gives the worksheet's pages another size or other margins. Regions stay where they are
-    /// across the page.
-    pub fn set_pages(&mut self, size: PageSize, margins: Margins) {
-        self.change(None, |state| {
-            if state.worksheet.page_size != size {
-                state.worksheet.set_page_size(size);
-            }
-            state.worksheet.margins = margins;
-        });
+    /// Gives the worksheet another format. Regions stay where they are across the page.
+    pub fn set_format(&mut self, format: WorksheetFormat) {
+        self.change(None, |state| state.worksheet.set_format(format));
     }
 
     /// How wide something put at `x` on the page may be: up to the right margin, or where it

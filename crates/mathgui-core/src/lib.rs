@@ -1,7 +1,7 @@
 //! MathGUI's model without GUI: the math language (syntax tree, parser, printer, units,
 //! values, evaluator, built-in functions and backslash commands), its integrals, derivatives and
 //! roots, the worksheet and its file format, the evaluation of only what a change affects, its
-//! plots, its pages with their header and footer, undo and redo, the editing tree of formulas
+//! plots, its pages with their header and footer, its look, undo and redo, the editing tree of formulas
 //! with its caret, the structural editor that changes it, formulas typeset as editing trees, and the Markdown
 //! subset of text regions, and the import of MathCAD `.mcdx` files.
 
@@ -14,6 +14,7 @@ pub mod eval;
 pub mod evaluator;
 pub mod headers;
 pub mod history;
+pub mod look;
 pub mod markdown;
 pub mod matrix;
 pub mod mcdx;

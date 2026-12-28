@@ -337,6 +337,35 @@ pub fn default_unit(dim: Dim) -> Option<Unit> {
     Some(Unit::new(factors))
 }
 
+/// The prefixes results are shown with, smallest first: those in steps of a thousand that are
+/// common.
+const SHOWN_PREFIXES: [&str; 11] = ["f", "p", "n", "\u{B5}", "m", "", "k", "M", "G", "T", "P"];
+
+/// `unit`, one [`default_unit`] gave, with the prefixes a result may have, and what each is
+/// in SI, smallest first; none for a unit of several, or with a power. Those nobody writes are
+/// left out: times and temperatures have none above 1 (3600 s), lengths none above km, and
+/// masses go up to kg.
+pub fn prefixed(unit: &Unit) -> Vec<(Unit, f64)> {
+    let [(name, 1)] = unit.factors.as_slice() else {
+        return Vec::new();
+    };
+    let (name, last) = match name.as_str() {
+        "kg" => ("g", "k"),
+        "m" => ("m", "k"),
+        "s" | "K" => (name.as_str(), ""),
+        name => (name, "P"),
+    };
+    let end = SHOWN_PREFIXES.iter().position(|&p| p == last);
+    SHOWN_PREFIXES[..=end.unwrap_or(SHOWN_PREFIXES.len() - 1)]
+        .iter()
+        .filter_map(|prefix| {
+            let name = format!("{prefix}{name}");
+            let factor = lookup(&name)?.factor;
+            Some((Unit::named(&name), factor))
+        })
+        .collect()
+}
+
 /// Which nodes of `row` belong to a unit after a number, as the parser reads them: a unit
 /// name right after a number or a `)` (`5m`, `4iΩ`, `(3 - 4i)Ω`), or a fraction or
 /// parentheses that hold only units (`5` m over s); then its powers, and units after `*`

@@ -20,6 +20,7 @@ use crate::ui::Overlay;
 use crate::ui::dialogs::{Answer, notice, unsaved_question};
 use crate::ui::focus::Windows;
 use crate::ui::fonts::apply_fonts;
+use crate::ui::format::format_window;
 use crate::ui::menus::{MenuState, about_window, context_popup, egui_menu_bar, shortcuts_window};
 use crate::ui::palette;
 use crate::ui::settings::settings_window;
@@ -122,6 +123,7 @@ pub struct App {
     shortcuts_open: bool,
     about_open: bool,
     settings_open: bool,
+    format_open: bool,
     /// The window that has the keyboard, and the focus each window had.
     windows: Windows,
     /// The system's app mode where winit can't tell it (Windows, Linux), which System
@@ -173,6 +175,7 @@ impl App {
             shortcuts_open: false,
             about_open: false,
             settings_open: false,
+            format_open: false,
             windows: Windows::default(),
             app_mode: AppMode::new(),
             theme_applied: None,
@@ -307,13 +310,14 @@ impl App {
     /// new worksheet without a file, and tells what wasn't imported. Changes to the one
     /// shown are lost: ask first ([`Pending::Open`]).
     fn import(&mut self, path: &Path) {
-        let import = match document::read_mcdx(path) {
+        let mut import = match document::read_mcdx(path) {
             Ok(import) => import,
             Err(error) => {
                 self.notice = Some(format!("{error:#}"));
                 return;
             }
         };
+        import.worksheet.look = self.options.settings.format.look;
         self.saved = empty_worksheet(&self.options.settings);
         self.sheet.set_worksheet(import.worksheet.clone());
         self.path = None;
@@ -497,6 +501,10 @@ impl App {
         self.shortcuts_open
     }
 
+    pub fn format_open(&self) -> bool {
+        self.format_open
+    }
+
     pub fn settings_open(&self) -> bool {
         self.settings_open
     }
@@ -510,10 +518,9 @@ impl App {
     }
 
     /// Changes the settings; the theme applies from the next frame. A new worksheet still
-    /// empty takes their page size and margins.
+    /// empty takes their format for new ones.
     pub fn set_settings(&mut self, settings: Settings) {
-        let pages = |settings: &Settings| (settings.page_size, settings.margins);
-        let changed = pages(&settings) != pages(&self.options.settings);
+        let changed = settings.format != self.options.settings.format;
         let new = self.sheet.worksheet() == &empty_worksheet(&self.options.settings);
         self.options.settings = settings;
         if changed && new && self.path.is_none() {
@@ -611,6 +618,7 @@ impl App {
             .into_iter()
             .filter(|&overlay| match overlay {
                 Overlay::Settings => self.settings_open,
+                Overlay::Format => self.format_open,
                 Overlay::Shortcuts => self.shortcuts_open,
                 Overlay::About => self.about_open,
             })
@@ -633,6 +641,7 @@ impl App {
     fn overlay_open(&mut self, overlay: Overlay) -> &mut bool {
         match overlay {
             Overlay::Settings => &mut self.settings_open,
+            Overlay::Format => &mut self.format_open,
             Overlay::Shortcuts => &mut self.shortcuts_open,
             Overlay::About => &mut self.about_open,
         }
@@ -713,27 +722,14 @@ impl App {
         }
         shortcuts_window(&ctx, &mut self.shortcuts_open, platform);
         about_window(&ctx, &mut self.about_open);
-        // The page size and margins shown there are the worksheet's.
-        let (page_size, margins) = (self.sheet.page_size(), self.sheet.margins());
-        let mut settings = Settings {
-            page_size,
-            margins,
-            ..self.options.settings.clone()
-        };
+        let mut settings = self.options.settings.clone();
         if settings_window(&ctx, &mut self.settings_open, &mut settings) {
-            let chosen = (settings.page_size, settings.margins);
-            // Those not changed stay as they are for new worksheets.
-            if chosen.0 == page_size {
-                settings.page_size = self.options.settings.page_size;
-            }
-            if chosen.1 == margins {
-                settings.margins = self.options.settings.margins;
-            }
             self.set_settings(settings);
-            if chosen != (page_size, margins) {
-                self.sheet.set_pages(chosen.0, chosen.1);
-            }
             self.apply_theme(&ctx);
+        }
+        let mut format = self.sheet.worksheet().format();
+        if format_window(&ctx, &mut self.format_open, &mut format) {
+            self.sheet.set_format(format);
         }
         if self.question.is_some() {
             let name = document::name(self.path.as_deref());
@@ -766,9 +762,6 @@ impl App {
         self.sheet.set_mode(self.options.settings.formula_mode);
         self.sheet.set_title(&self.worksheet_title());
         self.sheet.set_grid(self.options.settings.grid);
-        self.sheet.set_imaginary(self.options.settings.imaginary);
-        self.sheet
-            .set_muted_units(self.options.settings.muted_units);
         egui::CentralPanel::default()
             .frame(egui::Frame::central_panel(ui.style()).fill(theme::desk_fill(ui.visuals())))
             .show(ui, |ui| self.sheet.show(ui, keys));
@@ -859,6 +852,10 @@ impl App {
             Action::Settings => {
                 self.settings_open = true;
                 self.bring_to_front(ctx, Overlay::Settings);
+            }
+            Action::WorksheetFormat => {
+                self.format_open = true;
+                self.bring_to_front(ctx, Overlay::Format);
             }
             Action::ZoomIn => self.sheet.step_zoom(true),
             Action::ZoomOut => self.sheet.step_zoom(false),
@@ -974,13 +971,11 @@ impl eframe::App for App {
     }
 }
 
-/// A new worksheet, its pages as `settings` have them.
+/// A new worksheet, in the format `settings` have for it.
 fn empty_worksheet(settings: &Settings) -> Worksheet {
-    Worksheet {
-        page_size: settings.page_size,
-        margins: settings.margins,
-        ..Worksheet::default()
-    }
+    let mut worksheet = Worksheet::default();
+    worksheet.set_format(settings.format);
+    worksheet
 }
 
 /// What the menus show: what can be done now, and the toggles' states.

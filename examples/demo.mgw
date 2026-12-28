@@ -1,4 +1,5 @@
 # mathgui 1
+@results 6 digits prefixes
 @footer center {page} / {pages}
 @break 2
 @break 3
@@ -108,8 +109,8 @@ r(8) =
 ## 5  Units
 @text 72,1232
 A unit follows its number: `120 km`, `9.81 m/s^2`.
-Results come in SI units. Name another one after
-the `=` to convert: `v = km/h`.
+Results come in SI units, with a prefix that suits them.
+Name another unit after the `=` to convert: `v = km/h`.
 
 A name right after a number is always a unit, so
 $m$ is free for a mass. To multiply, write `2*m`.
@@ -130,8 +131,10 @@ v = mph
 m := 1200 kg
 @math 456,1392
 E := m*v^2/2 = kWh
-@math 456,1440
+@math 456,1472
 T := 25 °C = °F
+@math 456,1432
+F_g := m*9.81 m/s^2 =
 @math 584,1352
 sin(30°) =
 @text 72,1496
@@ -143,7 +146,7 @@ On their own, $i$ and $j$ are ordinary names.
 For a magnitude and an angle, type `@`: `5@30°`.
 End with `= @` to show a value that way.
 
-Settings (⌘,) choose whether results show $i$ or $j$.
+File → Worksheet Format… has the choice of $i$ or $j$.
 @math 456,1528
 z := 3 + 4i
 @math 584,1528
@@ -220,7 +223,8 @@ Then space us evenly.
 ## 10  Pages and PDF
 @text 72,2600
 File → Export as PDF… writes the pages as you see them.
-Settings (⌘,) have the page size and the margins.
+File → Worksheet Format… has the page size,
+the margins, and how results are rounded.
 
 Insert → Page Break starts a new page at the caret.
 Backspace at the top of that page removes it.

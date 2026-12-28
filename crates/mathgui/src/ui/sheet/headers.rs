@@ -115,7 +115,12 @@ impl Sheet {
             return None;
         }
         let blocks = [Block::Line(filled(text, values))];
-        let laid = Typeset::Text(layout_text(&self.fonts, &blocks, SIZE, self.imaginary));
+        let laid = Typeset::Text(layout_text(
+            &self.fonts,
+            &blocks,
+            SIZE,
+            self.look().imaginary,
+        ));
         let worksheet = &self.state.worksheet;
         let (_, _, y) = line(worksheet, slot.edge);
         let at = pos2(left(worksheet, slot, laid.size().x), y - laid.baseline());

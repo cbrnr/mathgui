@@ -1,0 +1,115 @@
+//! How a worksheet looks: how its results are rounded and written, the letter of the
+//! imaginary unit, and whether units are set apart. It is the document's, kept in its file, so
+//! that it looks the same wherever it is opened.
+
+use std::fmt;
+
+use crate::pages::{Margins, PageSize};
+use crate::typeset::ImaginaryUnit;
+
+/// What the Worksheet Format window sets: a worksheet's pages and its look.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct WorksheetFormat {
+    pub page_size: PageSize,
+    pub margins: Margins,
+    pub look: Look,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Look {
+    pub results: ResultFormat,
+    /// The letter formulas and results show the imaginary unit as.
+    pub imaginary: ImaginaryUnit,
+    /// Whether units are drawn in a muted color, apart from names.
+    pub muted_units: bool,
+}
+
+/// What a file has that says nothing of it.
+impl Default for Look {
+    fn default() -> Look {
+        Look {
+            results: ResultFormat::default(),
+            imaginary: ImaginaryUnit::I,
+            muted_units: true,
+        }
+    }
+}
+
+/// How results are written. Only what is shown is rounded: later formulas compute with the
+/// full value.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ResultFormat {
+    pub rounding: Rounding,
+    /// Whether powers of ten go in steps of three: 12.5×10³.
+    pub engineering: bool,
+    /// Whether a result without a unit asked for takes an SI prefix that suits it: 12.5 kN,
+    /// not 12500 N.
+    pub prefixes: bool,
+}
+
+/// What results are rounded to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Rounding {
+    /// This many significant digits, zeros at the end left out: 2.5.
+    Digits(u8),
+    /// This many decimal places, all shown: 2.50.
+    Decimals(u8),
+}
+
+impl Default for Rounding {
+    fn default() -> Rounding {
+        Rounding::Digits(6)
+    }
+}
+
+/// How many digits or decimal places there are at most: about what a value has.
+const MOST: u8 = 15;
+
+impl ResultFormat {
+    /// Reads what [`fmt::Display`] writes: `4 digits`, `2 decimals engineering prefixes`.
+    pub fn parse(text: &str) -> Result<ResultFormat, String> {
+        let mut words = text.split_whitespace();
+        let count = words.next().unwrap_or_default();
+        let kind = words.next().unwrap_or_default();
+        let number = count.parse::<u8>().ok();
+        let rounding = match (kind, number) {
+            ("digits", Some(n @ 1..=MOST)) => Rounding::Digits(n),
+            ("decimals", Some(n @ 0..=MOST)) => Rounding::Decimals(n),
+            _ => {
+                return Err(format!(
+                    "{} is not how results are rounded (6 digits or 2 decimals)",
+                    format!("{count} {kind}").trim()
+                ));
+            }
+        };
+        let mut format = ResultFormat {
+            rounding,
+            ..ResultFormat::default()
+        };
+        for word in words {
+            match word {
+                "engineering" => format.engineering = true,
+                "prefixes" => format.prefixes = true,
+                _ => return Err(format!("{word} has no meaning here")),
+            }
+        }
+        Ok(format)
+    }
+}
+
+/// As the file and the settings keep it.
+impl fmt::Display for ResultFormat {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.rounding {
+            Rounding::Digits(n) => write!(f, "{n} digits")?,
+            Rounding::Decimals(n) => write!(f, "{n} decimals")?,
+        }
+        if self.engineering {
+            f.write_str(" engineering")?;
+        }
+        if self.prefixes {
+            f.write_str(" prefixes")?;
+        }
+        Ok(())
+    }
+}

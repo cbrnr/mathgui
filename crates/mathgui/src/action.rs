@@ -19,6 +19,8 @@ pub enum Action {
     Import,
     Save,
     SaveAs,
+    /// Opens the window that sets the worksheet's pages and its look.
+    WorksheetFormat,
     /// Writes the worksheet to a PDF file, chosen in a file dialog.
     ExportPdf,
     Undo,
@@ -128,6 +130,7 @@ impl Action {
             Action::Import => "Import…",
             Action::Save => "Save",
             Action::SaveAs => "Save As…",
+            Action::WorksheetFormat => "Worksheet Format…",
             Action::ExportPdf => "Export as PDF…",
             Action::Undo => "Undo",
             Action::Redo => "Redo",

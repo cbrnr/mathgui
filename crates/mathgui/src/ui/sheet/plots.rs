@@ -562,7 +562,7 @@ impl Sheet {
         };
         let results = self.calculator.latest().map(|r| r.generation);
         let size = [plot.width, plot.height];
-        let key = (results, self.field, size, self.imaginary);
+        let key = (results, self.field, size, self.look().imaginary);
         if self.sound.as_ref().is_some_and(|sound| sound.key == key) {
             return;
         }
@@ -581,7 +581,7 @@ impl Sheet {
             }
             (None, None) => return,
         };
-        let graphic = layout_plot(&self.fonts, &plot, &traced, self.imaginary);
+        let graphic = layout_plot(&self.fonts, &plot, &traced, self.look().imaginary);
         self.sound = Some(Sound {
             key,
             typeset: Rc::new(Typeset::Plot(Box::new(graphic), vec2(size[0], size[1]))),
@@ -706,8 +706,9 @@ impl Sheet {
                 _ if field == edited => None,
                 _ => Some(self.rows_for(id, plot.text(field))),
             };
-            let typeset =
-                rows.map(|rows| Typeset::math(&self.fonts, &rows, &Shown::Nothing, self.imaginary));
+            let typeset = rows.map(|rows| {
+                Typeset::math(&self.fonts, &rows, &Shown::Nothing, self.look().imaginary)
+            });
             let size = typeset.as_ref().map_or_else(
                 || {
                     let font = FontId::monospace(FONT_SIZE * zoom);

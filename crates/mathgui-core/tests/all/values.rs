@@ -1,7 +1,9 @@
 //! How results show numbers.
 
+use mathgui_core::look::ResultFormat;
 use mathgui_core::parse::parse_expr;
 use mathgui_core::value::{format_number, format_real};
+use mathgui_core::worksheet::Worksheet;
 use num_complex::Complex64;
 use proptest::prelude::*;
 
@@ -36,6 +38,91 @@ fn shows_complex_numbers_without_rounding_noise() {
     assert_eq!(format_number(Complex64::new(1e-20, 0.0)), "1e-20");
 }
 
+fn format(text: &str) -> ResultFormat {
+    ResultFormat::parse(text).expect("a format")
+}
+
+#[test]
+fn rounds_to_the_digits_or_decimal_places_asked_for() {
+    let cases = [
+        ("3 digits", 0.123456, "0.123"),
+        ("3 digits", 2.5, "2.5"),
+        // The digits not shown are zeros, not those of the value.
+        ("3 digits", 12345.0, "12300"),
+        ("3 digits", 999999.0, "1e6"),
+        ("10 digits", 1234567.891, "1234567.891"),
+        ("1 digits", 0.96, "1"),
+        ("2 decimals", 2.5, "2.50"),
+        ("2 decimals", 0.0, "0.00"),
+        ("2 decimals", -0.0, "0.00"),
+        ("2 decimals", 1234567.891, "1234567.89"),
+        ("2 decimals", 6.02214076e23, "6.02e23"),
+        // Never 0.00 for what isn't 0.
+        ("2 decimals", 0.0034, "0.0034"),
+        ("2 decimals", 0.0000034, "3.4e-6"),
+        ("0 decimals", 2.7, "3"),
+        ("0 decimals", 0.3, "0.3"),
+        ("6 digits engineering", 12500.0, "12.5e3"),
+        ("6 digits engineering", 125.0, "125"),
+        ("6 digits engineering", 0.05, "50e-3"),
+        ("6 digits engineering", 999999.9, "1e6"),
+        ("2 digits engineering", 123456.0, "120e3"),
+        ("2 decimals engineering", 12500.0, "12.50e3"),
+        ("2 decimals engineering", 999999.9999, "1.00e6"),
+    ];
+    for (rounding, value, shown) in cases {
+        assert_eq!(format(rounding).real(value), shown, "{value}, {rounding}");
+    }
+    let polar = format("1 decimals engineering").polar(Complex64::new(0.0, 5000.0));
+    assert_eq!(polar, "5.0e3\u{2220}90.0\u{B0}");
+}
+
+#[test]
+fn results_take_the_prefix_that_suits_them() {
+    let shown = |format: &str, formula: &str| {
+        let text = format!("# mathgui 1\n@results {format}\n@math 0,0\n{formula}\n");
+        let report = Worksheet::read(&text).expect("a worksheet").report();
+        report
+            .trim()
+            .rsplit(" = ")
+            .next()
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let cases = [
+        ("12500 N =", "12.5 kN"),
+        ("0.0033 A =", "3.3 mA"),
+        ("125 N =", "125 N"),
+        ("0 V =", "0 V"),
+        ("999.9999999 V =", "1 kV"),
+        ("0.00000047 F =", "470 nF"),
+        // The unit asked for wins.
+        ("12500 N = N", "12500 N"),
+        // As people write them.
+        ("0.005 kg =", "5 g"),
+        ("12500 kg =", "12500 kg"),
+        ("3600 s =", "3600 s"),
+        ("0.02 s =", "20 ms"),
+        ("1200 K =", "1200 K"),
+        ("384400000 m =", "384400 km"),
+        // Beyond the prefixes, and units with a power or of several.
+        ("1.6e-19 C =", "1.6e-19 C"),
+        ("1e25 J =", "1e25 J"),
+        ("0.0001 m^2 =", "0.0001 m^2"),
+        ("12500 m/s =", "12500 m/s"),
+        ("12500 =", "12500"),
+        ("(3000 - 4000i) ohm =", "(3 - 4i) k\u{3A9}"),
+        ("[1500; 0; 20] V =", "[1.5; 0; 0.02] kV"),
+        // One prefix doesn't suit all elements.
+        ("[12500; 0.5] N =", "[12500; 0.5] N"),
+    ];
+    for (formula, result) in cases {
+        assert_eq!(shown("6 digits prefixes", formula), result, "{formula}");
+    }
+    assert_eq!(shown("6 digits", "12500 N ="), "12500 N");
+    assert_eq!(shown("2 decimals prefixes", "12500 N ="), "12.50 kN");
+}
+
 proptest! {
     /// A result's text reads back, in text mode, as the value to 6 significant digits.
     #[test]
@@ -45,5 +132,23 @@ proptest! {
             return Err(TestCaseError::fail(format!("{text} is not a number")));
         };
         prop_assert!((read - value.abs()).abs() <= 5e-6 * value.abs(), "{} {}", text, value);
+    }
+
+    /// So it does in any format, as near as that shows it, and a value that isn't 0 never
+    /// shows as 0.
+    #[test]
+    fn results_of_any_format_read_back(
+        value in prop_oneof![prop::num::f64::NORMAL, -1e7..1e7],
+        digits in 1u8..=12,
+        engineering in any::<bool>(),
+    ) {
+        for kind in ["digits", "decimals"] {
+            let notation = if engineering { " engineering" } else { "" };
+            let text = format(&format!("{digits} {kind}{notation}")).real(value);
+            let read: f64 = text.parse().expect("a number");
+            let near = 0.6 * 10f64.powi(1 - i32::from(digits)) * value.abs();
+            let near = if kind == "digits" { near } else { near.max(0.6 * 10f64.powi(-i32::from(digits))) };
+            prop_assert!(read != 0.0 && (read - value).abs() <= near, "{} {} {}", text, value, kind);
+        }
     }
 }

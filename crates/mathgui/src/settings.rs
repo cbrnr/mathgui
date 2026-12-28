@@ -2,6 +2,7 @@
 
 use eframe::Storage;
 use eframe::egui;
+use mathgui_core::look::{Look, ResultFormat, WorksheetFormat};
 use mathgui_core::pages::{Margins, PageSize};
 use mathgui_core::typeset::ImaginaryUnit;
 
@@ -13,6 +14,7 @@ const GRID_KEY: &str = "mathgui.grid";
 const IMAGINARY_KEY: &str = "mathgui.imaginary_unit";
 const PAGE_SIZE_KEY: &str = "mathgui.page_size";
 const MARGINS_KEY: &str = "mathgui.margins";
+const RESULTS_KEY: &str = "mathgui.results";
 const MUTED_UNITS_KEY: &str = "mathgui.muted_units";
 
 /// How a formula is edited: graphically, as a tree of fractions, scripts and roots with a
@@ -115,16 +117,9 @@ pub struct Settings {
     pub palette: bool,
     /// Whether the page shows the grid regions snap to.
     pub grid: bool,
-    /// The letter formulas and results show the imaginary unit as.
-    pub imaginary: ImaginaryUnit,
-    /// Whether units are drawn in a muted color, set apart from names, in formulas edited
-    /// either way and in results.
-    pub muted_units: bool,
-    /// The size of new worksheets' pages. Each worksheet keeps its own in its file; the
-    /// Settings window shows that of the one open, and sets both.
-    pub page_size: PageSize,
-    /// The margins of new worksheets' pages, kept and set as their size is.
-    pub margins: Margins,
+    /// The pages and the look of new worksheets. Each worksheet keeps its own in its file,
+    /// which the Worksheet Format window sets.
+    pub format: WorksheetFormat,
 }
 
 impl Default for Settings {
@@ -135,10 +130,16 @@ impl Default for Settings {
             formula_mode: FormulaMode::Graphical,
             palette: true,
             grid: false,
-            imaginary: ImaginaryUnit::I,
-            muted_units: true,
-            page_size: PageSize::default(),
-            margins: Margins::default(),
+            format: WorksheetFormat {
+                look: Look {
+                    results: ResultFormat {
+                        prefixes: true,
+                        ..ResultFormat::default()
+                    },
+                    ..Look::default()
+                },
+                ..WorksheetFormat::default()
+            },
         }
     }
 }
@@ -164,22 +165,29 @@ impl Settings {
             grid: get(GRID_KEY)
                 .and_then(|v| v.trim().parse().ok())
                 .unwrap_or(defaults.grid),
-            imaginary: get(IMAGINARY_KEY)
-                .and_then(|v| {
-                    ImaginaryUnit::ALL
-                        .into_iter()
-                        .find(|u| v.trim() == u.letter().to_string())
-                })
-                .unwrap_or(defaults.imaginary),
-            muted_units: get(MUTED_UNITS_KEY)
-                .and_then(|v| v.trim().parse().ok())
-                .unwrap_or(defaults.muted_units),
-            page_size: get(PAGE_SIZE_KEY)
-                .and_then(|v| PageSize::from_name(v.trim()))
-                .unwrap_or(defaults.page_size),
-            margins: get(MARGINS_KEY)
-                .and_then(|v| Margins::from_name(v.trim()))
-                .unwrap_or(defaults.margins),
+            format: WorksheetFormat {
+                page_size: get(PAGE_SIZE_KEY)
+                    .and_then(|v| PageSize::from_name(v.trim()))
+                    .unwrap_or(defaults.format.page_size),
+                margins: get(MARGINS_KEY)
+                    .and_then(|v| Margins::from_name(v.trim()))
+                    .unwrap_or(defaults.format.margins),
+                look: Look {
+                    results: get(RESULTS_KEY)
+                        .and_then(|v| ResultFormat::parse(&v).ok())
+                        .unwrap_or(defaults.format.look.results),
+                    imaginary: get(IMAGINARY_KEY)
+                        .and_then(|v| {
+                            ImaginaryUnit::ALL
+                                .into_iter()
+                                .find(|u| v.trim() == u.letter().to_string())
+                        })
+                        .unwrap_or(defaults.format.look.imaginary),
+                    muted_units: get(MUTED_UNITS_KEY)
+                        .and_then(|v| v.trim().parse().ok())
+                        .unwrap_or(defaults.format.look.muted_units),
+                },
+            },
         }
     }
 
@@ -190,9 +198,15 @@ impl Settings {
         storage.set_string(FORMULA_MODE_KEY, self.formula_mode.key().to_owned());
         storage.set_string(PALETTE_KEY, self.palette.to_string());
         storage.set_string(GRID_KEY, self.grid.to_string());
-        storage.set_string(IMAGINARY_KEY, self.imaginary.letter().to_string());
-        storage.set_string(MUTED_UNITS_KEY, self.muted_units.to_string());
-        storage.set_string(PAGE_SIZE_KEY, self.page_size.name().to_owned());
-        storage.set_string(MARGINS_KEY, self.margins.name().to_owned());
+        let WorksheetFormat {
+            page_size,
+            margins,
+            look,
+        } = self.format;
+        storage.set_string(PAGE_SIZE_KEY, page_size.name().to_owned());
+        storage.set_string(MARGINS_KEY, margins.name().to_owned());
+        storage.set_string(RESULTS_KEY, look.results.to_string());
+        storage.set_string(IMAGINARY_KEY, look.imaginary.letter().to_string());
+        storage.set_string(MUTED_UNITS_KEY, look.muted_units.to_string());
     }
 }

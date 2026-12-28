@@ -243,6 +243,7 @@ pub fn menu_bar(platform: Platform) -> Vec<Menu> {
         a(Action::Save),
         a(Action::SaveAs),
         Item::Separator,
+        a(Action::WorksheetFormat),
         a(Action::ExportPdf),
     ];
     if !mac {
