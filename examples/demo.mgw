@@ -4,6 +4,7 @@
 @break 3
 @break 4
 @break 5
+@break 6
 @text 72,80
 # Tour of MathGUI
 @text 72,112
@@ -226,40 +227,153 @@ its footer: click it to change it.
 
 The Insert menu edits the header and footer,
 and has the date and title for them, too.
-@text 72,2696
-## 11  Example: throwing a ball
-@text 72,2728
+@text 72,2704
+## 11  Vectors and matrices
+@text 72,2736
+Type `[`. Then `,` goes across and `;` goes down:
+`[1; 2]` is a column, `[1, 2]` a row. `v[1]` is the
+first element of $v$.
+
+`*` is the matrix product. A dot means for each
+element: `v .* w`, `v.^2`, `sqrt.(v)`.
+
+On the right, $s$ solves the equations $A*s = b$.
+@math 456,2752
+A := [3, 1; 1, 2]
+@math 616,2752
+b := [9; 8]
+@math 456,2808
+s := A^-1*b =
+@math 616,2808
+det(A) =
+@math 456,2864
+F := [3; 4] kN
+@math 616,2864
+norm(F) = kN
+@math 456,2920
+F ./ norm(F) =
+@text 72,2976
+## 12  Ranges and sums
+@text 72,3008
+`0..3` is the column of 0, 1, 2, and 3; a `step`
+follows its end: `0..1 step 0.1`. `for` gives an
+element for each value; a second `for` goes across.
+
+`sum(k^2 for k in 1..10)` adds up, `product(…)`
+multiplies; the palette has $∑$ and $∏$ too. Of a
+vector, `sum(v)` adds up the elements.
+@math 456,3008
+max([t*(5 - t) for t in 0..5 step 0.1]) =
+@math 456,3056
+[i*j for i in 1..2 for j in 1..4] =
+@math 456,3112
+sum(k^2 for k in 1..10) =
+@math 616,3112
+product(k for k in 1..5) =
+@text 72,3440
+## 13  Integrals, derivatives, and roots
+@text 72,3472
+`integral(x^2 for x in 0..1)` is typeset with $∫$,
+and `derivative(s(t), t)` as a fraction of d's, at
+the value $t$ has. Both are in the palette, too.
+
+`root(cos(x) - x for x in 0..1)` is the first $x$ in
+the range where the expression is 0.
+@math 456,3440
+v(t) := 3 m/s*(1 - exp(-t/(2 s)))
+@math 456,3480
+s(t) := integral(v(τ) for τ in 0 s..t)
+@math 456,3520
+s(5 s) =
+@math 616,3520
+t := 5 s
+@math 456,3560
+derivative(v(t), t) =
+@math 456,3592
+root(s(t) - 5 m for t in 0 s..10 s) =
+@text 72,3704
+## 14  Plots
+@text 72,3736
+Insert → Plot puts one at the caret. Double-click
+a plot to edit it; its formulas are listed below it:
+- `f(x) for x in 0..10` is a curve
+- `(x, y) for t in 0..1` is one through points
+- `v` shows the elements of a vector
+- `0 -> a -> b` draws arrows
+
+Beside each formula is its text for the legend, and
+below them is what the axes show.
+
+To make the plot on the right, type these formulas:
+1. `u(t) for t in 0..40 ms`, legend `$u(t)$`
+2. `abs(u(t)) for t in 0..40 ms`, legend `rectified`
+
+Click the color of the second and choose Dashed Line.
+Type `Voltage` as the Name of the y axis.
+@math 456,3704
+u(t) := 325 V*sin(2*π*(50 Hz)*t)
+@plot 456,3728 264x192
+curve u(t) for t in 0..40 ms
+label $u(t)$
+curve abs(u(t)) for t in 0..40 ms
+label rectified
+style dashed
+y name Voltage
+@text 72,4072
+Arrows show complex numbers and forces. Here
+they add two impedances, head to tail:
+1. `0 -> Z_1 -> Z_1 + Z_2`, legend `parts`
+2. `0 -> Z_1 + Z_2`, legend `$Z_1 + Z_2$`
+
+For the y axis, type `-5 ohm` in From. Then right-click
+the plot and choose Axes Cross at Origin.
+
+The same menu has logarithmic axes and grid lines.
+@math 456,4072
+Z_1 := 30 Ω
+@math 616,4072
+Z_2 := 20i Ω
+@plot 456,4096 264x192
+curve 0 -> Z_1 -> Z_1 + Z_2
+label parts
+curve 0 -> Z_1 + Z_2
+label $Z_1 + Z_2$
+y from -5 ohm
+origin on
+@text 72,4560
+## 15  Example: throwing a ball
+@text 72,4592
 How far does a ball fly, and how high? It leaves
 the hand at speed $v_0$, angle $α$, and height $h_0$.
-@math 456,2728
+@math 456,4592
 v_0 := 20 m/s
-@math 616,2728
+@math 616,4592
 α := 40°
-@math 456,2768
+@math 456,4632
 h_0 := 1.5 m
-@math 616,2768
+@math 616,4632
 g := 9.81 m/s^2
-@text 72,2816
+@text 72,4680
 Time in the air:
-@math 312,2816
+@math 312,4680
 t_1 := (v_0*sin(α) + sqrt((v_0*sin(α))^2 + 2*g*h_0))/g =
-@text 72,2864
+@text 72,4728
 Distance:
-@math 312,2864
+@math 312,4728
 w := v_0*cos(α)*t_1 =
-@text 72,2904
+@text 72,4768
 Greatest height:
-@math 312,2904
+@math 312,4768
 h_max := h_0 + (v_0*sin(α))^2/(2*g) =
-@text 72,2960
+@text 72,4824
 Height at distance $x$:
-@math 312,2960
+@math 312,4824
 y(x) := h_0 + x*tan(α) - g*x^2/(2*(v_0*cos(α))^2)
-@math 312,3000
+@math 312,4864
 y(10 m) =
-@math 472,3000
+@math 472,4864
 y(40 m) = cm
-@plot 72,3024 648x208
+@plot 72,4888 648x208
 curve y(x) for x in 0 m..w
 label path
 curve (x, h_max) for x in 0 m..w
@@ -271,21 +385,21 @@ style 2
 x name Distance
 y from 0 m
 y name Height
-@text 72,3440
-## 12  Example: a resonant circuit
-@text 72,3472
+@text 72,5680
+## 16  Example: a resonant circuit
+@text 72,5712
 A resistor, a coil, and a capacitor in series:
 resonant frequency $f_0$, impedance $Z$, and
 current $I$ at frequency $f$.
-@math 456,3472
+@math 456,5712
 R := 100 Ω
-@math 616,3472
+@math 616,5712
 L := 10 mH
-@math 456,3504
+@math 456,5744
 C := 1 µF
-@math 616,3504
+@math 616,5744
 U := 5 V
-@picture 72,3536 320x120 svg
+@picture 72,5776 320x120 svg
 PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIzMjAiIGhlaWdo
 dD0iMTIwIiB2aWV3Qm94PSIwIDAgMzIwIDEyMCI+CjxnIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzg4
 ODg4OCIgc3Ryb2tlLXdpZHRoPSIyIiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5l
@@ -299,128 +413,23 @@ ZyBzdHJva2U9IiNkOTgyMmIiPjxwYXRoIGQ9Ik04NSA2OHYtMTRoNmE0IDQgMCAwIDEgMCA4aC02
 bTUgMGw2IDYiLz48cGF0aCBkPSJNMTg2IDU0djE0aDkiLz48cGF0aCBkPSJNMjc5IDU3YTcgNyAw
 IDEgMCAwIDgiLz48cGF0aCBkPSJNNjAgNTN2OWE1IDUgMCAwIDAgMTAgMHYtOSIgdHJhbnNmb3Jt
 PSJ0cmFuc2xhdGUoLTQgMjYpIi8+PC9nPgo8L2c+PC9zdmc+
-@math 456,3552
+@math 456,5792
 f_0 := 1/(2*π*sqrt(L*C)) = Hz
-@math 456,3600
+@math 456,5840
 Z(f) := R + 2i*π*f*L + 1/(2i*π*f*C)
-@math 456,3648
+@math 456,5888
 I(f) := abs(U/Z(f))
-@math 72,3680
+@math 72,5920
 Z(1 kHz) =
-@math 72,3704
+@math 72,5944
 arg(Z(1 kHz)) = deg
-@math 456,3704
+@math 456,5944
 I(1 kHz) = mA
-@math 616,3704
+@math 616,5944
 I(f_0) = mA
-@text 72,3768
-## 13  Vectors and matrices
-@text 72,3800
-Type `[`. Then `,` goes across and `;` goes down:
-`[1; 2]` is a column, `[1, 2]` a row. `v[1]` is the
-first element of $v$.
-
-`*` is the matrix product. A dot means for each
-element: `v .* w`, `v.^2`, `sqrt.(v)`.
-
-On the right, $s$ solves the equations $A*s = b$.
-@math 456,3816
-A := [3, 1; 1, 2]
-@math 616,3816
-b := [9; 8]
-@math 456,3872
-s := A^-1*b =
-@math 616,3872
-det(A) =
-@math 456,3928
-F := [3; 4] kN
-@math 616,3928
-norm(F) = kN
-@math 456,3984
-F ./ norm(F) =
-@text 72,4032
-## 14  Ranges and sums
-@text 72,4064
-`0..3` is the column of 0, 1, 2, and 3; a `step`
-follows its end: `0..1 step 0.1`. `for` gives an
-element for each value; a second `for` goes across.
-
-`sum(k^2 for k in 1..10)` adds up, `product(…)`
-multiplies; the palette has $∑$ and $∏$ too. Of a
-vector, `sum(v)` adds up the elements.
-@math 456,4064
-max([t*(5 - t) for t in 0..5 step 0.1]) =
-@math 456,4112
-[i*j for i in 1..2 for j in 1..4] =
-@math 456,4168
-sum(k^2 for k in 1..10) =
-@math 616,4168
-product(k for k in 1..5) =
-@text 72,4256
-## 15  Integrals, derivatives, and roots
-@text 72,4288
-`integral(x^2 for x in 0..1)` is typeset with $∫$,
-and `derivative(s(t), t)` as a fraction of d's, at
-the value $t$ has. Both are in the palette, too.
-
-`root(cos(x) - x for x in 0..1)` is the first $x$ in
-the range where the expression is 0.
-@math 456,4256
-v(t) := 3 m/s*(1 - exp(-t/(2 s)))
-@math 456,4296
-s(t) := integral(v(τ) for τ in 0 s..t)
-@math 456,4336
-s(5 s) =
-@math 616,4336
-t := 5 s
-@math 456,4376
-derivative(v(t), t) =
-@math 456,4408
-root(s(t) - 5 m for t in 0 s..10 s) =
-@text 72,4560
-## 16  Plots
-@text 72,4592
-Insert → Plot puts one at the caret. Double-click
-a plot to edit it; its formulas are listed below it:
-- `f(x) for x in 0..10` is a curve
-- `(x, y) for t in 0..1` is one through points
-- `v` shows the elements of a vector
-- `0 -> a -> b` draws arrows
-
-What the axes show can be given there, too.
-@math 456,4560
-u(t) := 325 V*sin(2*π*(50 Hz)*t)
-@plot 456,4584 264x192
-curve u(t) for t in 0..40 ms
-label $u(t)$
-curve abs(u(t)) for t in 0..40 ms
-label rectified
-style dashed
-y name Voltage
-@text 72,4824
-Arrows show complex numbers and forces. Here
-they add two impedances, head to tail.
-
-Beside each formula is its text for the legend.
-Click its color for other colors and lines.
-@math 456,4824
-Z_1 := 30 Ω
-@math 616,4824
-Z_2 := 20i Ω
-@plot 456,4848 264x192
-curve 0 -> Z_1 -> Z_1 + Z_2
-label parts
-curve 0 -> Z_1 + Z_2
-label $Z_1 + Z_2$
-y from -5 Ω
-origin on
-@text 72,5088
-Right-click a plot for logarithmic axes, a grid, or
-axes that cross at the origin, as above. This is the
-current $I(f)$ in the circuit of section 12.
-@plot 456,5072 264x192
+@plot 72,5984 648x208
 curve I(f) for f in 100 Hz..100 kHz
 x log
 y unit mA
-@text 72,5312
+@text 72,6232
 **Your turn:** press ⌘N for an empty worksheet. ⌘/ lists all keys, clicks, and gestures.

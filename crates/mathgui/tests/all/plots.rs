@@ -595,3 +595,51 @@ label $Z$
         shot(&mut harness, "menu");
     }
 }
+
+/// The tour prints what to type for the plots of its section on them: each formula is there as it is in the plot, and
+/// typing it gives the same.
+#[test]
+fn the_plots_of_the_tour_are_typed_as_it_says() {
+    let sheet = crate::ui::tour();
+    let texts: Vec<&str> = (sheet.regions.iter())
+        .filter_map(|region| match &region.content {
+            Content::Text(text) => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    let plots = sheet.regions.iter().filter_map(|region| {
+        // The plots on the pages after it belong to the examples.
+        let on_their_page = region.y < 4.0 * sheet.page_size.length();
+        match &region.content {
+            Content::Plot(plot) if on_their_page => Some(plot),
+            _ => None,
+        }
+    });
+    let mut count = 0;
+    for plot in plots {
+        count += 1;
+        let said = |text: &str| {
+            let code = format!("`{text}`");
+            assert!(texts.iter().any(|t| t.contains(&code)), "{code}");
+        };
+        let formulas: Vec<&str> = plot.curves.iter().map(|c| c.formula.as_str()).collect();
+        for curve in &plot.curves {
+            said(&curve.formula);
+            curve.label.iter().for_each(|label| said(label));
+        }
+        for axis in [&plot.x, &plot.y] {
+            for text in [&axis.from, &axis.to, &axis.unit, &axis.name] {
+                text.iter().for_each(|text| said(text));
+            }
+        }
+        for mode in BOTH {
+            let mut harness = window_with_plot(mode);
+            for formula in &formulas {
+                type_text(&mut harness, formula);
+                press(&mut harness, Key::Enter);
+            }
+            assert_eq!(self::formulas(&harness), formulas, "{mode:?}");
+        }
+    }
+    assert_eq!(count, 2);
+}
