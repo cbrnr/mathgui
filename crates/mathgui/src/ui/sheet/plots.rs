@@ -8,6 +8,10 @@
 //! and names in the plot. Return goes to the next formula, and from the empty line at the
 //! end leaves the plot; Backspace in an empty formula removes it.
 //!
+//! At the right of each formula is what the legend says in its place, and a click on its color
+//! opens a menu of colors and lines. A right click on the plot has its logarithmic axes, the
+//! same scale on both, axes that cross at the origin, and the grid ([`PlotOption`]).
+//!
 //! The plot follows the typing. While the formula typed can't be drawn, which it can't for
 //! most of the time, the plot stays as it was, the curve dimmed.
 
@@ -17,7 +21,9 @@ use eframe::egui::{
     self, Color32, Context, CursorIcon, FontId, Id, Key, Modifiers, Pos2, Rect, Sense, Stroke,
     StrokeKind, TextEdit, Ui, Vec2, pos2, vec2,
 };
-use mathgui_core::plot::{COLORS, Field, Name, Plot, Said, Scale, Traced};
+use mathgui_core::ast::Shape;
+use mathgui_core::parse::parse_graph;
+use mathgui_core::plot::{COLORS, Curve, Field, Line, Name, Plot, Said, Scale, Traced};
 use mathgui_core::print::tidy_graph;
 use mathgui_core::rows::Caret;
 use mathgui_core::typeset::ImaginaryUnit;
@@ -29,6 +35,7 @@ use super::{
     Colors, EDGE, FONT_SIZE, GRID, MARGIN, Sheet, Shown, Typeset, baseline, caret_to,
     select_clicked_operand, snap, text_mode_levels, tidy_text, units_apart,
 };
+use crate::action::PlotOption;
 use crate::settings::FormulaMode;
 
 /// The size of a new plot, in points.
@@ -44,6 +51,14 @@ const AROUND: f32 = 4.0;
 
 /// The room at the left of a formula, for its color.
 const SIGN: f32 = 24.0;
+
+/// The width of a curve's legend text, at the right of its formula.
+const LABEL: f32 = 96.0;
+
+/// What the colors are called, in their order.
+const COLOR_NAMES: [&str; COLORS as usize] = [
+    "Blue", "Orange", "Teal", "Violet", "Ochre", "Pink", "Green", "Red",
+];
 
 /// The height of the texts about the axes, of what they are called above them, and of the line
 /// at the bottom; the room between two of them, and before the first, for the axis's name.
@@ -90,6 +105,7 @@ pub(super) fn is_formula(field: Field) -> bool {
 fn name(field: Field) -> String {
     match field {
         Field::Curve(index) => format!("Formula {}", index + 1),
+        Field::Label(index) => format!("Legend {}", index + 1),
         Field::X(said) => format!("x axis {}", title(said).to_lowercase()),
         Field::Y(said) => format!("y axis {}", title(said).to_lowercase()),
     }
@@ -134,27 +150,80 @@ fn is_sound(traced: &Traced, field: Option<Field>) -> bool {
     match field {
         Some(Field::Curve(index)) => !matches!(traced.traces.get(index), Some(Some(Err(_)))),
         Some(Field::X(_) | Field::Y(_)) => traced.axis_errors.is_empty(),
-        None => true,
+        Some(Field::Label(_)) | None => true,
     }
 }
 
-/// The text about an axis that a click at `at`, in points from the plot's left top corner,
-/// means: below the frame the x axis's, at its left and above it the y axis's.
-fn axis_at(graphic: &Graphic, at: Vec2) -> Option<Field> {
+fn line_title(line: Line) -> &'static str {
+    match line {
+        Line::Solid => "Line",
+        Line::Dashed => "Dashed Line",
+        Line::Points => "Points",
+        Line::Both => "Line with Points",
+    }
+}
+
+/// Draws a piece of a curve in the color and the line it has, `width` long around `middle`.
+fn sample(painter: &egui::Painter, middle: Pos2, width: f32, zoom: f32, line: Line, ink: Color32) {
+    let half = width / 2.0;
+    let stretch = |from: f32, to: f32| {
+        let rect = Rect::from_min_max(
+            middle + vec2(from, -1.5 * zoom),
+            middle + vec2(to, 1.5 * zoom),
+        );
+        painter.rect_filled(rect, 1.0, ink);
+    };
+    match line {
+        Line::Solid => stretch(-half, half),
+        Line::Dashed => {
+            stretch(-half, -0.2 * half);
+            stretch(0.2 * half, half);
+        }
+        Line::Points => {
+            for at in [-0.7 * half, 0.7 * half] {
+                painter.circle_filled(middle + vec2(at, 0.0), 2.2 * zoom, ink);
+            }
+        }
+        Line::Both => {
+            stretch(-half, half);
+            painter.circle_filled(middle, 3.2 * zoom, ink);
+        }
+    }
+}
+
+/// The text that a click at `at`, in points from the plot's left top corner, means: below the
+/// x axis those about it, at the left of the y axis and above the frame those about that one,
+/// and in the legend a curve's.
+fn field_at(graphic: &Graphic, at: Vec2) -> Option<Field> {
+    let entry = graphic.legend.iter().find(|(_, rect)| {
+        at.x >= rect.left && at.x <= rect.right && at.y >= rect.top && at.y <= rect.bottom
+    });
+    if let Some((curve, _)) = entry {
+        return Some(Field::Label(*curve));
+    }
     let frame = &graphic.frame;
     let numbers = 16.0;
     if at.y < frame.top {
         return Some(Field::Y(Said::Name));
     }
-    if at.x < frame.left && at.y <= frame.bottom {
+    let [axis_x, axis_y] = graphic.cross;
+    // An axis inside the frame has only its numbers beside it.
+    let widest = if axis_x > frame.left + 0.5 {
+        28.0
+    } else {
+        f32::INFINITY
+    };
+    if at.x < axis_x && at.x >= axis_x - widest && at.y <= frame.bottom {
         let upper = at.y < (frame.top + frame.bottom) / 2.0;
         return Some(Field::Y(if upper { Said::To } else { Said::From }));
     }
-    if at.y <= frame.bottom || at.y > frame.bottom + 2.0 * numbers {
+    if at.y <= axis_y || at.y > axis_y + 2.0 * numbers {
         return None;
     }
-    if at.y > frame.bottom + numbers {
-        return Some(Field::X(Said::Name));
+    if at.y > axis_y + numbers {
+        // There its name is at its end alone.
+        let named = axis_y > frame.bottom - 0.5 || at.x > frame.right - 60.0;
+        return named.then_some(Field::X(Said::Name));
     }
     let left = at.x < (frame.left + frame.right) / 2.0;
     Some(Field::X(if left { Said::From } else { Said::To }))
@@ -224,10 +293,14 @@ impl Sheet {
             (Some((i, _)), Some(old)) if i == id => {
                 if old != field && self.leave_field()
                     // The formula left was empty, and is gone.
-                    && let (Field::Curve(gone), Field::Curve(to)) = (old, field)
-                    && to > gone
+                    && let Field::Curve(gone) = old
                 {
-                    field = Field::Curve(to - 1);
+                    field = match field {
+                        Field::Curve(to) if to > gone => Field::Curve(to - 1),
+                        Field::Label(to) if to > gone => Field::Label(to - 1),
+                        Field::Label(to) if to == gone => Field::Curve(gone),
+                        other => other,
+                    };
                 }
             }
             _ => {
@@ -260,8 +333,13 @@ impl Sheet {
 
     /// Keeps the field edited among those that plot `index` has, after a change of it.
     pub(super) fn keep_field(&mut self, index: usize) {
-        if let (Some(plot), Some(Field::Curve(curve))) = (self.plot(index), self.field) {
-            self.field = Some(Field::Curve(curve.min(plot.curves.len())));
+        let Some(curves) = self.plot(index).map(|plot| plot.curves.len()) else {
+            return;
+        };
+        if let Some(Field::Curve(curve) | Field::Label(curve)) = self.field
+            && curve >= curves
+        {
+            self.field = Some(Field::Curve(curves));
         }
     }
 
@@ -277,7 +355,7 @@ impl Sheet {
         let text = self.edited_text(index);
         let tidied = match field {
             Field::Curve(_) => tidy_graph(text),
-            Field::X(_) | Field::Y(_) => None,
+            Field::Label(_) | Field::X(_) | Field::Y(_) => None,
         };
         let tidied = tidied.unwrap_or_else(|| text.trim().to_owned());
         if tidied != text {
@@ -348,11 +426,20 @@ impl Sheet {
             return;
         }
         let returned = pressed(Modifiers::NONE, Key::Enter);
-        let Field::Curve(curve) = field else {
-            if returned {
-                self.return_from_plot(ctx, id);
+        let curve = match field {
+            Field::Curve(curve) => curve,
+            Field::Label(curve) => {
+                if returned {
+                    self.edit_field(ctx, id, Field::Curve(curve + 1), None);
+                }
+                return;
             }
-            return;
+            Field::X(_) | Field::Y(_) => {
+                if returned {
+                    self.return_from_plot(ctx, id);
+                }
+                return;
+            }
         };
         let shift = ctx.input(|i| i.modifiers.shift);
         if returned && empty && curve >= curves {
@@ -375,6 +462,79 @@ impl Sheet {
         if self.index(id).is_some() {
             self.returned = Some(id);
         }
+    }
+
+    /// The plots a choice of how they are drawn is for: the one edited, or those selected.
+    fn chosen(&self) -> Vec<usize> {
+        let mut chosen = match self.editing() {
+            Some(index) => vec![index],
+            None => self.selected(),
+        };
+        chosen.retain(|&index| self.plot(index).is_some());
+        chosen
+    }
+
+    /// Whether the plot edited, or all those selected, have `option`; `None` if there is none,
+    /// or it isn't theirs to have.
+    pub fn plot_option(&self, option: PlotOption) -> Option<bool> {
+        let chosen = self.chosen();
+        let mut all = (!chosen.is_empty()).then_some(true);
+        for index in chosen {
+            let plot = self.plot(index)?;
+            let on = match option {
+                PlotOption::LogX => plot.x.log,
+                PlotOption::LogY => plot.y.log,
+                PlotOption::Grid => plot.grid,
+                // They have no 0.
+                PlotOption::Origin if plot.x.log && plot.y.log => return None,
+                PlotOption::Origin => plot.origin,
+                // Logarithmic axes have no scale in common.
+                PlotOption::Equal if plot.x.log || plot.y.log => return None,
+                PlotOption::Equal => plot
+                    .equal
+                    .or_else(|| self.traced(index).map(|traced| traced.equal))
+                    .unwrap_or(false),
+            };
+            all = all.map(|all| all && on);
+        }
+        all
+    }
+
+    /// Gives the plot edited, or those selected, `option`, or takes it from them if all have
+    /// it.
+    pub fn toggle_plot(&mut self, option: PlotOption) {
+        let Some(on) = self.plot_option(option) else {
+            return;
+        };
+        let chosen = self.chosen();
+        self.change(None, |state| {
+            for index in chosen {
+                if let Content::Plot(plot) = &mut state.worksheet.regions[index].content {
+                    match option {
+                        PlotOption::LogX => plot.x.log = !on,
+                        PlotOption::LogY => plot.y.log = !on,
+                        PlotOption::Equal => plot.equal = Some(!on),
+                        PlotOption::Grid => plot.grid = !on,
+                        PlotOption::Origin => plot.origin = !on,
+                    }
+                }
+            }
+        });
+    }
+
+    /// How the curve `curve` of plot `index` is drawn, as last found if its formula can't be
+    /// now.
+    fn line_drawn(&self, index: usize, plot: &Plot, curve: usize) -> Line {
+        let trace = |traced: &Traced| match traced.traces.get(curve) {
+            Some(Some(Ok(trace))) => Some(trace.drawing.line()),
+            _ => None,
+        };
+        plot.curves
+            .get(curve)
+            .and_then(|curve| curve.line)
+            .or_else(|| self.traced(index).and_then(trace))
+            .or_else(|| self.sound.as_ref().and_then(|sound| trace(&sound.traced)))
+            .unwrap_or(Line::Solid)
     }
 
     /// What plot `index` shows, from the newest results: also while only its size changed
@@ -492,17 +652,27 @@ impl Sheet {
             .show(|ui| ui.label(errors.join("\n")));
         }
         let at = handle.interact_pointer_pos().or(handle.hover_pos());
-        let axis = at.and_then(|at| match typeset {
-            Typeset::Plot(graphic, _) => axis_at(graphic, (at - rect.min) / zoom),
+        let field = at.and_then(|at| match typeset {
+            Typeset::Plot(graphic, _) => field_at(graphic, (at - rect.min) / zoom),
             _ => None,
         });
-        if edited && axis.is_some() && handle.hovered() {
+        // One in the legend because it can't be drawn is there to be put right.
+        let field = field.map(|field| match field {
+            Field::Label(curve) => {
+                let drawn = self
+                    .traced(index)
+                    .is_none_or(|traced| is_sound(traced, Some(Field::Curve(curve))));
+                if drawn { field } else { Field::Curve(curve) }
+            }
+            field => field,
+        });
+        if edited && field.is_some() && handle.hovered() {
             ui.ctx().set_cursor_icon(CursorIcon::Text);
         }
         if handle.double_clicked() {
-            self.field_clicked = Some((id, axis.unwrap_or(Field::Curve(0)), None));
+            self.field_clicked = Some((id, field.unwrap_or(Field::Curve(0)), None));
         } else if edited && handle.clicked() {
-            match axis {
+            match field {
                 Some(field) => self.field_clicked = Some((id, field, None)),
                 None => self.select(id),
             }
@@ -554,7 +724,12 @@ impl Sheet {
                 height: own,
             });
             height += own;
-            width = width.max(size.x + SIGN + 3.0 * PADDING);
+            let label = if curve < plot.curves.len() {
+                LABEL + GAP
+            } else {
+                0.0
+            };
+            width = width.max(size.x + SIGN + 3.0 * PADDING + label);
         }
         let axes = HEAD + 2.0 * BOX + GAP;
         let size = vec2(width, height + axes + HEAD + 4.0 * PADDING) * zoom;
@@ -684,12 +859,21 @@ impl Sheet {
                 colors.unit,
             );
         } else {
-            let color = colors.plot.curves[usize::from(plot.color(curve) - 1)];
-            let middle = sign.center() - vec2(PADDING / 2.0 * zoom, 0.0);
-            let swatch = Rect::from_center_size(middle, vec2(14.0, 3.0) * zoom);
-            ui.painter().rect_filled(swatch, 1.0, color);
+            self.color_sign(ui, id, index, plot, curve, sign, colors);
         }
-        let place = Rect::from_min_max(pos2(sign.right(), rect.top()), rect.max);
+        let mut place = Rect::from_min_max(pos2(sign.right(), rect.top()), rect.max);
+        if !next {
+            place.max.x -= (LABEL + GAP) * zoom;
+            let label = Rect::from_min_max(
+                pos2(
+                    place.right() + GAP * zoom,
+                    rect.center().y - BOX / 2.0 * zoom,
+                ),
+                pos2(rect.right(), rect.center().y + BOX / 2.0 * zoom),
+            );
+            let field = Field::Label(curve);
+            self.small_text(ui, id, index, field, label, "Legend", keys, colors);
+        }
         if edited {
             let outline = place.shrink2(vec2(0.0, 1.0));
             ui.painter().rect_stroke(
@@ -771,6 +955,119 @@ impl Sheet {
         }
     }
 
+    /// The color of the curve `curve` of plot `index` (`id`) in `rect`, as its line is drawn: a
+    /// click opens the menu of colors and lines.
+    #[expect(clippy::too_many_arguments, reason = "where it is and what it shows")]
+    fn color_sign(
+        &mut self,
+        ui: &mut Ui,
+        id: u64,
+        index: usize,
+        plot: &Plot,
+        curve: usize,
+        rect: Rect,
+        colors: &Colors,
+    ) {
+        let zoom = self.zoom;
+        let line = self.line_drawn(index, plot, curve);
+        let color = plot.color(curve);
+        let middle = rect.center() - vec2(PADDING / 2.0 * zoom, 0.0);
+        let ink = |color: u8| colors.plot.curves[usize::from(color - 1)];
+        let Some(now) = plot.curves.get(curve) else {
+            // Yet to be typed.
+            sample(ui.painter(), middle, 14.0 * zoom, zoom, line, ink(color));
+            return;
+        };
+        let button = Rect::from_center_size(middle, vec2(SIGN - 2.0, LINE - 6.0) * zoom);
+        let response = ui.interact(
+            button,
+            field_id(id, Field::Curve(curve)).with("color"),
+            Sense::click(),
+        );
+        let label = format!("Color and Line {}", curve + 1);
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
+        let popup = egui::Popup::menu(&response)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+        if response.hovered() || popup.is_open() {
+            ui.painter().rect_stroke(
+                button,
+                2.0 * zoom,
+                Stroke::new(1.0, colors.hover),
+                StrokeKind::Inside,
+            );
+        }
+        sample(ui.painter(), middle, 14.0 * zoom, zoom, line, ink(color));
+
+        let arrows =
+            parse_graph(&now.formula).is_ok_and(|graph| matches!(graph.shape, Shape::Arrows(_)));
+        // Arrows have no points along them.
+        let lines = if arrows { &Line::ALL[..2] } else { &Line::ALL };
+        let chosen = popup.show(|ui| {
+            let mut chosen: Option<Curve> = None;
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                for (at, name) in (1..=COLORS).zip(COLOR_NAMES) {
+                    let (rect, response) =
+                        ui.allocate_exact_size(Vec2::splat(22.0), Sense::click());
+                    let on = at == color;
+                    response.widget_info(|| {
+                        egui::WidgetInfo::selected(egui::Role::RadioButton, true, on, name)
+                    });
+                    ui.painter().circle_filled(rect.center(), 7.0, ink(at));
+                    if on || response.hovered() {
+                        let ring = if on {
+                            ui.visuals().text_color()
+                        } else {
+                            colors.hover
+                        };
+                        ui.painter()
+                            .circle_stroke(rect.center(), 9.5, Stroke::new(1.5, ring));
+                    }
+                    if response.on_hover_text(name).clicked() {
+                        chosen = Some(Curve {
+                            color: Some(at),
+                            ..now.clone()
+                        });
+                    }
+                }
+            });
+            ui.separator();
+            for &kind in lines {
+                let on = kind == line || arrows && kind == Line::Solid && line != Line::Dashed;
+                if ui
+                    .add(egui::Button::selectable(on, line_title(kind)))
+                    .clicked()
+                {
+                    chosen = Some(Curve {
+                        line: Some(kind),
+                        ..now.clone()
+                    });
+                }
+            }
+            ui.separator();
+            let own = now.color.is_some() || now.line.is_some();
+            if ui
+                .add_enabled(own, egui::Button::new("Automatic"))
+                .clicked()
+            {
+                chosen = Some(Curve {
+                    color: None,
+                    line: None,
+                    ..now.clone()
+                });
+            }
+            chosen
+        });
+        if let Some(chosen) = chosen.and_then(|shown| shown.inner) {
+            self.change(None, |state| {
+                if let Content::Plot(plot) = &mut state.worksheet.regions[index].content {
+                    plot.curves[curve] = chosen;
+                }
+            });
+        }
+        response.on_hover_text("Color and line");
+    }
+
     /// What is said about the axes of plot `index` (`id`), in two lines from `at` on, `width`
     /// wide, each text in a box.
     #[expect(clippy::too_many_arguments, reason = "where it is and what it shows")]
@@ -817,15 +1114,15 @@ impl Sheet {
                     .as_ref()
                     .map(|axes| automatic(&axes[line], said))
                     .unwrap_or_default();
-                self.axis_text(ui, id, index, field, rect, &hint, keys, colors);
+                self.small_text(ui, id, index, field, rect, &hint, keys, colors);
             }
         }
     }
 
-    /// The text of `field`, about an axis, in the box `rect`: edited if it is the one that is;
-    /// `hint` where it is empty.
+    /// The text of `field`, about an axis or for the legend, in the box `rect`: edited if it is
+    /// the one that is; `hint` where it is empty.
     #[expect(clippy::too_many_arguments, reason = "where it is and what it shows")]
-    fn axis_text(
+    fn small_text(
         &mut self,
         ui: &mut Ui,
         id: u64,

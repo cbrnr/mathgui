@@ -118,6 +118,11 @@ fn editing(platform: Platform) -> Vec<Row> {
         row("Arrange the Regions Selected", "Right-click"),
         row("Edit a Plot", "Double-click it, or Return when selected"),
         row("Go Through a Plot's Texts", "Tab, Shift+Tab"),
+        row(
+            "Choose a Curve's Color and Line",
+            "Click its color while the plot is edited",
+        ),
+        row("Choose a Plot's Axes and Grid", "Right-click it"),
         row("Scale a Picture or Plot", "Drag its corner"),
         row("Zoom", &format!("{command}scroll, or pinch")),
         row("Pan", "Scroll, or drag with the middle button"),

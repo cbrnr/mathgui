@@ -7,7 +7,7 @@
 //! isn't real or can't be computed.
 
 use super::axis::{Name, Scale};
-use super::{Axis, Plot};
+use super::{Axis, Line, Plot};
 use crate::ast::{Expr, Graph, Point, Shape, Unit};
 use crate::builtins::unit_text;
 use crate::eval::{EvalError, ROUNDING, Scope};
@@ -65,6 +65,16 @@ pub enum Drawing {
     Points(Vec<[f64; 2]>),
     /// Each from its first point to its second.
     Arrows(Vec<[[f64; 2]; 2]>),
+}
+
+impl Drawing {
+    /// How it is drawn if its curve doesn't say.
+    pub fn line(&self) -> Line {
+        match self {
+            Drawing::Points(_) => Line::Points,
+            Drawing::Lines(_) | Drawing::Arrows(_) => Line::Solid,
+        }
+    }
 }
 
 /// The smallest and the largest value on an axis, in SI units.

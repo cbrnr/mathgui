@@ -833,7 +833,18 @@ impl Sheet {
         if let Some((id, _)) = self.editing {
             let index = self.index(id);
             if let Some(index) = index {
+                let old = self.field;
                 self.keep_field(index);
+                // From a legend text that is gone to a formula's line.
+                if matches!(old, Some(Field::Label(_)))
+                    && self.field != old
+                    && self.mode_of(id) == FormulaMode::Graphical
+                {
+                    if let Some(old) = old {
+                        ctx.memory_mut(|m| m.surrender_focus(plots::field_id(id, old)));
+                    }
+                    self.editor = Some(self.editor_for(id, index));
+                }
             }
             match index {
                 Some(index) if self.editor.is_some() => {
@@ -2309,7 +2320,8 @@ impl Typeset {
                     Ink::Text => inks.ink,
                     Ink::Number => plot.number,
                     Ink::Grid => plot.grid,
-                    Ink::Frame => plot.frame,
+                    Ink::Axis => plot.axis,
+                    Ink::Zero => plot.zero,
                     Ink::Curve(color) => plot.curves[usize::from(color.saturating_sub(1) % COLORS)],
                     Ink::Error => plot.error,
                 };
@@ -2368,8 +2380,9 @@ struct Inks {
 struct PlotInks {
     number: Color32,
     grid: Color32,
-    /// The frame, and the lines at 0.
-    frame: Color32,
+    axis: Color32,
+    /// The lines at 0 where no axis is.
+    zero: Color32,
     error: Color32,
     /// Of the curves, in order. Each is 3:1 against the paper or more, and neighbors, and the
     /// first four among each other, can be told apart with impaired color vision too.
@@ -2667,7 +2680,8 @@ impl Colors {
                 plot: PlotInks {
                     number: Color32::from_gray(165),
                     grid: Color32::from_gray(50),
-                    frame: Color32::from_gray(110),
+                    axis: Color32::from_gray(175),
+                    zero: Color32::from_gray(80),
                     error: Color32::from_rgb(255, 110, 100),
                     curves: [
                         Color32::from_rgb(0x22, 0x68, 0xf0),
@@ -2701,7 +2715,8 @@ impl Colors {
             plot: PlotInks {
                 number: Color32::from_gray(90),
                 grid: Color32::from_gray(228),
-                frame: Color32::from_gray(140),
+                axis: Color32::from_gray(70),
+                zero: Color32::from_gray(190),
                 error: Color32::from_rgb(200, 30, 30),
                 curves: [
                     Color32::from_rgb(0x00, 0x6a, 0xa5),

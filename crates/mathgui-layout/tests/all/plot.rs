@@ -34,9 +34,12 @@ fn points(graphic: &Graphic, ink: Ink) -> Vec<Vec<[f32; 2]>> {
         .collect()
 }
 
+/// How many points and arrowheads there are, the axes' aside.
 fn shapes(graphic: &Graphic) -> usize {
-    let items = graphic.items.iter();
-    items.filter(|item| matches!(item, Item::Shape(_))).count()
+    let items = graphic.items.iter().zip(&graphic.inks);
+    items
+        .filter(|(item, ink)| matches!(item, Item::Shape(_)) && **ink != Ink::Axis)
+        .count()
 }
 
 /// The characters drawn in `ink`, in order.
@@ -113,10 +116,89 @@ fn the_legend_names_the_curves_if_there_are_several() {
     let two = plot("curve x for x in 0..1\nlabel line\ncurve x^2 for x in 0..1");
     assert_eq!(text(&two, Ink::Text), "line𝑥2𝑥");
     assert!(two.frame.bottom < one.frame.bottom);
+    // Where each is, side by side below the frame.
+    assert_eq!(one.legend, []);
+    let [(0, line), (1, square)] = two.legend[..] else {
+        panic!("{:?}", two.legend);
+    };
+    assert!(line.right < square.left, "{line:?} {square:?}");
+    assert!(line.top > two.frame.bottom && line.bottom <= 200.0);
     let failed = plot("curve x for x in 0..1\ncurve y*x for x in 0..1");
     assert_eq!(text(&failed, Ink::Error), "𝑦⋅𝑥");
     let unread = plot("curve (");
     assert_eq!(text(&unread, Ink::Error), "(");
+}
+
+#[test]
+fn the_axes_end_in_arrows_and_nothing_else_borders_the_plot() {
+    let laid = plot("curve x for x in -1..1");
+    let frame = laid.frame;
+    let axes = points(&laid, Ink::Axis);
+    let tips: Vec<[f32; 2]> = axes.iter().filter(|p| p.len() == 3).map(|p| p[0]).collect();
+    let [x, y] = tips[..] else {
+        panic!("{tips:?}");
+    };
+    assert!(x[0] > frame.right && x[1] == frame.bottom, "{x:?}");
+    assert!(y[1] < frame.top && y[0] == frame.left, "{y:?}");
+    // None of its lines is at the top or the right.
+    for line in axes.iter().filter(|p| p.len() == 2) {
+        let along = |k: usize, at: f32| line.iter().all(|p| (p[k] - at).abs() < 0.1);
+        assert!(!along(1, frame.top) || line[1][0] <= frame.left, "{line:?}");
+        assert!(
+            !along(0, frame.right) || line[0][1] >= frame.bottom,
+            "{line:?}"
+        );
+    }
+    // A line at 0 each, and a grid only if it is asked for.
+    assert_eq!(points(&laid, Ink::Zero).len(), 2);
+    assert_eq!(points(&laid, Ink::Grid).len(), 0);
+    let grid = plot("curve x for x in -1..1\ngrid on");
+    assert!(points(&grid, Ink::Grid).len() > 4);
+}
+
+#[test]
+fn the_axes_cross_at_the_origin_if_asked_to() {
+    let tips = |laid: &Graphic| -> Vec<[f32; 2]> {
+        let axes = points(laid, Ink::Axis);
+        axes.iter().filter(|p| p.len() == 3).map(|p| p[0]).collect()
+    };
+    let near = |a: f32, b: f32| (a - b).abs() < 0.1;
+    let laid = plot("curve x for x in -1..1\norigin on");
+    let frame = laid.frame;
+    let middle = [
+        (frame.left + frame.right) / 2.0,
+        (frame.top + frame.bottom) / 2.0,
+    ];
+    let [x, y] = tips(&laid)[..] else {
+        panic!("no two axes");
+    };
+    assert!(
+        near(x[1], middle[1]) && near(y[0], middle[0]),
+        "{x:?} {y:?}"
+    );
+    // One 0 for both, and no lines at 0 besides the axes.
+    let edges = plot("curve x for x in -1..1");
+    let zeros = |laid: &Graphic| {
+        let text = text(laid, Ink::Number);
+        text.matches('0').count() - text.matches("0.").count()
+    };
+    assert_eq!((zeros(&laid), zeros(&edges)), (1, 2));
+    assert_eq!(points(&laid, Ink::Zero).len(), 0);
+    // What the numbers at the edge took is the curve's.
+    assert!(frame.bottom > edges.frame.bottom && frame.left < edges.frame.left);
+
+    // An axis stays at the edge where there is no 0 to go through.
+    for lines in [
+        "curve x for x in 1..2",
+        "curve x for x in 1..9\nx log\ny log",
+    ] {
+        let laid = plot(&format!("{lines}\norigin on"));
+        assert!(near(laid.cross[0], laid.frame.left), "{lines}");
+        assert!(near(laid.cross[1], laid.frame.bottom), "{lines}");
+    }
+    let sine = plot("curve sin(x) for x in 0..6\norigin on");
+    assert!(near(sine.cross[0], sine.frame.left));
+    assert!(sine.cross[1] < sine.frame.bottom - 20.0);
 }
 
 #[test]
@@ -148,7 +230,8 @@ proptest! {
         (width, height) in (200.0f32..700.0, 140.0f32..500.0),
         kind in 0usize..5,
         size in -8i32..8,
-        extra in prop::sample::select(vec!["", "equal on", "x to 0.5", "y log"]),
+        extra in prop::sample::select(vec!["", "equal on", "x to 0.5", "y log",
+            "origin on", "origin on\nequal on", "origin on\nx from -0.1", "origin on\nx from -3\nx to 0"]),
     ) {
         let curve = [
             "curve X*x for x in 0..1",

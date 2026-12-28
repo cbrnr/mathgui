@@ -23,7 +23,8 @@
 //! y name Reactance
 //! y log
 //! equal off
-//! grid off
+//! grid on
+//! origin on
 //! ```
 
 mod axis;
@@ -48,7 +49,11 @@ pub struct Plot {
     /// Whether both axes have one scale, so that angles are true; if it isn't said, they do
     /// in a plot with arrows.
     pub equal: Option<bool>,
+    /// Whether lines go through it at the ticks; not if it isn't said.
     pub grid: bool,
+    /// Whether each axis goes through the other's 0, where that is shown, and not along the
+    /// plot's edge.
+    pub origin: bool,
 }
 
 /// A formula of a plot, and how it is drawn.
@@ -108,6 +113,8 @@ pub enum Field {
     /// The formula of the curve at an index; the index after the last one is that of a curve
     /// yet to come.
     Curve(usize),
+    /// What the legend says for the curve at an index, in place of its formula.
+    Label(usize),
     /// What is said about the x axis, and about the y axis.
     X(Said),
     Y(Said),
@@ -131,13 +138,17 @@ impl Plot {
     pub fn text(&self, field: Field) -> &str {
         let said = match field {
             Field::Curve(index) => return self.curves.get(index).map_or("", |c| &c.formula),
+            Field::Label(index) => match self.curves.get(index) {
+                Some(curve) => &curve.label,
+                None => &None,
+            },
             Field::X(said) => self.x.said(said),
             Field::Y(said) => self.y.said(said),
         };
         said.as_deref().unwrap_or("")
     }
 
-    /// Puts `text` into `field`; an empty one leaves an axis automatic. Text for the curve
+    /// Puts `text` into `field`; an empty one leaves an axis or a legend automatic. Text for the curve
     /// after the last one makes it.
     pub fn set_text(&mut self, field: Field, text: &str) {
         let said = match field {
@@ -152,6 +163,10 @@ impl Plot {
                 }
                 return;
             }
+            Field::Label(index) => match self.curves.get_mut(index) {
+                Some(curve) => &mut curve.label,
+                None => return,
+            },
             Field::X(said) => self.x.said_mut(said),
             Field::Y(said) => self.y.said_mut(said),
         };
@@ -165,10 +180,12 @@ impl Plot {
         chosen.unwrap_or((index % usize::from(COLORS)) as u8 + 1)
     }
 
-    /// All its fields in order: the curves, the one yet to come, and the axes.
+    /// All its fields in order: the curves, each with its legend text, the one yet to come, and
+    /// the axes.
     pub fn fields(&self) -> Vec<Field> {
-        let curves = (0..=self.curves.len()).map(Field::Curve);
+        let curves = (0..self.curves.len()).flat_map(|i| [Field::Curve(i), Field::Label(i)]);
         curves
+            .chain([Field::Curve(self.curves.len())])
             .chain(Said::ALL.map(Field::X))
             .chain(Said::ALL.map(Field::Y))
             .collect()
@@ -193,7 +210,8 @@ impl Plot {
             x: Axis::default(),
             y: Axis::default(),
             equal: None,
-            grid: true,
+            grid: false,
+            origin: false,
         }
     }
 
@@ -221,6 +239,7 @@ impl Plot {
             "y" => self.y.read(rest)?,
             "equal" => self.equal = Some(switch(rest)?),
             "grid" => self.grid = switch(rest)?,
+            "origin" => self.origin = switch(rest)?,
             _ => return Err(format!("{word} is nothing a plot has")),
         }
         Ok(())
@@ -269,8 +288,11 @@ impl Plot {
         if let Some(equal) = self.equal {
             line("equal", if equal { "on" } else { "off" });
         }
-        if !self.grid {
-            line("grid", "off");
+        if self.grid {
+            line("grid", "on");
+        }
+        if self.origin {
+            line("origin", "on");
         }
         text
     }

@@ -1,8 +1,8 @@
-//! A plot laid out in the size it has on the page: its frame with a grid and ticks, their
-//! numbers, the axes' names and units (the y axis's above it), curves, points and arrows,
-//! and below them a legend, where there is more than one curve or one that can't be drawn.
+//! A plot laid out in the size it has on the page: an x axis at the bottom and a y axis at the
+//! left, or crossing at 0 if that is asked for, each with an arrow at its end, ticks with their numbers, and its name and unit by the
+//! arrow; a grid if it is asked for; curves, points and arrows; and below them a legend, where there is more than one curve or one that can't be drawn.
 //!
-//! What reaches out of the frame is cut off here, so what draws the items needn't.
+//! The curves are in a frame, which isn't drawn. What reaches out of it is cut off here, so what draws the items needn't.
 //!
 //! Coordinates are in points: x from the plot's left edge, y downward from its top.
 
@@ -24,6 +24,10 @@ pub struct Graphic {
     pub inks: Vec<Ink>,
     /// The frame the curves are in.
     pub frame: Rect,
+    /// Where the axes cross: the y axis's x, and the x axis's y.
+    pub cross: [f32; 2],
+    /// The legend's entries: which curve each is for, by its index, and where it is.
+    pub legend: Vec<(usize, Rect)>,
     /// The x and the y axis as they are drawn: with one scale for both, one of them goes on
     /// further than what is shown needs.
     pub axes: Option<Box<[Scale; 2]>>,
@@ -37,8 +41,10 @@ pub enum Ink {
     /// The numbers at the ticks.
     Number,
     Grid,
-    /// The frame, and the lines at 0.
-    Frame,
+    /// The axes, with their arrows and ticks.
+    Axis,
+    /// The lines at 0 where no axis is.
+    Zero,
     /// A curve's line, points or arrows: which of the plot's colors, from 1.
     Curve(u8),
     /// The formula of a curve that can't be drawn.
@@ -52,8 +58,9 @@ const NUMBERS: f32 = 10.0;
 /// The room between two things beside each other.
 const GAP: f32 = 5.0;
 
-/// How wide the lines are of curves and arrows, and of the frame and the grid.
+/// How wide the lines are of curves and arrows, of the axes, and of the grid.
 const LINE: f32 = 1.6;
+const AXIS: f32 = 1.0;
 const THIN: f32 = 0.75;
 
 /// The radius of a point.
@@ -61,6 +68,12 @@ const DOT: f32 = 2.6;
 
 /// An arrowhead's length, and half its width.
 const HEAD: [f32; 2] = [9.0, 3.4];
+
+/// How far an axis goes on beyond the frame, its arrowhead's length and half its width, and how
+/// long a tick is.
+const BEYOND: f32 = 10.0;
+const AXIS_HEAD: [f32; 2] = [7.0, 2.5];
+const TICK: f32 = 3.0;
 
 /// How long a dash is, and the room after it.
 const DASH: [f32; 2] = [6.0, 3.5];
@@ -165,11 +178,25 @@ impl Graphic {
         }
     }
 
+    /// An axis from `from` to its arrow's tip at `to`.
+    fn axis(&mut self, from: [f32; 2], to: [f32; 2]) {
+        let long = (to[0] - from[0]).hypot(to[1] - from[1]).max(1.0);
+        let short = AXIS_HEAD[0] / 2.0 / long;
+        let end = [0, 1].map(|k| to[k] - (to[k] - from[k]) * short);
+        self.line(&[from, end], AXIS, Ink::Axis);
+        self.tip(from, to, long, AXIS_HEAD, Ink::Axis);
+    }
+
     /// The head of an arrow that ends at `to`, coming from `from`, which is `long` away.
     fn head(&mut self, from: [f32; 2], to: [f32; 2], long: f32, ink: Ink) {
+        self.tip(from, to, long, HEAD, ink);
+    }
+
+    /// An arrowhead of a size, its length and half its width, smaller on a shorter arrow.
+    fn tip(&mut self, from: [f32; 2], to: [f32; 2], long: f32, size: [f32; 2], ink: Ink) {
         let (dx, dy) = ((to[0] - from[0]) / long, (to[1] - from[1]) / long);
-        let scale = (long / HEAD[0]).min(1.0);
-        let (length, half) = (HEAD[0] * scale, HEAD[1] * scale);
+        let scale = (long / size[0]).min(1.0);
+        let (length, half) = (size[0] * scale, size[1] * scale);
         let (x, y) = (to[0] - dx * length, to[1] - dy * length);
         let corners = vec![
             to,
@@ -202,6 +229,13 @@ pub fn layout_plot(
         let mut at = ((plot.width - width) / 2.0).max(0.0);
         for entry in line {
             entry.place(&mut graphic, at, baseline);
+            let rect = Rect {
+                left: at,
+                top: baseline - ascent,
+                right: at + entry.width(),
+                bottom: baseline + descent,
+            };
+            graphic.legend.push((entry.curve, rect));
             at += entry.width() + ENTRIES;
         }
         bottom = baseline - ascent - 2.0;
@@ -224,14 +258,14 @@ pub fn layout_plot(
         Piece::row(fonts, &row, NUMBERS)
     };
 
-    // The room around the frame. The numbers' width depends on the limits, which may be widened
-    // below, so it is found again then.
+    // The room around the frame. The numbers' width, and where an axis at 0 is, depend on the
+    // limits, which may be widened below, so it is found again then.
     let digits = number("0");
     let line = |piece: &Piece| piece.ascent + piece.descent;
     let y_line = y_name.ascent.max(digits.ascent) + y_name.descent;
-    let top = (y_line + 3.0).max(digits.ascent);
+    let top = (y_line + 3.0).max(BEYOND + 2.0);
     let below = GAP + line(&digits) + line(&x_name).max(1.0) + 2.0;
-    let bottom = (bottom - below).max(top + 10.0);
+    let end = bottom;
     let numbers_width = |y: &Scale| {
         let (ticks, _) = y.ticks();
         ticks
@@ -239,21 +273,52 @@ pub fn layout_plot(
             .map(|tick| number(&tick.label).width)
             .fold(0.0, f32::max)
     };
-    // Room for half of the last number on the x axis.
-    let right = (plot.width - 12.0).max(30.0);
-    let mut frame = Rect {
-        left: (numbers_width(&y) + GAP).min(right - 10.0),
-        top,
-        right,
-        bottom,
+    // Room for half of the last number on the x axis, and the axis's arrow.
+    let right = (plot.width - BEYOND - 2.0).max(30.0);
+    // Where on `scale` the other axis crosses it: at 0, or at its beginning.
+    let crossing = |scale: &Scale| {
+        let zero = plot.origin && !scale.log && scale.from <= 0.0 && scale.to >= 0.0;
+        if zero {
+            scale.place_shown(0.0) as f32
+        } else {
+            0.0
+        }
     };
+    // The numbers are beside their axis, so one inside the frame needs less room around it, or
+    // none.
+    let room = |x: &Scale, y: &Scale| {
+        let (at, up) = (crossing(x), crossing(y));
+        let wide = numbers_width(y) + GAP;
+        let mut left = wide;
+        if at > 0.0 {
+            let (ticks, _) = x.ticks();
+            let first = ticks.first().map_or(0.0, |t| number(&t.label).width / 2.0);
+            left = first.max((wide - at * right) / (1.0 - at).max(1e-3));
+        }
+        let mut bottom = end - below;
+        if up > 0.0 {
+            let least = end - digits.ascent / 2.0 - 1.0;
+            bottom = least.min((end - below - up * top) / (1.0 - up).max(1e-3));
+        }
+        Rect {
+            left: left.min(right - 10.0),
+            top,
+            right,
+            bottom: bottom.max(top + 10.0),
+        }
+    };
+    let mut frame = room(&x, &y);
     if traced.equal {
         let asked = [&plot.x, &plot.y].map(|axis| [axis.from.is_some(), axis.to.is_some()]);
-        (x, y, frame) = equal(&traced.x, &traced.y, frame, asked);
-        let left = (numbers_width(&y) + GAP).min(right - 10.0);
-        if left > frame.left {
-            let narrower = Rect { left, ..frame };
-            (x, y, frame) = equal(&traced.x, &traced.y, narrower, asked);
+        let mut within = frame;
+        for _ in 0..4 {
+            (x, y, frame) = equal(&traced.x, &traced.y, within, asked);
+            let needed = room(&x, &y);
+            if needed.left <= within.left + 0.1 && needed.bottom >= within.bottom - 0.1 {
+                break;
+            }
+            within.left = within.left.max(needed.left);
+            within.bottom = within.bottom.min(needed.bottom);
         }
     }
     graphic.frame = frame;
@@ -273,14 +338,15 @@ pub fn layout_plot(
             graphic.line(&[[frame.left, at], [frame.right, at]], THIN, Ink::Grid);
         }
     }
-    let inside = |scale: &Scale| !scale.log && scale.from < 0.0 && scale.to > 0.0;
+    // Unless an axis is there.
+    let inside = |scale: &Scale| !plot.origin && !scale.log && scale.from < 0.0 && scale.to > 0.0;
     if inside(&x) {
         let at = across(x.place_shown(0.0));
-        graphic.line(&[[at, frame.top], [at, frame.bottom]], THIN, Ink::Frame);
+        graphic.line(&[[at, frame.top], [at, frame.bottom]], THIN, Ink::Zero);
     }
     if inside(&y) {
         let at = down(y.place_shown(0.0));
-        graphic.line(&[[frame.left, at], [frame.right, at]], THIN, Ink::Frame);
+        graphic.line(&[[frame.left, at], [frame.right, at]], THIN, Ink::Zero);
     }
 
     let to_page = |[px, py]: [f64; 2]| {
@@ -302,22 +368,38 @@ pub fn layout_plot(
         right,
         bottom,
     } = frame;
-    graphic.line(
-        &[
-            [left, top],
-            [right, top],
-            [right, bottom],
-            [left, bottom],
-            [left, top],
-        ],
-        THIN,
-        Ink::Frame,
-    );
-    let numbers = bottom + GAP + digits.ascent;
+    let axis_x = left + crossing(&x) * (right - left);
+    let axis_y = bottom - crossing(&y) * (bottom - top);
+    graphic.cross = [axis_x, axis_y];
+    // Whether the y axis goes on below the x axis, and the x axis at the left of the y axis.
+    let (goes_down, goes_left) = (axis_y < bottom - 0.5, axis_x > left + 0.5);
+    graphic.axis([left, axis_y], [right + BEYOND, axis_y]);
+    graphic.axis([axis_x, bottom], [axis_x, top - BEYOND]);
+    for tick in &x_ticks {
+        let at = across(x.place_shown(tick.at));
+        graphic.line(&[[at, axis_y], [at, axis_y + TICK]], THIN, Ink::Axis);
+    }
+    for tick in &y_ticks {
+        let at = down(y.place_shown(tick.at));
+        graphic.line(&[[axis_x - TICK, at], [axis_x, at]], THIN, Ink::Axis);
+    }
+    let numbers = axis_y + GAP + digits.ascent;
     let mut end = f32::NEG_INFINITY;
     for tick in &x_ticks {
         let piece = number(&tick.label);
-        let at = across(x.place_shown(tick.at)) - piece.width / 2.0;
+        let place = across(x.place_shown(tick.at));
+        let mut at = place - piece.width / 2.0;
+        if goes_down && (place - axis_x).abs() < 0.5 {
+            // The y axis goes through here.
+            if goes_left {
+                at = axis_x - GAP - piece.width;
+            } else if tick.at == 0.0 {
+                // The y axis's own 0 is beside it.
+                continue;
+            } else {
+                at = axis_x + GAP;
+            }
+        }
         // One that would run into the one before is left out.
         if at < end + 3.0 {
             continue;
@@ -327,26 +409,49 @@ pub fn layout_plot(
     }
     for tick in &y_ticks {
         let piece = number(&tick.label);
-        let at = down(y.place_shown(tick.at)) + digits.ascent / 2.0;
-        graphic.place(piece.shift_left(left - GAP), 0.0, at, Ink::Number);
+        let place = down(y.place_shown(tick.at));
+        let mut at = place + digits.ascent / 2.0;
+        if goes_left && (place - axis_y).abs() < 0.5 {
+            // The x axis goes through here; its own 0 is below it.
+            if tick.at == 0.0 {
+                continue;
+            }
+            at = axis_y - TICK;
+        }
+        graphic.place(piece.shift_left(axis_x - GAP), 0.0, at, Ink::Number);
     }
     let names = numbers + digits.descent + x_name.ascent + 2.0;
-    let middle = (left + right - x_name.width) / 2.0;
-    graphic.place(x_name, middle, names, Ink::Text);
+    // Each name by its axis's arrow, and the power of ten beside it.
+    let at = (right + BEYOND - x_name.width).max(0.0);
+    let before = if x_name.width > 0.0 {
+        at - 2.0 * GAP
+    } else {
+        at
+    };
+    graphic.place(x_name, at, names, Ink::Text);
     if x_power != 0 {
         let piece = times(x_power);
-        let at = right - piece.width;
+        let at = before - piece.width;
         graphic.place(piece, at, names, Ink::Number);
     }
     let above = top - 3.0 - y_name.descent;
-    let after = if y_name.width > 0.0 {
-        left + y_name.width + 2.0 * GAP
-    } else {
-        left
-    };
-    graphic.place(y_name, left, above, Ink::Text);
-    if y_power != 0 {
-        graphic.place(times(y_power), after, above, Ink::Number);
+    let times = (y_power != 0).then(|| times(y_power));
+    let y_width = y_name.width;
+    let mut beside = axis_x + AXIS_HEAD[1] + GAP;
+    let gap = if y_width > 0.0 { 2.0 * GAP } else { 0.0 };
+    let all = y_width + times.as_ref().map_or(0.0, |times| gap + times.width);
+    if beside + all > plot.width {
+        // At the arrow's other side, or as far to the right as there is room.
+        let other = axis_x - AXIS_HEAD[1] - GAP - all;
+        beside = if other >= 0.0 {
+            other
+        } else {
+            (plot.width - all).max(0.0)
+        };
+    }
+    graphic.place(y_name, beside, above, Ink::Text);
+    if let Some(times) = times {
+        graphic.place(times, beside + y_width + gap, above, Ink::Number);
     }
     graphic
 }
@@ -397,6 +502,8 @@ fn gaps(line: &[Entry]) -> f32 {
 
 /// A curve in the legend: how it is drawn, and what it is called.
 struct Entry {
+    /// The curve's index.
+    curve: usize,
     piece: Piece,
     looks: Option<(Looks, Ink)>,
 }
@@ -445,14 +552,6 @@ impl Entry {
     }
 }
 
-/// How a trace is drawn if its curve doesn't say.
-fn automatic(drawing: &Drawing) -> Line {
-    match drawing {
-        Drawing::Points(_) => Line::Points,
-        Drawing::Lines(_) | Drawing::Arrows(_) => Line::Solid,
-    }
-}
-
 /// The lines of the legend: the curves drawn, if there is more than one, and those that
 /// can't be.
 fn legend(
@@ -478,14 +577,16 @@ fn legend(
                 };
                 let looks = match trace.graph.shape {
                     Shape::Arrows(_) => Looks::Arrow,
-                    _ => Looks::Line(curve.line.unwrap_or(automatic(&trace.drawing))),
+                    _ => Looks::Line(curve.line.unwrap_or(trace.drawing.line())),
                 };
                 Entry {
+                    curve: index,
                     piece,
                     looks: Some((looks, Ink::Curve(plot.color(index)))),
                 }
             }
             Some(Err(_)) => Entry {
+                curve: index,
                 piece: match mathgui_core::parse::parse_graph(&curve.formula) {
                     Ok(graph) => formula(&graph),
                     Err(_) => Piece::row(fonts, &Row::chars(curve.formula.trim()), SIZE),
@@ -551,7 +652,7 @@ fn draw(
     frame: Rect,
     to_page: impl Fn([f64; 2]) -> [f64; 2],
 ) {
-    let style = line.unwrap_or(automatic(&trace.drawing));
+    let style = line.unwrap_or(trace.drawing.line());
     let dashed = style == Line::Dashed;
     let inside = |p: [f64; 2]| {
         // Points on the edge are drawn whole.

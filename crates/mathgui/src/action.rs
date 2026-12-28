@@ -86,6 +86,32 @@ pub enum Action {
     InsertField(Field),
     /// Aligns or distributes the regions selected.
     Arrange(Arrangement),
+    /// Switches how the plot edited, or those selected, are drawn.
+    TogglePlot(PlotOption),
+}
+
+/// A choice about how a plot is drawn, on or off.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum PlotOption {
+    /// A logarithmic x axis, and y axis.
+    LogX,
+    LogY,
+    /// One scale for both axes, so that angles and circles are true.
+    Equal,
+    /// Axes that cross at 0, not at the plot's edge.
+    Origin,
+    /// The grid behind the curves.
+    Grid,
+}
+
+impl PlotOption {
+    pub const ALL: [PlotOption; 5] = [
+        PlotOption::LogX,
+        PlotOption::LogY,
+        PlotOption::Equal,
+        PlotOption::Origin,
+        PlotOption::Grid,
+    ];
 }
 
 impl Action {
@@ -149,6 +175,13 @@ impl Action {
                 Arrangement::Horizontally => "Distribute Horizontally",
                 Arrangement::Vertically => "Distribute Vertically",
             },
+            Action::TogglePlot(option) => match option {
+                PlotOption::LogX => "Logarithmic x Axis",
+                PlotOption::LogY => "Logarithmic y Axis",
+                PlotOption::Equal => "Same Scale on Both Axes",
+                PlotOption::Origin => "Axes Cross at Origin",
+                PlotOption::Grid => "Grid Lines",
+            },
         }
     }
 
@@ -162,6 +195,7 @@ impl Action {
                 | Action::EditAsText
                 | Action::TogglePalette
                 | Action::ToggleGrid
+                | Action::TogglePlot(_)
         )
     }
 

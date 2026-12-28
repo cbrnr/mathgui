@@ -3,6 +3,7 @@
 @break 2
 @break 3
 @break 4
+@break 5
 @text 72,80
 # Tour of MathGUI
 @text 72,112
@@ -238,40 +239,38 @@ v_0 := 20 m/s
 h_0 := 1.5 m
 @math 616,2768
 g := 9.81 m/s^2
-@text 72,2896
+@text 72,2816
 Time in the air:
-@math 312,2896
+@math 312,2816
 t_1 := (v_0*sin(α) + sqrt((v_0*sin(α))^2 + 2*g*h_0))/g =
-@text 72,2944
+@text 72,2864
 Distance:
-@math 312,2944
+@math 312,2864
 w := v_0*cos(α)*t_1 =
-@text 72,2984
+@text 72,2904
 Greatest height:
-@math 312,2984
+@math 312,2904
 h_max := h_0 + (v_0*sin(α))^2/(2*g) =
-@text 72,3040
+@text 72,2960
 Height at distance $x$:
-@math 312,3040
+@math 312,2960
 y(x) := h_0 + x*tan(α) - g*x^2/(2*(v_0*cos(α))^2)
-@math 312,3080
+@math 312,3000
 y(10 m) =
-@math 472,3080
+@math 472,3000
 y(40 m) = cm
-@picture 72,2768 336x86.4 svg
-PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI1NjAiIGhlaWdo
-dD0iMTQ0IiB2aWV3Qm94PSIwIDkgNTYwIDE0NCI+CjxnIGZpbGw9Im5vbmUiIHN0cm9rZS1saW5l
-Y2FwPSJyb3VuZCIgc3Ryb2tlLXdpZHRoPSIxLjUiPgo8cGF0aCBkPSJNMTAgMTQwLjBINTUwIiBz
-dHJva2U9IiM4ODg4ODgiLz4KPHBhdGggZD0iTTI2MC45IDE0MC4wVjI1LjkiIHN0cm9rZT0iIzg4
-ODg4OCIgc3Ryb2tlLWRhc2hhcnJheT0iNCA1Ii8+CjxwYXRoIGQ9Ik0zMC4wIDE0MC4wVjEyMi44
-IiBzdHJva2U9IiM4ODg4ODgiIHN0cm9rZS13aWR0aD0iMyIvPgo8cGF0aCBkPSJNMzAuMCAxMjIu
-OFEyNzAuOCAtNzkuMyA1MTEuNSAxNDAuMCIgc3Ryb2tlPSIjM2I3ZGQ4IiBzdHJva2Utd2lkdGg9
-IjIuNSIvPgo8cGF0aCBkPSJNMzAuMCAxMjIuOGw2MS4zIC01MS40IiBzdHJva2U9IiNkOTgyMmIi
-IHN0cm9rZS13aWR0aD0iMi41Ii8+CjxwYXRoIGQ9Ik05MS4zIDcxLjNtLTkuOCAxLjdsOS44IC0x
-LjdsLTMuNCA5LjQiIHN0cm9rZT0iI2Q5ODIyYiIgc3Ryb2tlLXdpZHRoPSIyLjUiLz4KPC9nPgo8
-ZyBmaWxsPSIjZDk4MjJiIj48Y2lyY2xlIGN4PSIzMC4wIiBjeT0iMTIyLjgiIHI9IjUiLz48Y2ly
-Y2xlIGN4PSIyNjAuOSIgY3k9IjI1LjkiIHI9IjUiLz48Y2lyY2xlIGN4PSI1MTEuNSIgY3k9IjE0
-MC4wIiByPSI1Ii8+PC9nPgo8L3N2Zz4=
+@plot 72,3024 648x208
+curve y(x) for x in 0 m..w
+label path
+curve (x, h_max) for x in 0 m..w
+label $h_max$
+style dashed 3
+curve (0 m, h_0) -> (6 m*cos(α), h_0 + 6 m*sin(α))
+label direction at the start
+style 2
+x name Distance
+y from 0 m
+y name Height
 @text 72,3440
 ## 12  Example: a resonant circuit
 @text 72,3472
@@ -357,5 +356,50 @@ max([t*(5 - t) for t in 0..5 step 0.1]) =
 sum(k^2 for k in 1..10) =
 @math 616,4168
 product(k for k in 1..5) =
-@text 72,4224
+@text 72,4560
+## 15  Plots
+@text 72,4592
+Insert → Plot puts one at the caret. Double-click
+a plot to edit it; its formulas are listed below it:
+- `f(x) for x in 0..10` is a curve
+- `(x, y) for t in 0..1` is one through points
+- `v` shows the elements of a vector
+- `0 -> a -> b` draws arrows
+
+What the axes show can be given there, too.
+@math 456,4560
+u(t) := 325 V*sin(2*π*(50 Hz)*t)
+@plot 456,4584 264x192
+curve u(t) for t in 0..40 ms
+label $u(t)$
+curve abs(u(t)) for t in 0..40 ms
+label rectified
+style dashed
+y name Voltage
+@text 72,4824
+Arrows show complex numbers and forces. Here
+they add two impedances, head to tail.
+
+Beside each formula is its text for the legend.
+Click its color for other colors and lines.
+@math 456,4824
+Z_1 := 30 Ω
+@math 616,4824
+Z_2 := 20i Ω
+@plot 456,4848 264x192
+curve 0 -> Z_1 -> Z_1 + Z_2
+label parts
+curve 0 -> Z_1 + Z_2
+label $Z_1 + Z_2$
+y from -5 Ω
+origin on
+@text 72,5088
+Right-click a plot for logarithmic axes, a grid, or
+axes that cross at the origin, as above. This is the
+current $I(f)$ in the circuit of section 12.
+@plot 456,5072 264x192
+curve I(f) for f in 100 Hz..100 kHz
+x log
+y unit mA
+@text 72,5312
 **Your turn:** press ⌘N for an empty worksheet. ⌘/ lists all keys, clicks, and gestures.

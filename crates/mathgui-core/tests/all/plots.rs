@@ -305,7 +305,8 @@ x unit Ω
 y name Reactance
 y log
 equal off
-grid off
+grid on
+origin on
 ";
     let worksheet = Worksheet::read(text).expect("a worksheet");
     let Content::Plot(plot) = &worksheet.regions[0].content else {
@@ -428,7 +429,14 @@ fn a_plots_texts_are_read_and_changed_by_their_fields() {
         assert_eq!(plot.text(field), format!("t{i}"));
     }
     assert_eq!(plot.curves.len(), 2);
-    assert_eq!(plot.y.unit.as_deref(), Some("t8"));
+    assert_eq!(plot.y.unit.as_deref(), Some("t9"));
+    assert_eq!(plot.curves[0].label.as_deref(), Some("t1"));
+    plot.set_text(Field::Label(0), "");
+    assert_eq!(plot.curves[0].label, None);
+    // There is none without a curve.
+    plot.set_text(Field::Label(2), "t");
+    assert_eq!(plot.text(Field::Label(2)), "");
+    assert_eq!(plot.curves.len(), 2);
     plot.set_text(Field::Y(Said::Unit), " ");
     assert_eq!(plot.y.unit, None);
 }
@@ -452,7 +460,7 @@ proptest! {
         texts in prop::collection::vec("[a-z@#(][ -~]{0,12}[a-z)]", 4),
         line in prop::option::of(prop::sample::select(Line::ALL.to_vec())),
         color in prop::option::of(1u8..=8),
-        (log, equal, grid) in (any::<bool>(), any::<Option<bool>>(), any::<bool>()),
+        (log, equal, grid, origin) in any::<(bool, Option<bool>, bool, bool)>(),
     ) {
         let [formula, label, limit, name] = &texts[..] else { unreachable!() };
         let mut plot = Plot::new(320.0, 200.0);
@@ -461,7 +469,7 @@ proptest! {
             Curve::default(),
         ];
         plot.y = Axis { from: Some(limit.clone()), name: Some(name.clone()), log, ..Axis::default() };
-        (plot.equal, plot.grid) = (equal, grid);
+        (plot.equal, plot.grid, plot.origin) = (equal, grid, origin);
         let region = Region { x: 8.0, y: 16.0, content: Content::Plot(Box::new(plot)) };
         let worksheet = Worksheet { regions: vec![region], ..Worksheet::default() };
         prop_assert_eq!(Worksheet::read(&worksheet.write()), Ok(worksheet));

@@ -6,7 +6,7 @@ use eframe::egui::Key;
 use mathgui_core::arrange::Arrangement;
 use mathgui_core::headers::{Edge, Field};
 
-use crate::action::Action;
+use crate::action::{Action, PlotOption};
 use crate::keymap::{Chord, Keymap, Platform};
 
 /// Items the system provides on macOS, with their standard behavior.
@@ -156,6 +156,10 @@ fn arrange_items(platform: Platform) -> Vec<Item> {
 pub enum ContextMenu {
     /// On a region: for the regions selected.
     Regions,
+    /// On a plot: for how it is drawn, and for the regions selected.
+    Plot,
+    /// On the plot edited: for how it is drawn.
+    PlotEdited,
     /// On the page's empty space: for the insertion point put there.
     Page,
 }
@@ -164,6 +168,13 @@ impl ContextMenu {
     pub fn items(self, platform: Platform) -> Vec<Item> {
         match self {
             ContextMenu::Regions => region_items(platform),
+            ContextMenu::Plot => {
+                let mut items = plot_items(platform);
+                items.push(Item::Separator);
+                items.extend(region_items(platform));
+                items
+            }
+            ContextMenu::PlotEdited => plot_items(platform),
             ContextMenu::Page => vec![
                 action(platform, Action::Paste),
                 Item::Separator,
@@ -178,6 +189,13 @@ impl ContextMenu {
             ],
         }
     }
+}
+
+fn plot_items(platform: Platform) -> Vec<Item> {
+    let options = PlotOption::ALL.into_iter();
+    options
+        .map(|option| action(platform, Action::TogglePlot(option)))
+        .collect()
 }
 
 fn region_items(platform: Platform) -> Vec<Item> {

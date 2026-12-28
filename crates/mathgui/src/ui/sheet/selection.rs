@@ -289,15 +289,20 @@ impl Sheet {
     }
 
     /// Opens the menu of the regions selected where one of region `id`'s `parts` is clicked
-    /// with the right button, the region selected alone unless it is among them.
+    /// with the right button, the region selected alone unless it is among them. A plot has a
+    /// menu of its own, which leaves one edited so.
     pub(super) fn right_click(&mut self, id: u64, parts: &[&egui::Response]) {
         if let Some(part) = parts.iter().find(|part| part.secondary_clicked()) {
-            if !self.is_selected(id) {
+            let edited = self.field.is_some() && self.editing.is_some_and(|(i, _)| i == id);
+            if !edited && !self.is_selected(id) {
                 self.select(id);
             }
-            self.menu = part
-                .interact_pointer_pos()
-                .map(|at| (at, ContextMenu::Regions));
+            let menu = match self.is_plot(id) {
+                true if edited => ContextMenu::PlotEdited,
+                true => ContextMenu::Plot,
+                false => ContextMenu::Regions,
+            };
+            self.menu = part.interact_pointer_pos().map(|at| (at, menu));
         }
     }
 

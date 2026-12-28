@@ -3,13 +3,13 @@
 use eframe::egui::{Key, Modifiers, Pos2, pos2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
-use mathgui::action::Action;
+use mathgui::action::{Action, PlotOption};
 use mathgui::app::App;
 use mathgui::settings::FormulaMode;
-use mathgui_core::plot::{Field, Plot, Said};
+use mathgui_core::plot::{Field, Line, Plot, Said};
 use mathgui_core::worksheet::{Content, Worksheet};
 
-use crate::arrange::{selected, window_of};
+use crate::arrange::{right_click, selected, window_of};
 use crate::ui::{
     calculate, click, click_button, click_page, command, double_click, press, press_command,
     regions, type_text, window_in, window_stepping,
@@ -74,7 +74,9 @@ fn a_new_plot_is_filled_in_from_the_keyboard() {
             ["x^2 for x in 0..3", "0 -> 1 + 2i -> 5"],
             "{mode:?}"
         );
-        // Tab goes on past the line for a new formula to the axes.
+        // Tab goes on past its legend text and the line for a new formula to the axes.
+        press(&mut harness, Key::Tab);
+        assert_eq!(field(&harness), Some(Field::Label(1)));
         press(&mut harness, Key::Tab);
         press(&mut harness, Key::Tab);
         assert_eq!(field(&harness), Some(Field::X(Said::From)));
@@ -183,7 +185,6 @@ fn switching_the_mode_keeps_the_formula() {
     assert_eq!(formulas(&harness), ["0 -> a/2 -> 3 + 1"]);
     // The axes' texts have no modes.
     press(&mut harness, Key::Tab);
-    press(&mut harness, Key::Tab);
     assert_eq!(harness.state().sheet().text_mode(), None);
 }
 
@@ -254,6 +255,28 @@ fn a_click_on_an_axis_edits_what_is_said_about_it() {
 }
 
 #[test]
+fn a_click_on_an_axis_through_the_origin_edits_what_is_said_about_it() {
+    let text = "# mathgui 1\n@plot 72,96 320x200\ncurve x for x in -1..1\norigin on\n";
+    let mut harness = window_of(&Worksheet::read(text).expect("a worksheet"));
+    let corner = on_plot(&harness, pos2(40.0, 40.0));
+    click(&mut harness, corner);
+    press(&mut harness, Key::Enter);
+    calculate(&mut harness);
+    // The axes cross about the middle, their numbers below and at the left.
+    for (at, wanted) in [
+        (pos2(300.0, 112.0), Field::X(Said::To)),
+        (pos2(150.0, 50.0), Field::Y(Said::To)),
+    ] {
+        let at = on_plot(&harness, at);
+        click(&mut harness, at);
+        assert_eq!(field(&harness), Some(wanted));
+    }
+    // Elsewhere is the plot.
+    click(&mut harness, corner);
+    assert_eq!(field(&harness), None);
+}
+
+#[test]
 fn the_plot_stays_as_it_was_while_a_formula_cannot_be_drawn() {
     let mut harness = window_of(&Worksheet::read(PARABOLA).expect("a worksheet"));
     let middle = on_plot(&harness, pos2(160.0, 80.0));
@@ -304,7 +327,7 @@ fn undo_takes_formulas_away_while_the_plot_is_edited() {
 
 #[test]
 fn a_click_on_the_panel_does_not_reach_what_is_below_it() {
-    let text = format!("{PARABOLA}@math 80,360\na := 1\n");
+    let text = format!("{PARABOLA}@math 120,360\na := 1\n");
     let mut harness = window_of(&Worksheet::read(&text).expect("a worksheet"));
     let middle = on_plot(&harness, pos2(160.0, 80.0));
     click(&mut harness, middle);
@@ -344,6 +367,156 @@ fn the_toolbar_has_a_button_for_a_plot() {
     click_button(&mut harness, "Zoom In");
     type_text(&mut harness, "0");
     assert_eq!(formulas(&harness), ["x for x in 0..10"]);
+}
+
+/// Edits the plot of `PARABOLA`, its first formula.
+fn window_with_parabola() -> Harness<'static, App> {
+    let mut harness = window_of(&Worksheet::read(PARABOLA).expect("a worksheet"));
+    let middle = on_plot(&harness, pos2(160.0, 80.0));
+    click(&mut harness, middle);
+    press(&mut harness, Key::Enter);
+    calculate(&mut harness);
+    harness
+}
+
+#[test]
+fn a_legend_text_is_typed_beside_its_formula() {
+    let mut harness = window_with_parabola();
+    press(&mut harness, Key::Tab);
+    assert_eq!(field(&harness), Some(Field::Label(0)));
+    type_text(&mut harness, "area ");
+    // Return goes to the next formula, a click to any text.
+    press(&mut harness, Key::Enter);
+    assert_eq!(field(&harness), Some(Field::Curve(1)));
+    assert_eq!(plot(&harness).curves[0].label.as_deref(), Some("area"));
+    click_shown(&mut harness, "Legend 1: area");
+    assert_eq!(field(&harness), Some(Field::Label(0)));
+    // Emptied, the legend has the formula again.
+    press_command(&mut harness, command(), Key::A);
+    press(&mut harness, Key::Backspace);
+    assert_eq!(plot(&harness).curves[0].label, None);
+    calculate(&mut harness);
+    // The legend in the plot leads to it too.
+    let entry = on_plot(&harness, pos2(140.0, 192.0));
+    press(&mut harness, Key::Tab);
+    click(&mut harness, entry);
+    assert_eq!(field(&harness), Some(Field::Label(0)));
+}
+
+#[test]
+fn undoing_a_curve_whose_legend_text_is_edited_goes_back_to_its_formula() {
+    for mode in BOTH {
+        let mut harness = window_with_plot(mode);
+        type_text(&mut harness, "1 for x in 0..3");
+        press(&mut harness, Key::Enter);
+        type_text(&mut harness, "2 for x in 0..3");
+        press(&mut harness, Key::Tab);
+        type_text(&mut harness, "two");
+        undo(&mut harness);
+        assert_eq!(field(&harness), Some(Field::Label(1)));
+        undo(&mut harness);
+        assert_eq!(field(&harness), Some(Field::Curve(1)));
+        let text = harness.state().sheet().text_mode();
+        assert_eq!(text, Some(mode == FormulaMode::Text));
+        type_text(&mut harness, "5 for x in 0..3");
+        assert_eq!(formulas(&harness), ["1 for x in 0..3", "5 for x in 0..3"]);
+    }
+}
+
+#[test]
+fn a_formula_emptied_goes_as_the_caret_leaves_it_for_its_legend_text() {
+    let mut harness = window_with_parabola();
+    press_command(&mut harness, command(), Key::A);
+    press(&mut harness, Key::Backspace);
+    press(&mut harness, Key::Tab);
+    assert_eq!(formulas(&harness), ["2*x for x in 0..3"]);
+    assert_eq!(field(&harness), Some(Field::Curve(0)));
+}
+
+#[test]
+fn the_color_of_a_formula_opens_colors_and_lines() {
+    let mut harness = window_with_parabola();
+    click_button(&mut harness, "Color and Line 2");
+    click_button(&mut harness, "Violet");
+    // The menu stays for the line.
+    click_button(&mut harness, "Dashed Line");
+    let curve = plot(&harness).curves[1].clone();
+    assert_eq!((curve.color, curve.line), (Some(4), Some(Line::Dashed)));
+    undo(&mut harness);
+    assert_eq!(plot(&harness).curves[1].line, None);
+    click_button(&mut harness, "Automatic");
+    assert_eq!(plot(&harness).curves[1].color, None);
+    // Esc closes the menu alone, and the formula has the keyboard again.
+    press(&mut harness, Key::Escape);
+    assert!(harness.query_by_label("Automatic").is_none());
+    assert_eq!(field(&harness), Some(Field::Curve(0)));
+    type_text(&mut harness, "0");
+    assert_eq!(formulas(&harness)[0], "x^2 for x in 0..30");
+}
+
+#[test]
+fn arrows_are_lines_or_dashed() {
+    let mut harness = window_with_plot(FormulaMode::Text);
+    type_text(&mut harness, "0 -> 1 + 2i");
+    click_button(&mut harness, "Color and Line 1");
+    assert!(harness.query_by_label("Dashed Line").is_some());
+    assert!(harness.query_by_label("Points").is_none());
+}
+
+#[test]
+fn a_right_click_chooses_the_axes_and_the_grid() {
+    let mut harness = window_of(&Worksheet::read(PARABOLA).expect("a worksheet"));
+    let middle = on_plot(&harness, pos2(160.0, 80.0));
+    right_click(&mut harness, middle);
+    assert!(harness.query_by_label_contains("Align Left").is_some());
+    click_button(&mut harness, "Grid Lines");
+    assert!(plot(&harness).grid);
+    right_click(&mut harness, middle);
+    click_button(&mut harness, "Axes Cross at Origin");
+    assert!(plot(&harness).origin);
+    right_click(&mut harness, middle);
+    click_button(&mut harness, "Same Scale on Both Axes");
+    assert_eq!(plot(&harness).equal, Some(true));
+    let sheet = harness.state().sheet();
+    assert_eq!(sheet.plot_option(PlotOption::Equal), Some(true));
+    // While the plot is edited, it stays so.
+    press(&mut harness, Key::Enter);
+    right_click(&mut harness, middle);
+    assert!(harness.query_by_label_contains("Align Left").is_none());
+    click_button(&mut harness, "Logarithmic y Axis");
+    assert!(plot(&harness).y.log);
+    assert_eq!(field(&harness), Some(Field::Curve(0)));
+    // Logarithmic axes have no scale in common.
+    let sheet = harness.state().sheet();
+    assert_eq!(sheet.plot_option(PlotOption::Equal), None);
+    type_text(&mut harness, "0");
+    assert_eq!(formulas(&harness)[0], "x^2 for x in 0..30");
+    press(&mut harness, Key::Escape);
+    undo(&mut harness);
+    undo(&mut harness);
+    assert!(!plot(&harness).y.log);
+}
+
+#[test]
+fn a_choice_is_for_all_plots_selected() {
+    let text = format!("{PARABOLA}y log\n@plot 72,400 320x200\ncurve x for x in 1..9\n");
+    let mut harness = window_of(&Worksheet::read(&text).expect("a worksheet"));
+    let logs = |harness: &Harness<'_, App>| {
+        let regions = regions(harness).into_iter();
+        let logs = regions.filter_map(|region| match region.content {
+            Content::Plot(plot) => Some(plot.y.log),
+            _ => None,
+        });
+        logs.collect::<Vec<_>>()
+    };
+    let log = Action::TogglePlot(PlotOption::LogY);
+    perform(&mut harness, log);
+    assert_eq!(logs(&harness), [true, false]);
+    perform(&mut harness, Action::SelectAll);
+    perform(&mut harness, log);
+    assert_eq!(logs(&harness), [true, true]);
+    perform(&mut harness, log);
+    assert_eq!(logs(&harness), [false, false]);
 }
 
 #[test]
@@ -414,5 +587,11 @@ label $Z$
         press(&mut harness, Key::Tab);
         type_text(&mut harness, "-5 ms");
         shot(&mut harness, "axis");
+        click_button(&mut harness, "Color and Line 2");
+        click_button(&mut harness, "Dashed Line");
+        shot(&mut harness, "line");
+        press(&mut harness, Key::Escape);
+        right_click(&mut harness, middle);
+        shot(&mut harness, "menu");
     }
 }

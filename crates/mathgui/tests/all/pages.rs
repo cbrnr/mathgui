@@ -298,14 +298,14 @@ fn the_tour_exports_as_a_page_of_pdf_for_each_of_its_own() {
     let mut sheet = tour();
     let data = export("pdf", &sheet);
     assert!(data.starts_with(b"%PDF-"));
-    assert_eq!(count(&data, "/MediaBox[0 0 595.276 841.89]"), 4);
+    assert_eq!(count(&data, "/MediaBox[0 0 595.276 841.89]"), 5);
     assert_eq!(count(&data, "https://en.wikipedia.org"), 1);
     // The PDF's fonts are subsets: the math font alone is larger.
     assert!(data.len() < 600_000, "{}", data.len());
     sheet.set_page_size(PageSize::Letter);
     let data = export("pdf-letter", &sheet);
     // Each page breaks where it did.
-    assert_eq!(count(&data, "/MediaBox[0 0 612 792]"), 4);
+    assert_eq!(count(&data, "/MediaBox[0 0 612 792]"), 5);
 }
 
 #[test]
@@ -382,8 +382,8 @@ fn headers_and_footers_are_exported_on_every_page() {
     sheet.set_header(slot(Edge::Footer, Side::Right), "{title}, {date}");
     let with = export("headers", &sheet);
     assert_eq!(count(&without, "https://example.org/p"), 0);
-    assert_eq!(count(&with, "https://example.org/p"), 4);
-    assert_eq!(count(&with, "/MediaBox"), 4);
+    assert_eq!(count(&with, "https://example.org/p"), 5);
+    assert_eq!(count(&with, "/MediaBox"), 5);
 }
 
 #[test]
