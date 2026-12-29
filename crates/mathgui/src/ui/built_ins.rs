@@ -75,7 +75,7 @@ impl Tab {
             Tab::Functions => Some("These names are reserved, so you can't define them yourself."),
             Tab::Units => Some(
                 "Write a unit after a number, as in 5 km. Units with an example \
-                 such as km also accept other prefixes.\n\
+                 such as km also accept other prefixes. \
                  You can still use the names of units for variables.",
             ),
             Tab::Prefixes => Some("Write a prefix directly before a unit, as in kPa or mA."),
