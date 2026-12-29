@@ -327,6 +327,7 @@ fn tightness(expr: &Expr) -> u8 {
         | Expr::Number(_)
         | Expr::Imaginary(_)
         | Expr::Name(_)
+        | Expr::Factorial(_)
         | Expr::Call(..)
         | Expr::CallEach(..)
         | Expr::Matrix(_)
@@ -345,6 +346,19 @@ fn push_expr(out: &mut Vec<Node>, expr: &Expr, imaginary: ImaginaryUnit) {
             out.push(Node::Char(imaginary.letter()));
         }
         Expr::Name(name) => push_name(out, name),
+        Expr::Factorial(of) => {
+            let bare = tightness(of) == ATOM
+                && !matches!(
+                    **of,
+                    Expr::Imaginary(_) | Expr::Factorial(_) | Expr::Binary(Op::Div, ..)
+                );
+            if bare {
+                push_expr(out, of, imaginary);
+            } else {
+                out.push(Node::Paren(self::expr(of, imaginary)));
+            }
+            out.push(Node::Char('!'));
+        }
         Expr::Neg(operand) => {
             out.push(Node::Char('-'));
             let min = if is_open(operand) { NEG } else { POLAR };
@@ -386,7 +400,7 @@ fn push_expr(out: &mut Vec<Node>, expr: &Expr, imaginary: ImaginaryUnit) {
                         && !matches!(**number, Expr::Matrix(_) | Expr::Loops(..))
                         && !is_scaled(number)
                 }
-                Expr::Neg(_) => false,
+                Expr::Neg(_) | Expr::Factorial(_) => false,
                 inner => tightness(inner) >= QUANTITY,
             };
             if bare {
@@ -682,9 +696,10 @@ fn ends_with_big(expr: &Expr) -> bool {
 fn starts_with_unit(expr: &Expr) -> bool {
     match expr {
         Expr::Name(name) => units::is_unit(name),
-        Expr::Binary(_, left, _) | Expr::Quantity(left, _) | Expr::Index(left, _) => {
-            starts_with_unit(left)
-        }
+        Expr::Binary(_, left, _)
+        | Expr::Quantity(left, _)
+        | Expr::Index(left, _)
+        | Expr::Factorial(left) => starts_with_unit(left),
         _ => false,
     }
 }

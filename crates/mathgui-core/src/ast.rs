@@ -35,6 +35,8 @@ pub enum Expr {
     /// A variable or constant: `x`, `x_1`, `π`.
     Name(String),
     Neg(Box<Expr>),
+    /// `n!`: the product of the whole numbers up to `n`.
+    Factorial(Box<Expr>),
     Binary(Op, Box<Expr>, Box<Expr>),
     /// A number with its unit: `5 m`, `9.81 m/s^2`, `4i Ω`; or an expression in parentheses
     /// with one, `(3 + 4i) Ω`. The parentheses aren't kept: any other expression than an
@@ -270,7 +272,10 @@ impl Expr {
         match self {
             Expr::Number(_) | Expr::Imaginary(_) => {}
             Expr::Name(name) => take(name),
-            Expr::Neg(inner) | Expr::Quantity(inner, _) | Expr::Placed(_, inner) => {
+            Expr::Neg(inner)
+            | Expr::Factorial(inner)
+            | Expr::Quantity(inner, _)
+            | Expr::Placed(_, inner) => {
                 inner.names(take);
             }
             Expr::Binary(_, left, right) => {
@@ -332,6 +337,7 @@ impl Expr {
         match self {
             Expr::Number(_) | Expr::Imaginary(_) | Expr::Name(_) => {}
             Expr::Neg(inner)
+            | Expr::Factorial(inner)
             | Expr::Quantity(inner, _)
             | Expr::Derivative(inner, _)
             | Expr::Placed(_, inner) => take(inner),

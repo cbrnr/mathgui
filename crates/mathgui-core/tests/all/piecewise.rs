@@ -68,7 +68,7 @@ fn says_what_is_missing_in_cases() {
         ("{1 if x}", "the condition needs a comparison"),
         ("{1 if a < b > c}", "goes one way"),
         ("{1 if a != b != c}", "goes one way"),
-        ("{1 if x ! 0}", "write != for not equal"),
+        ("{1 if x ! 0}", "the condition needs a comparison"),
         ("x < 3", "belongs in a piecewise definition"),
         ("if := 3", "a word of conditions, not a name"),
         ("x}", "} has no { before it"),

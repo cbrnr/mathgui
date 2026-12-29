@@ -290,6 +290,7 @@ impl Scope {
                 each(number, |number| in_unit(number, unit))
             }
             Expr::Name(name) => self.variable(name, context),
+            Expr::Factorial(operand) => factorial(&self.eval(operand, context)?),
             Expr::Neg(operand) => each(self.eval(operand, context)?, |value| {
                 finite(
                     Scalar {
@@ -734,6 +735,32 @@ fn whole_indexes(index: &Value) -> Result<Vec<usize>, EvalError> {
         )))
     };
     index.elements().iter().map(whole).collect()
+}
+
+/// The largest number whose factorial isn't too large.
+const MAX_FACTORIAL: f64 = 170.0;
+
+/// The factorial of `value`, a whole number but for rounding.
+fn factorial(value: &Value) -> Result<Value, EvalError> {
+    let Value::Scalar(of) = value else {
+        return Err(other(format!(
+            "! takes a number, not {}: write [n! for n in v]",
+            value.describe()
+        )));
+    };
+    let nearest = of.number.re.round();
+    let whole = of.dim.is_none()
+        && of.number.im == 0.0
+        && (0.0..=MAX_FACTORIAL).contains(&nearest)
+        && (of.number.re - nearest).abs() <= ROUNDING * nearest;
+    if !whole {
+        return Err(other(format!(
+            "! takes a whole number from 0 to {MAX_FACTORIAL}, not {}",
+            format(value, None)
+        )));
+    }
+    let product = (1..=nearest as u32).map(f64::from).product();
+    Ok(Scalar::real(product).into())
 }
 
 /// How many elements the `i`th of `count` indexes of `value` counts: its rows, its columns, or

@@ -118,7 +118,7 @@ A name right after a number is always a unit, so
 $m$ is free for a mass. To multiply, write `2*m`.
 
 Prefixes work (`kWh`, `mA`, `µF`), and so do `bar`,
-`psi`, `mph`, `hp`, `eV`, `°C`, `°F`, and many more.
+`psi`, `mph`, `%`, `eV`, `°C`, `°F`, and many more.
 @math 456,1232
 s := 120 km
 @math 584,1232

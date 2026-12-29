@@ -30,6 +30,8 @@
 //!   makes its case the last, and `and`, `or` and `not` join conditions. A word ends with
 //!   a Space or an operator. In a condition `=` compares, `<=`, `>=`
 //!   and `!=` become `≤`, `≥` and `≠`, and all of them leave fractions, roots and scripts.
+//! - `!` is a factorial, in the row it is typed in; in a condition `!=` is `≠`, and `n! =`,
+//!   with a space, compares a factorial.
 //! - `[` after an operand is the index of an element (`v[1]`), and elsewhere a matrix: `,`
 //!   goes to the next element of the row, making a column where there is none to fill, `;`
 //!   to the next row, and `]` leaves the brackets, dropping the rows and columns left empty
@@ -94,14 +96,14 @@ pub struct Selection {
 /// less tightly than a power, and Space.
 const LEAVES_SUP: &[char] = &[
     ' ', '+', '-', '\u{2212}', '*', '\u{B7}', '\u{D7}', '/', '\u{F7}', '=', ',', ':', DEFINE,
-    ANGLE, '@', '<', '>', '!', '\u{2260}', '\u{2264}', '\u{2265}', EACH_TIMES, EACH_OVER,
-    EACH_PLUS, EACH_MINUS, RANGE, ARROW,
+    ANGLE, '@', '<', '>', '\u{2260}', '\u{2264}', '\u{2265}', EACH_TIMES, EACH_OVER, EACH_PLUS,
+    EACH_MINUS, RANGE, ARROW,
 ];
 
 /// Characters that leave what a sum adds up when typed at its end, after an operand: the
 /// operators that bind less tightly than a product.
 const LEAVES_TERMS: &[char] = &[
-    '+', '-', '\u{2212}', '=', ',', DEFINE, '<', '>', '!', '\u{2260}', '\u{2264}', '\u{2265}',
+    '+', '-', '\u{2212}', '=', ',', DEFINE, '<', '>', '\u{2260}', '\u{2264}', '\u{2265}',
     EACH_PLUS, EACH_MINUS, RANGE, ARROW,
 ];
 
@@ -883,7 +885,7 @@ impl Editor {
         }
         let after_operand = match offset.checked_sub(1).map(|i| &row.nodes[i]) {
             None => false,
-            Some(Node::Char(c)) => word(*c) || *c == '\u{B0}',
+            Some(Node::Char(c)) => word(*c) || matches!(c, '\u{B0}' | '%' | '!'),
             Some(_) => true,
         };
         // Nothing comes after `otherwise`.
@@ -898,11 +900,16 @@ impl Editor {
     /// it stays.
     fn join(&mut self, c: char) {
         let goes_on = LEAVES_SUP.contains(&c) && c != ' '
-            || matches!(c, '^' | '_' | ')' | '[' | ']' | ';' | '}');
+            || matches!(c, '!' | '^' | '_' | ')' | '[' | ']' | ';' | '}');
         let Some(at) = self.caret.offset.checked_sub(1) else {
             return;
         };
         if !goes_on || self.selection().is_some() || self.row().nodes[at] != Node::Char(' ') {
+            return;
+        }
+        // `n! =`: without the space, it would be `≠`.
+        let factorial = at.checked_sub(1).map(|i| &self.row().nodes[i]) == Some(&Node::Char('!'));
+        if c == '=' && factorial && self.in_condition() {
             return;
         }
         let joins = |written: &&str| {
@@ -948,12 +955,23 @@ impl Editor {
     /// or script it is at the end of; `=` after `<`, `>` or `!` joins it.
     fn compare(&mut self, c: char) {
         self.take_selection();
+        let mut c = c;
+        // Up to now the `!` was a factorial of the operand before it.
+        if c == '='
+            && let Some(at) = self.caret.offset.checked_sub(1)
+            && self.row().nodes[at] == Node::Char('!')
+        {
+            if let Some(row) = self.row_mut() {
+                row.nodes.remove(at);
+            }
+            self.caret.offset = at;
+            c = '\u{2260}';
+        }
         self.leave_structures();
         let before = self.caret.offset.checked_sub(1);
         let joined = match before.map(|i| &self.row().nodes[i]) {
             Some(Node::Char('<')) => Some('\u{2264}'),
             Some(Node::Char('>')) => Some('\u{2265}'),
-            Some(Node::Char('!')) => Some('\u{2260}'),
             _ => None,
         };
         if let (Some(at), Some(joined), '=') = (before, joined, c) {
@@ -1020,10 +1038,7 @@ impl Editor {
 
     /// Puts `c` at the caret, in place of the selection.
     pub fn insert(&mut self, c: char) {
-        let compares = matches!(
-            c,
-            '=' | '<' | '>' | '!' | '\u{2260}' | '\u{2264}' | '\u{2265}'
-        );
+        let compares = matches!(c, '=' | '<' | '>' | '\u{2260}' | '\u{2264}' | '\u{2265}');
         if compares && self.in_condition() {
             return self.compare(c);
         }
@@ -1527,7 +1542,8 @@ fn operand_start(row: &Row, end: usize) -> usize {
             | Node::Big { .. }
             | Node::Integral { .. }
             | Node::Derivative { .. }
-            | Node::Cases(_),
+            | Node::Cases(_)
+            | Node::Char('%' | '\u{B0}'),
         ) => i -= 1,
         _ => {}
     }

@@ -268,6 +268,10 @@ pub const UNITS: &[Units] = &[
         ],
     },
     Units {
+        quantity: "Ratio",
+        units: &[u(&["%"], "Percent")],
+    },
+    Units {
         quantity: "Force and Pressure",
         units: &[
             si(&["N"], "kN", "Newton"),

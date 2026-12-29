@@ -5,6 +5,7 @@ mod arrange;
 mod editor;
 mod eval;
 mod evaluator;
+mod factorial;
 mod headers;
 mod history;
 mod markdown;

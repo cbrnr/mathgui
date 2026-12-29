@@ -615,6 +615,7 @@ impl Translator {
             }
             "pow" => binary(self, Op::Pow),
             "neg" => Ok(-self.expr(one(&args)?)?),
+            "factorial" => Ok(Expr::Factorial(Box::new(self.expr(one(&args)?)?))),
             "polar" => {
                 let [a, b] = two(&args)?;
                 Ok(Expr::binary(Op::Polar, self.expr(a)?, self.expr(b)?))

@@ -46,6 +46,9 @@
 //! - `integral(t^2 for t in 0..10 s)` and `root(cos(x) - x for x in 0..1)` go through all the
 //!   numbers of a range, which has no step. `derivative(s(t), t)` is with respect to `t`, a
 //!   number after it the derivative's order.
+//! - `n!` is a factorial, of what an index could follow or a number. It binds tighter than
+//!   `^`: `2^3!` is `2^(3!)`. `!=` is a comparison in a condition, but `5!=` shows a value.
+//! - `%` is a unit, 1/100: `20 %`, `0.4 %/K`.
 //! - `A⊤` is read as `transpose(A)`, `⊕` as `.+`, `⊖` as `.-`, `⊙` as `.*`, and
 //!   `⊘` as `./`.
 //! - A plot's formulas ([`parse_graph`]) have points `(x, y)` and arrows `a -> b` (`→` is
@@ -299,6 +302,8 @@ enum Token {
     EachOpen,
     Angle,
     Transpose,
+    /// `!` after its number.
+    Factorial,
     OpenBracket,
     CloseBracket,
     Open,
@@ -366,6 +371,7 @@ impl fmt::Display for Token {
             Token::EachOpen => ".(",
             Token::Angle => "∠",
             Token::Transpose => "⊤",
+            Token::Factorial => "!",
             Token::OpenBracket => "[",
             Token::CloseBracket => "]",
             Token::Open => "(",
@@ -449,19 +455,14 @@ fn tokens(text: &str) -> Result<Vec<(Token, Range<usize>)>, ParseError> {
             Token::Define
         } else if matches!(c, '<' | '>' | '!') {
             let equal = chars.next_if(|&(_, c)| c == '=').is_some();
-            Token::Compare(match (c, equal) {
-                ('<', false) => Comparison::Less,
-                ('<', true) => Comparison::LessEqual,
-                ('>', false) => Comparison::Greater,
-                ('>', true) => Comparison::GreaterEqual,
-                (_, true) => Comparison::NotEqual,
-                (_, false) => {
-                    return Err(ParseError {
-                        message: "write != for not equal".into(),
-                        span: start..start + 1,
-                    });
-                }
-            })
+            match (c, equal) {
+                ('<', false) => Token::Compare(Comparison::Less),
+                ('<', true) => Token::Compare(Comparison::LessEqual),
+                ('>', false) => Token::Compare(Comparison::Greater),
+                ('>', true) => Token::Compare(Comparison::GreaterEqual),
+                (_, true) => Token::Compare(Comparison::NotEqual),
+                (_, false) => Token::Factorial,
+            }
         } else if c.is_ascii_digit() || c == '.' {
             let end = number_end(text, start);
             while chars.next_if(|&(i, _)| i < end).is_some() {}
@@ -495,6 +496,9 @@ fn tokens(text: &str) -> Result<Vec<(Token, Range<usize>)>, ParseError> {
             } else {
                 Token::Number(value)
             }
+        } else if c == '%' {
+            // A unit, 1/100.
+            Token::Name(c.into())
         } else if c == '\u{B0}' {
             // A degree, or a temperature: `°C`, `°F`.
             let mut name = String::from(c);
@@ -552,7 +556,36 @@ fn tokens(text: &str) -> Result<Vec<(Token, Range<usize>)>, ParseError> {
         tokens.push((token, start..end));
     }
     tokens.push((Token::End, text.len()..text.len()));
+    split_factorials(text, &mut tokens);
     Ok(tokens)
+}
+
+/// Reads `!=` as a factorial and the `=` that shows a value, `5!=`, where it can't compare:
+/// outside of piecewise definitions, before the end, a unit, or `∠`.
+fn split_factorials(text: &str, tokens: &mut Vec<(Token, Range<usize>)>) {
+    let mut braces = 0;
+    for at in 0..tokens.len() {
+        match tokens[at].0 {
+            Token::OpenBrace => braces += 1,
+            Token::CloseBrace => braces -= 1,
+            Token::Compare(Comparison::NotEqual) if braces == 0 => {
+                let span = tokens[at].1.clone();
+                let shows = match tokens.get(at + 1) {
+                    Some((Token::End | Token::Angle, _)) => true,
+                    Some((Token::Name(name), _)) => units::is_unit(name),
+                    _ => false,
+                };
+                if shows && text[span.clone()].starts_with('!') {
+                    let middle = span.start + 1;
+                    tokens[at] = (Token::Factorial, span.start..middle);
+                    tokens.insert(at + 1, (Token::Equals, middle..span.end));
+                    // Only the last `=` shows a value.
+                    return;
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 /// The letters of the command whose backslash is at `start`, and where they end.
@@ -748,6 +781,9 @@ impl Parser {
             Token::Semicolon => {
                 Err(self.error("; belongs in a matrix, such as [1; 2], or a piecewise definition"))
             }
+            Token::Factorial => Err(self.error(
+                "! follows a number, a name, or parentheses; put what is before it in some",
+            )),
             Token::OpenBracket | Token::Transpose | Token::EachOpen => Err(self.error(format!(
                 "{} follows a name, a matrix, or parentheses; put what is before it in some",
                 self.peek()
@@ -761,6 +797,9 @@ impl Parser {
                 "{token} belongs in a piecewise definition: {{0 if x < 0; x otherwise}}"
             ))),
             Token::OpenBrace => Err(self.error("an operator is missing before {")),
+            Token::Name(name) if name == "%" => {
+                Err(self.error("% follows a number or parentheses, as a unit does: (x) %"))
+            }
             Token::Number(_) | Token::Imaginary(_) | Token::Name(_) | Token::Open => {
                 Err(self.error(format!("an operator is missing before {}", self.peek())))
             }
@@ -970,7 +1009,9 @@ impl Parser {
             }
             Token::Number(value) => {
                 self.next();
-                self.placed(Expr::Number(value), start)
+                let number = self.placed(Expr::Number(value), start);
+                takes_unit = !self.postfix_follows();
+                self.factorial(number, start)
             }
             Token::Imaginary(value) => {
                 self.next();
@@ -1082,7 +1123,11 @@ impl Parser {
                     None => {
                         self.next();
                         let number = self.placed(Expr::Number(value), start);
-                        self.quantity(number, start)?
+                        if self.peek() == &Token::Factorial {
+                            self.factorial(number, start)
+                        } else {
+                            self.quantity(number, start)?
+                        }
                     }
                 }
             }
@@ -1092,7 +1137,7 @@ impl Parser {
                 let number = self.placed(Expr::Imaginary(value), start);
                 self.quantity(number, start)?
             }
-            Token::Name(name) if name.starts_with('\u{B0}') => {
+            Token::Name(name) if name.starts_with(['\u{B0}', '%']) => {
                 return Err(self.error(format!("{name} is a unit: write it after a number")));
             }
             Token::Name(name) => {
@@ -1179,16 +1224,29 @@ impl Parser {
         Ok(value)
     }
 
-    /// Whether an index or the sign of the transpose comes next.
+    /// Whether an index, the sign of the transpose, or a factorial's comes next.
     fn postfix_follows(&self) -> bool {
-        matches!(self.peek(), Token::OpenBracket | Token::Transpose)
+        matches!(
+            self.peek(),
+            Token::OpenBracket | Token::Transpose | Token::Factorial
+        )
     }
 
-    /// `value`, which starts at `start`, with the indexes and transposes after it: `A[1, 2]`,
-    /// `A⊤`.
+    /// `value`, which starts at `start`, or its factorial if a `!` comes next. Nothing goes on
+    /// with that but operators: `3!!` could mean something else than `(3!)!`.
+    fn factorial(&mut self, value: Expr, start: usize) -> Expr {
+        if self.peek() != &Token::Factorial {
+            return value;
+        }
+        self.next();
+        self.placed(Expr::Factorial(Box::new(value)), start)
+    }
+
+    /// `value`, which starts at `start`, with the indexes and transposes after it, `A[1, 2]`,
+    /// `A⊤`, and then its factorial.
     fn postfix(&mut self, value: Expr, start: usize) -> Result<Expr, ParseError> {
         let mut value = value;
-        while self.postfix_follows() {
+        while matches!(self.peek(), Token::OpenBracket | Token::Transpose) {
             if self.next() == Token::Transpose {
                 value = self.placed(Expr::Call("transpose".into(), vec![value]), start);
                 continue;
@@ -1207,7 +1265,7 @@ impl Parser {
             self.close_bracket()?;
             value = self.placed(Expr::Index(Box::new(value), indexes), start);
         }
-        Ok(value)
+        Ok(self.factorial(value, start))
     }
 
     /// One index, up to its `,` or `]`: an expression, or `..` for all.

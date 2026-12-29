@@ -505,11 +505,11 @@ fn numbers() -> impl Strategy<Value = f64> + Clone {
 /// powers, those not below 0 first.
 pub fn units() -> impl Strategy<Value = Unit> + Clone {
     let name = prop::sample::select(vec![
-        "m", "km", "s", "kg", "Ω", "in", "h", "µA", "eV", "C", "F", "°",
+        "m", "km", "s", "kg", "Ω", "in", "h", "µA", "eV", "C", "F", "°", "%",
     ]);
     let power = prop_oneof![1 => Just(1), 1 => -3..=3i32];
     prop_oneof![
-        prop::sample::select(vec!["°C", "°F", "°", "deg", "rad"]).prop_map(Unit::named),
+        prop::sample::select(vec!["°C", "°F", "°", "deg", "rad", "%"]).prop_map(Unit::named),
         prop::collection::vec((name, power), 1..4).prop_map(|factors| {
             Unit::new(
                 factors
@@ -591,6 +591,7 @@ pub fn exprs() -> impl Strategy<Value = Expr> {
         ]);
         prop_oneof![
             inner.clone().prop_map(|e| -e),
+            inner.clone().prop_map(|e| Expr::Factorial(Box::new(e))),
             (op, inner.clone(), inner.clone()).prop_map(|(op, a, b)| Expr::binary(op, a, b)),
             (names(), prop::collection::vec(inner.clone(), 1..3))
                 .prop_map(|(f, args)| Expr::Call(f.into(), args)),

@@ -5,7 +5,7 @@
 //! the language: `m`, `s` and `A` stay free for variables. The SI units and the units used
 //! with them take a prefix (`km`, `µs`, `kWh`; `u` is micro too, `um`); `°C` and `°F` are
 //! temperatures (`20 °C` is 293.15 K) and stand alone. Angles have no dimension: `rad` is 1,
-//! `deg` and `°` are π/180.
+//! `deg` and `°` are π/180. `%` is 1/100.
 
 use std::f64::consts::PI;
 
@@ -178,6 +178,7 @@ const UNITS: &[Named] = &[
     plain("sr", 1.0, NONE),
     plain("deg", PI / 180.0, NONE),
     plain("\u{B0}", PI / 180.0, NONE),
+    plain("%", 0.01, NONE),
     // Units used with the SI.
     si("L", 1e-3, VOLUME),
     si("l", 1e-3, VOLUME),
@@ -333,7 +334,9 @@ pub fn is_unit(name: &str) -> bool {
 /// Whether `unit` is a unit of an angle, alone: `°`, `deg`, `rad`, `mrad`.
 pub fn is_angle(unit: &Unit) -> bool {
     match unit.factors.as_slice() {
-        [(name, 1)] => name != "sr" && lookup(name).is_some_and(|s| s.dim.is_none()),
+        [(name, 1)] => {
+            !matches!(name.as_str(), "sr" | "%") && lookup(name).is_some_and(|s| s.dim.is_none())
+        }
         _ => false,
     }
 }
@@ -525,10 +528,14 @@ pub fn unit_roles_in(row: &Row, condition: bool) -> Vec<Option<Role>> {
         Some(Node::Char(c)) => Some(*c),
         _ => None,
     };
-    let letter = |i: usize| char_at(i).is_some_and(|c| c.is_alphabetic() || c == '\u{B0}');
-    // The end of the unit name that starts at `i`: letters, `°` only first.
+    let letter =
+        |i: usize| char_at(i).is_some_and(|c| c.is_alphabetic() || matches!(c, '\u{B0}' | '%'));
+    // The end of the unit name that starts at `i`: letters, `°` only first, or `%`.
     let name_end = |i: usize| {
         let mut end = i + 1;
+        if char_at(i) == Some('%') {
+            return end;
+        }
         // `°C` and `°F`; any other letter after `°` is a unit of its own (`30°V`).
         if char_at(i) == Some('\u{B0}') {
             let temperature = matches!(char_at(end), Some('C' | 'F'))

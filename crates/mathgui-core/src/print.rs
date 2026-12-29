@@ -19,6 +19,13 @@ impl Display for Expr {
             Expr::Imaginary(value) => write!(f, "{}i", number(*value)),
             Expr::Name(name) => f.write_str(name),
             // `-a*b` would be `(-a)*b`, and `-(-a)` is clearer than `--a`.
+            Expr::Factorial(of) => {
+                if takes_factorial(of) {
+                    write!(f, "{of}!")
+                } else {
+                    write!(f, "({of})!")
+                }
+            }
             Expr::Neg(operand) => {
                 f.write_char('-')?;
                 operand_of(f, operand, POLAR, false)
@@ -206,10 +213,16 @@ pub(crate) fn takes_index(value: &Expr) -> bool {
     )
 }
 
-/// Whether `expr` starts with parentheses that an index follows: `(a + b)[1]`.
+/// Whether `!` can follow `value` without parentheses around it.
+fn takes_factorial(value: &Expr) -> bool {
+    matches!(value, Expr::Number(_)) || takes_index(value)
+}
+
+/// Whether `expr` starts with parentheses that an index or `!` follows: `(a + b)[1]`.
 fn starts_with_indexed_group(expr: &Expr) -> bool {
     match expr {
         Expr::Index(value, _) => !takes_index(value) || starts_with_indexed_group(value),
+        Expr::Factorial(of) => !takes_factorial(of) || starts_with_indexed_group(of),
         Expr::Binary(Op::Pow | Op::EachPow, base, _) => starts_with_indexed_group(base),
         _ => false,
     }
@@ -449,6 +462,7 @@ fn tightness(expr: &Expr) -> u8 {
         Expr::Number(_)
         | Expr::Imaginary(_)
         | Expr::Name(_)
+        | Expr::Factorial(_)
         | Expr::Call(..)
         | Expr::CallEach(..)
         | Expr::Matrix(_)
@@ -520,6 +534,8 @@ fn starts_with_unit(operand: &Expr, min: u8) -> bool {
         Expr::Name(name) => units::is_unit(name),
         Expr::Binary(_, left, _) => starts_with_unit(left, 0),
         Expr::Index(value, _) => !takes_index(value) && only_units(value),
+        Expr::Factorial(of) if takes_factorial(of) => starts_with_unit(of, 0),
+        Expr::Factorial(of) => only_units(of),
         Expr::Quantity(inner, unit) if polar_quantity(inner, unit) => starts_with_unit(inner, 0),
         // `(in) °C`: its parentheses come first.
         Expr::Quantity(inner, _) => {

@@ -282,6 +282,8 @@ impl Writer {
                 }
                 Node::Char(DEFINE) => self.text.push_str(":="),
                 Node::Char(ELEMENT_OF) => self.text.push_str(" in "),
+                // `n!=` would compare in a condition.
+                Node::Char('=') if self.text.ends_with('!') => self.text.push_str(" ="),
                 Node::Char(c) => self.text.push(*c),
                 Node::Frac { num, den } => {
                     self.text.push_str("((");

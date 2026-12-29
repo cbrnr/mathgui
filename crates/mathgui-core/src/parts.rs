@@ -100,11 +100,11 @@ pub(crate) fn word(c: char) -> bool {
 }
 
 /// Whether `node` belongs to the operand before it: a script, an index, the sign of the
-/// transpose.
+/// transpose or a factorial.
 pub(crate) fn follows_operand(node: &Node) -> bool {
     matches!(
         node,
-        Node::Sup(_) | Node::Sub(_) | Node::Index(_) | Node::Char(TRANSPOSE)
+        Node::Sup(_) | Node::Sub(_) | Node::Index(_) | Node::Char(TRANSPOSE | '!')
     )
 }
 
@@ -693,7 +693,10 @@ fn read_row(text: &[char], at: &mut usize, path: &[Step], end: End, chars: &mut 
                 *at += 2;
                 Node::Char(sign)
             }
-            '<' | '>' | '!' if text.get(*at + 1) == Some(&'=') => {
+            // Outside of cases, `5!=` shows a factorial.
+            '<' | '>' | '!'
+                if text.get(*at + 1) == Some(&'=') && (c != '!' || in_cases(&text[..start])) =>
+            {
                 *at += 2;
                 Node::Char(match c {
                     '<' => '\u{2264}',
@@ -777,6 +780,12 @@ fn read_row(text: &[char], at: &mut usize, path: &[Step], end: End, chars: &mut 
     }
     chars.nodes.insert(path.to_vec(), ranges);
     Row::new(nodes)
+}
+
+/// Whether `text` ends in a piecewise definition.
+fn in_cases(text: &[char]) -> bool {
+    let count = |brace| text.iter().filter(|&&c| c == brace).count();
+    count('{') > count('}')
 }
 
 /// Whether `text` ends with a word of loops and a space.

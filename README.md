@@ -2,7 +2,7 @@
 
 A cross-platform worksheet calculator for everyday engineering and science calculations. Math, text, plots, and pictures sit freely on a page; formulas are evaluated top to bottom and shown typeset. Enter a formula as text (`v_0 := sqrt(2*9.81 m/s^2*h)`) or graphically, with fractions, scripts, and roots built as you type, and switch between the two at any time.
 
-- Real and complex numbers, also by magnitude and angle (`5∠30°`), and built-in functions
+- Real and complex numbers, also by magnitude and angle (`5∠30°`), built-in functions, and factorials (`n!`)
 - Piecewise definitions (`f(x) := {0 if x < 0; x^2 otherwise}`)
 - Vectors and matrices (`[1, 2; 3, 4]*[5; 6]`), with determinants, inverses, operators and functions applied to each element (`v .+ 1`, `sin.(v)`), and vectors joined (`[v; w]`)
 - Means and standard deviations of data, and tables read between their points (`interp(x, X, Y)`)
@@ -10,7 +10,7 @@ A cross-platform worksheet calculator for everyday engineering and science calcu
 - Sums and products, `sum(k^2 for k in 1..n)` and `product(…)`, typeset with Σ and Π
 - Integrals (`integral(v(t) for t in 0..10 s)`), derivatives (`derivative(s(t), t)`), and roots (`root(cos(x) - x for x in 0..1)`), all numeric and with units
 - Results that follow each change at once, as only what depends on it is calculated again
-- Units with dimension checks, and a unit of your choice for each result (`v_0 = km/h`)
+- Units with dimension checks, percent among them, and a unit of your choice for each result (`v_0 = km/h`)
 - Plots of functions, vectors, and points, with units and logarithmic axes, and of arrows for complex numbers and forces (`0 -> Z_R -> Z`)
 - Text regions in a subset of Markdown, with inline math
 - Regions placed freely on a grid, and selected, aligned, distributed, and copied together

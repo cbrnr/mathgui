@@ -13,7 +13,9 @@ use std::collections::BTreeSet;
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, Rect, RichText, Sense, Ui, Vec2, pos2, vec2,
 };
-use mathgui_core::commands::{ANGLE, EACH_TIMES, INTEGRAL, RANGE, TRANSPOSE, letter_name};
+use mathgui_core::commands::{
+    ANGLE, EACH_MINUS, EACH_OVER, EACH_PLUS, EACH_TIMES, INTEGRAL, RANGE, TRANSPOSE, letter_name,
+};
 use mathgui_core::reference::CONSTANTS;
 use mathgui_core::rows::{Node, Row};
 use mathgui_core::typeset::DEFINE;
@@ -212,18 +214,13 @@ fn structures() -> Vec<Entry> {
 }
 
 fn operators() -> Vec<Entry> {
+    let each = |sign: char, keys, text, name, typed| {
+        entry(vec![Node::Char(sign)], keys, text, 0, name, typed)
+    };
     vec![
         entry(vec![Node::Char(DEFINE)], ":", " := ", 0, "Define", ":="),
         entry(vec![Node::Char('=')], "=", " =", 0, "Evaluate", "="),
         entry(vec![Node::Char('*')], "*", "*", 0, "Multiply", "*"),
-        entry(
-            vec![Node::Char(EACH_TIMES)],
-            "⊙",
-            " .* ",
-            0,
-            "Multiply Each Element",
-            ".*",
-        ),
         entry(
             vec![Node::Char(ANGLE)],
             "∠",
@@ -232,9 +229,14 @@ fn operators() -> Vec<Entry> {
             "Angle of a Complex Number",
             "@",
         ),
+        entry(vec![Node::Char('!')], "!", "!", 0, "Factorial", "!"),
         entry(Row::chars("≠").nodes, "≠", " != ", 0, "Not Equal", "!="),
         entry(Row::chars("≤").nodes, "≤", " <= ", 0, "At Most", "<="),
         entry(Row::chars("≥").nodes, "≥", " >= ", 0, "At Least", ">="),
+        each(EACH_PLUS, "⊕", " .+ ", "Add to Each Element", ".+"),
+        each(EACH_MINUS, "⊖", " .- ", "Subtract from Each Element", ".-"),
+        each(EACH_TIMES, "⊙", " .* ", "Multiply Each Element", ".*"),
+        each(EACH_OVER, "⊘", " ./ ", "Divide Each Element", "./"),
     ]
 }
 
