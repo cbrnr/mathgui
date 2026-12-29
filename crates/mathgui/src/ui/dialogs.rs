@@ -1,5 +1,5 @@
 //! Modal dialogs over the worksheet: the question whether to save changes before they are
-//! lost, and notices (a file that can't be opened or saved).
+//! lost, that whether to restore those of an earlier run, and notices (a file that can't be opened or saved).
 
 use eframe::egui::{self, RichText};
 
@@ -52,6 +52,50 @@ pub fn unsaved_question(ctx: &egui::Context, name: &str) -> Option<Answer> {
         },
     );
     modal.inner.or(modal.close.then_some(Answer::Cancel))
+}
+
+/// The answer to [`restore_question`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Restore {
+    Restore,
+    /// Asks again at the next start.
+    Later,
+    Discard,
+}
+
+/// Asks whether to restore the unsaved changes to the worksheet `name`, which `about` tells more
+/// of; the answer once given. Return restores, Esc puts it off.
+pub fn restore_question(ctx: &egui::Context, name: &str, about: &str) -> Option<Restore> {
+    let modal = theme::modal(
+        ctx,
+        egui::Id::unique("mathgui restore"),
+        "MathGUI",
+        WIDTH,
+        |ui| {
+            let question = format!("Restore the unsaved changes to {name}?");
+            ui.label(RichText::new(question).strong());
+            ui.add_space(4.0);
+            ui.add(crate::ui::hint(about));
+            ui.add_space(12.0);
+            let mut answer = None;
+            theme::button_row(ui, |ui| {
+                for (button, means) in [
+                    (
+                        PushButton::new("Restore").default_button(),
+                        Restore::Restore,
+                    ),
+                    (PushButton::new("Later").cancel_button(), Restore::Later),
+                    (PushButton::new("Discard"), Restore::Discard),
+                ] {
+                    if ui.add(button.dialog()).clicked() {
+                        answer = Some(means);
+                    }
+                }
+            });
+            answer
+        },
+    );
+    modal.inner.or(modal.close.then_some(Restore::Later))
 }
 
 /// Shows `message`; whether it was dismissed (OK, Return or Esc).

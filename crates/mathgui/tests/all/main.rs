@@ -6,5 +6,6 @@ mod cli;
 mod headers;
 mod pages;
 mod plots;
+mod recovery;
 mod space;
 mod ui;

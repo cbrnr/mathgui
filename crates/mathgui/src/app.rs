@@ -16,10 +16,11 @@ use crate::document::{self, ExportFormat, FileDialogs, SystemDialogs};
 use crate::keymap::{Keymap, Platform};
 use crate::native_menu::NativeMenu;
 use crate::recent::RecentFiles;
+use crate::recovery::{self, Found, Recovery};
 use crate::settings::{Settings, Theme};
 use crate::ui::Overlay;
 use crate::ui::built_ins::{BuiltIns, Chosen, built_ins_window};
-use crate::ui::dialogs::{Answer, notice, unsaved_question};
+use crate::ui::dialogs::{Answer, Restore, notice, restore_question, unsaved_question};
 use crate::ui::focus::Windows;
 use crate::ui::fonts::apply_fonts;
 use crate::ui::format::format_window;
@@ -34,6 +35,9 @@ use crate::ui::toolbar::{self, MenuButton};
 use crate::window_chrome::Chrome;
 
 const APP_NAME: &str = "MathGUI";
+
+/// What the system knows it by, and the directory its settings are kept in.
+const APP_ID: &str = "mathgui";
 
 /// The smallest the window gets, in points.
 const MIN_WINDOW_SIZE: [f32; 2] = [640.0, 480.0];
@@ -115,6 +119,10 @@ pub struct App {
     /// The files last opened or saved, in this run or earlier ones.
     recent: RecentFiles,
     dialogs: Box<dyn FileDialogs>,
+    /// Keeps a copy of unsaved changes, once told where.
+    recovery: Option<Recovery>,
+    /// The copies earlier runs left behind that are still to be asked about.
+    left_behind: Vec<Found>,
     /// Where to write what once the results are computed.
     exporting: Option<(PathBuf, Export)>,
     /// The worksheet imported, its regions shown where the file has them until the results
@@ -179,6 +187,8 @@ impl App {
             saved: empty,
             recent: RecentFiles::default(),
             dialogs: Box::new(SystemDialogs),
+            recovery: None,
+            left_behind: Vec::new(),
             exporting: None,
             importing: None,
             question: None,
@@ -374,6 +384,67 @@ impl App {
             Some(path) => self.open(path),
             None if !self.tour_shown => self.open_tour(),
             None => {}
+        }
+    }
+
+    /// Keeps a copy of unsaved changes in `directory` from now on, and asks about those an
+    /// earlier run left there.
+    pub fn recover_from(&mut self, directory: &Path) {
+        self.recovery = Some(Recovery::new(directory));
+        self.left_behind = recovery::left_behind(directory);
+    }
+
+    /// Has the copy of unsaved changes follow the worksheet.
+    fn keep_copy(&mut self, ctx: &egui::Context) {
+        let modified = self.modified();
+        let Some(recovery) = &mut self.recovery else {
+            return;
+        };
+        let time = ctx.input(|i| i.time);
+        let worksheet = self.sheet.worksheet();
+        if let Some(wait) = recovery.follow(self.path.as_deref(), worksheet, modified, time) {
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(wait));
+        }
+    }
+
+    /// Asks whether to restore the latest changes left behind, and does.
+    fn ask_to_restore(&mut self, ctx: &egui::Context) {
+        let Some(found) = self.left_behind.first() else {
+            return;
+        };
+        let name = document::name(found.path.as_deref());
+        let time = jiff::ZonedDateTime::try_from(found.time).unwrap_or_default();
+        let mut about = format!(
+            "MathGUI ended before they were saved. They are from {}.",
+            time.strftime("%Y-%m-%d at %H:%M")
+        );
+        if found.is_older_than_file() {
+            about.push_str(" The file was saved again after that.");
+        }
+        match restore_question(ctx, &name, &about) {
+            None => {}
+            Some(Restore::Restore) => {
+                let found = self.left_behind.remove(0);
+                // The next start asks about the others.
+                self.left_behind.clear();
+                self.restore(found);
+            }
+            Some(Restore::Later) => self.left_behind.clear(),
+            Some(Restore::Discard) => self.left_behind.remove(0).discard(),
+        }
+    }
+
+    /// Shows the worksheet of `found`, with its changes unsaved.
+    fn restore(&mut self, found: Found) {
+        let saved = found.path.as_ref().and_then(|p| document::read(p).ok());
+        self.saved = saved.unwrap_or_else(|| empty_worksheet(&self.options.settings));
+        self.sheet.set_worksheet(found.worksheet.clone());
+        self.path.clone_from(&found.path);
+        if let Some(path) = &self.path {
+            self.recent.add(path);
+        }
+        if let Some(recovery) = &mut self.recovery {
+            recovery.take_over(found);
         }
     }
 
@@ -812,7 +883,9 @@ impl App {
         if format_window(&ctx, &mut self.format_open, &mut format) {
             self.sheet.set_format(format);
         }
-        if self.question.is_some() {
+        if !self.left_behind.is_empty() {
+            self.ask_to_restore(&ctx);
+        } else if self.question.is_some() {
             let name = document::name(self.path.as_deref());
             if let Some(answer) = unsaved_question(&ctx, &name) {
                 self.answer(&ctx, answer);
@@ -858,6 +931,7 @@ impl App {
             .show(ui, |ui| self.sheet.show(ui, keys));
         self.finish_import();
         self.finish_export();
+        self.keep_copy(&ctx);
         let menu = self.sheet.take_menu();
         if let Some(action) = context_popup(&ctx, menu, platform, &self.menu_state()) {
             self.perform(&ctx, action);
@@ -1003,10 +1077,10 @@ impl App {
         }
     }
 
-    /// Whether a modal dialog is open (the question about unsaved changes, a notice),
+    /// Whether a modal dialog is open (a question about unsaved changes, a notice),
     /// which has the keys.
     fn dialog_open(&self) -> bool {
-        self.question.is_some() || self.notice.is_some()
+        !self.left_behind.is_empty() || self.question.is_some() || self.notice.is_some()
     }
 
     /// The actions of this frame's key presses. While a region's text has the keyboard,
@@ -1067,6 +1141,18 @@ impl eframe::App for App {
         self.recent.save(storage);
         if self.tour_shown {
             storage.set_string(TOUR_SHOWN_KEY, true.to_string());
+        }
+    }
+
+    /// The copy of unsaved changes goes, unless nobody was asked about them.
+    fn on_exit(&mut self) {
+        let lost = self.modified() && !self.closing;
+        if let Some(recovery) = &mut self.recovery {
+            if lost {
+                recovery.keep(self.path.as_deref(), self.sheet.worksheet());
+            } else {
+                recovery.forget();
+            }
         }
     }
 }
@@ -1182,7 +1268,7 @@ pub fn run(path: Option<PathBuf>) -> Result<()> {
     let mut options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(APP_NAME)
-            .with_app_id("mathgui")
+            .with_app_id(APP_ID)
             .with_inner_size([1100.0, 800.0])
             .with_min_inner_size(MIN_WINDOW_SIZE)
             // macOS: the title bar unified with the header bar egui draws.
@@ -1212,6 +1298,9 @@ pub fn run(path: Option<PathBuf>) -> Result<()> {
         }
         app.start(&cc.egui_ctx);
         app.open_first(path.as_deref(), cc.storage);
+        if let Some(directory) = eframe::storage_dir(APP_ID) {
+            app.recover_from(&directory.join("recovery"));
+        }
         Ok(Box::new(app))
     });
     eframe::run_native(APP_NAME, options, creator)

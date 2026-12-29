@@ -19,6 +19,7 @@ pub mod native_menu;
 pub mod native_menu;
 pub mod pdf;
 pub mod recent;
+pub mod recovery;
 pub mod settings;
 pub mod shortcuts;
 pub mod svg;

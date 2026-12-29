@@ -1,5 +1,7 @@
 //! Worksheet files: reading and writing them, their names, and the dialogs that pick one.
 
+use std::fs::File;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
@@ -126,12 +128,18 @@ pub fn write(path: &Path, worksheet: &Worksheet) -> Result<()> {
 }
 
 /// Writes `data` to the file at `path`: to a file beside it first, which then takes its
-/// place, so a failed write leaves the old file whole.
+/// place, so a failed write leaves the old file whole. It is on the disk before that, for the
+/// file to be whole after a power cut too.
 pub fn write_data(path: &Path, data: &[u8]) -> Result<()> {
     let mut temporary = path.as_os_str().to_owned();
     temporary.push(".saving");
     let temporary = PathBuf::from(temporary);
-    let written = std::fs::write(&temporary, data).and_then(|()| std::fs::rename(&temporary, path));
+    let written = File::create(&temporary)
+        .and_then(|mut file| {
+            file.write_all(data)?;
+            file.sync_all()
+        })
+        .and_then(|()| std::fs::rename(&temporary, path));
     if written.is_err() {
         let _ = std::fs::remove_file(&temporary);
     }
