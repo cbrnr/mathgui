@@ -1,5 +1,6 @@
 //! The integration tests of mathgui-core, one binary, a module per area.
 
+mod aids;
 mod arrange;
 mod editor;
 mod eval;

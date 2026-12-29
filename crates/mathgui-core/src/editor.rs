@@ -57,8 +57,8 @@
 
 use crate::ast::Big;
 use crate::commands::{
-    ANGLE, ARROW, DERIVATIVE_KEY, EACH_OVER, EACH_TIMES, ELEMENT_OF, INTEGRAL, RANGE, TRANSPOSE,
-    command,
+    self, ANGLE, ARROW, DERIVATIVE_KEY, EACH_OVER, EACH_TIMES, ELEMENT_OF, INTEGRAL, RANGE,
+    TRANSPOSE, command,
 };
 use crate::parts::{self, Kind, Levels, word};
 use crate::rows::{
@@ -150,6 +150,17 @@ impl Editor {
 
     pub fn caret(&self) -> &Caret {
         &self.caret
+    }
+
+    /// Whether the caret is after a command still being typed: `\alph`.
+    pub fn is_typing_command(&self) -> bool {
+        let row = self.root.row_at(&self.caret.path);
+        let before = row.map(|row| &row.nodes[..self.caret.offset.min(row.len())]);
+        let text = before.into_iter().flatten().map(|node| match node {
+            Node::Char(c) => *c,
+            _ => ' ',
+        });
+        commands::is_typing(&text.collect::<String>())
     }
 
     /// Puts the caret at `caret`, if it is a place in the formula, without a selection.

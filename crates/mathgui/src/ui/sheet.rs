@@ -27,6 +27,7 @@
 //! it goes at the insertion point (a file dropped where it is dropped), at most as wide as
 //! the page. A click anywhere on it selects it, a drag moves it, and dragging its corner scales it, keeping its proportions.
 
+mod aids;
 mod align;
 mod clipboard;
 pub mod export;
@@ -60,7 +61,7 @@ use mathgui_core::reference::Physical;
 use mathgui_core::rows::{Caret, Node, Row};
 use mathgui_core::typeset::ImaginaryUnit;
 use mathgui_core::worksheet::{Content, Outcome, Picture, Region, Worksheet};
-use mathgui_core::{markdown, marks, typeset};
+use mathgui_core::{commands, markdown, marks, typeset};
 use mathgui_layout::{
     Fonts, Formula, Graphic, Ink, Item, Text, layout, layout_as, layout_plot, layout_text,
     layout_unit, layout_with_insets,
@@ -262,6 +263,8 @@ pub struct Sheet {
     messages: Vec<(u64, egui::Response, String)>,
     /// The formulas whose messages were shown in the last frame.
     explained: Vec<u64>,
+    /// The names whose definitions are shown.
+    names: aids::Names,
     /// Whether a menu was open when the worksheet was last shown.
     popup: bool,
     /// How far the worksheet was scrolled when last shown.
@@ -334,6 +337,7 @@ impl Sheet {
             area: Rect::NOTHING,
             messages: Vec::new(),
             explained: Vec::new(),
+            names: aids::Names::default(),
             popup: false,
             scrolled: Vec2::ZERO,
             to_top: false,
@@ -1313,6 +1317,7 @@ impl Sheet {
                     self.explained.push(id);
                 }
             }
+            self.draw_definitions(ui, &colors, covered);
             self.plot_panel(ui, keys, &colors);
             // The pages, and their count in headers and footers, go by where the regions were.
             let counted = self.last_drawn() == last || self.state.worksheet.headers.is_empty();
@@ -1572,6 +1577,7 @@ impl Sheet {
             result: dim(ink),
             result_unit: dim(unit),
             link: colors.link,
+            command: if error { ink } else { colors.unit },
             error: colors.error,
             plot: colors.plot,
         }
@@ -1715,6 +1721,11 @@ impl Sheet {
         if let Shown::Error(message) = shown {
             self.explain(id, body.union(handle.clone()), outer, message);
         }
+        if let (Typeset::Math { formula, .. }, true) = (laid, body.hovered()) {
+            let rows = self.rows_for(id, text(&self.state.worksheet.regions[index]));
+            let origin = at + vec2(0.0, laid.baseline() * zoom);
+            self.show_names(index, &rows, formula, origin, &body, None);
+        }
         self.right_click(id, &[&handle, &body]);
         let shift = ctx.input(|i| i.modifiers.shift);
         match link {
@@ -1788,8 +1799,16 @@ impl Sheet {
             FontId::proportional(FONT_SIZE * zoom)
         };
         let at = self.on_screen(pos2(region.x, region.y)) - vec2(0.0, baseline(ui, &font));
-        let shown = self.shown(index);
-        let fault = self.fault(index).filter(|_| math);
+        // What is wrong with a command still being typed is only that.
+        let typing = math && ctx.memory(|m| m.has_focus(editor_id(id))) && {
+            let caret = selected_chars(&ctx, editor_id(id), &edited).end;
+            commands::is_typing(&edited.chars().take(caret).collect::<String>())
+        };
+        let shown = match self.shown(index) {
+            Shown::Error(_) if typing => Shown::Nothing,
+            shown => shown,
+        };
+        let fault = self.fault(index).filter(|_| math && !typing);
         let fault = fault.and_then(|place| marks::solid(&edited, &place));
         let fault = fault.map(|bytes| {
             let chars = |byte: usize| CCursor::new(edited[..byte].chars().count());
@@ -1822,14 +1841,11 @@ impl Sheet {
         // Never wrapped: a region is as wide as its longest line. Its width here is that of
         // the text before this frame's typing, at which egui would wrap the line for a frame.
         // A formula's units in their own color, as typeset.
-        let unit_ink = math.then(|| self.inks(&Shown::Nothing, colors).unit);
+        let inks = math.then(|| self.inks(&Shown::Nothing, colors));
         let mut unwrapped = |ui: &Ui, text: &dyn egui::TextBuffer, _wrap_width: f32| {
             let text = text.as_str();
-            match unit_ink.filter(|&unit| unit != ink) {
-                Some(unit) => {
-                    let job = units_apart(text, &font, ink, unit);
-                    ui.fonts_mut(|f| f.layout_job(job))
-                }
+            match &inks {
+                Some(inks) => ui.fonts_mut(|f| f.layout_job(colored(text, &font, inks))),
                 None => ui.fonts_mut(|f| f.layout_no_wrap(text.to_owned(), font.clone(), ink)),
             }
         };
@@ -1868,6 +1884,13 @@ impl Sheet {
             let down = vec2(0.0, -1.0) * zoom;
             let start = from.left_bottom() + at + down;
             paint_fault(ui.painter(), start, to.left() + at.x, zoom, colors.error);
+        }
+        if math && !response.changed() {
+            let focused = response.has_focus();
+            if focused {
+                aids::mark_brackets(ui, &output, &edited, colors);
+            }
+            self.show_names_in_text(index, &edited, &output, focused);
         }
         // In a formula, a double-click selects the operand under the pointer and a
         // triple-click all of it, in place of egui's word and line.
@@ -2166,14 +2189,23 @@ impl Sheet {
             ctx.set_cursor_icon(CursorIcon::Move);
         }
         draw_outline(ui.painter(), outer, zoom, colors.active);
+        let typing = editor.is_typing_command();
         let fault = self.fault_in(index, editor.root(), &laid);
+        let fault = fault.filter(|_| !typing);
         let inks = self.inks(&Shown::Nothing, colors);
+        let (rows, caret) = (editor.root().clone(), editor.caret().clone());
         self.formula_edited(ui, id, &body, at, &laid, &inks, colors.active);
         if let Some((from, to, bottom)) = fault {
             let from = at + vec2(from, laid.baseline() + bottom) * zoom;
             paint_fault(ui.painter(), from, to * zoom + at.x, zoom, colors.error);
         }
-        if let Shown::Error(message) = &shown {
+        if let Typeset::Math { formula, .. } = &laid {
+            let origin = at + vec2(0.0, laid.baseline() * zoom);
+            self.show_names(index, &rows, formula, origin, &body, Some(&caret));
+        }
+        if let Shown::Error(message) = &shown
+            && !typing
+        {
             let response = body.union(handle.clone()).with_new_rect(outer);
             self.messages.push((id, response, message.clone()));
         }
@@ -2677,7 +2709,11 @@ impl Typeset {
                     (true, true) => inks.result_unit,
                     (true, false) => inks.result,
                     (false, true) => inks.unit,
-                    (false, false) => inks.ink,
+                    (false, false) => match formula.in_command(index) {
+                        Some(true) => inks.command,
+                        Some(false) => inks.error,
+                        None => inks.ink,
+                    },
                 };
                 let mut parts = vec![Part::new(&formula.items, vec2(0.0, baseline), color)];
                 if let Some(result) = result {
@@ -2757,6 +2793,8 @@ struct Inks {
     result: Color32,
     result_unit: Color32,
     link: Color32,
+    /// A backslash with letters that could still become a command.
+    command: Color32,
     error: Color32,
     plot: PlotInks,
 }
@@ -2967,25 +3005,27 @@ fn tidy_text(
     *text = tidied;
 }
 
-/// Text mode's `text` laid out in `font` on one line, in `ink`, its units
-/// ([`parts::unit_chars`]) in `unit`.
-fn units_apart(text: &str, font: &FontId, ink: Color32, unit: Color32) -> egui::text::LayoutJob {
-    let mut job = egui::text::LayoutJob::default();
-    let format = |color| egui::TextFormat::simple(font.clone(), color);
-    // Characters to bytes, the text's end among them.
-    let byte = |chars: usize| {
-        text.char_indices()
-            .nth(chars)
-            .map_or(text.len(), |(i, _)| i)
-    };
-    let mut at = 0;
+/// Text mode's `text` laid out in `font` on one line in `inks`: its units
+/// ([`parts::unit_chars`]) and commands that aren't finished in their own.
+fn colored(text: &str, font: &FontId, inks: &Inks) -> egui::text::LayoutJob {
+    let mut colors = vec![inks.ink; text.chars().count()];
     for range in parts::unit_chars(text) {
-        let (start, end) = (byte(range.start), byte(range.end));
-        job.append(&text[at..start], 0.0, format(ink));
-        job.append(&text[start..end], 0.0, format(unit));
-        at = end;
+        colors[range].fill(inks.unit);
     }
-    job.append(&text[at..], 0.0, format(ink));
+    for (range, begins) in commands::unfinished(text) {
+        colors[range].fill(if begins { inks.command } else { inks.error });
+    }
+    let mut job = egui::text::LayoutJob::default();
+    let mut rest = text;
+    for run in colors.chunk_by(|a, b| a == b) {
+        let end = rest.char_indices().nth(run.len());
+        let (part, after) = rest.split_at(end.map_or(rest.len(), |(i, _)| i));
+        job.append(part, 0.0, egui::TextFormat::simple(font.clone(), run[0]));
+        rest = after;
+    }
+    if text.is_empty() {
+        job.append("", 0.0, egui::TextFormat::simple(font.clone(), inks.ink));
+    }
     job
 }
 

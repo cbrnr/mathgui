@@ -325,7 +325,7 @@ impl Expr {
     }
 
     /// Hands `take` each expression right inside this one, in the order of the text.
-    fn each_inner(&mut self, take: &mut impl FnMut(&mut Expr)) {
+    pub(crate) fn each_inner(&mut self, take: &mut impl FnMut(&mut Expr)) {
         match self {
             Expr::Number(_) | Expr::Imaginary(_) | Expr::Name(_) => {}
             Expr::Neg(inner)

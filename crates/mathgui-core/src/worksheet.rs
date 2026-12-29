@@ -168,6 +168,8 @@ pub struct Outcome {
     pub region: usize,
     pub statement: Option<Statement>,
     pub result: Result<Option<Value>, String>,
+    /// The value of the variable it defines, whether the region shows it or not.
+    pub defined: Option<Value>,
     /// Where it failed: the bytes of the region's text at fault, none of them where something
     /// is missing. `None` where nothing in particular is.
     pub place: Option<Range<usize>>,
@@ -527,14 +529,21 @@ impl Outcome {
     /// The value as the region shows it after its formula, written as `format` says, in the
     /// unit and form the statement asks for (`3.6 km/h`, `5∠30°`); none for a definition, an expression or an error.
     pub fn shown(&self, format: ResultFormat) -> Option<String> {
-        let Ok(Some(value)) = &self.result else {
-            return None;
-        };
+        let value = self.result.as_ref().ok()?.as_ref()?;
+        Some(self.write(value, format))
+    }
+
+    /// The value of the variable it defines, written as [`Outcome::shown`] does.
+    pub fn defined(&self, format: ResultFormat) -> Option<String> {
+        Some(self.write(self.defined.as_ref()?, format))
+    }
+
+    fn write(&self, value: &Value, format: ResultFormat) -> String {
         let form = self.statement.as_ref().and_then(Statement::form);
-        Some(form.map_or_else(
+        form.map_or_else(
             || format.value(value, None),
             |form| format.value_as(value, form),
-        ))
+        )
     }
 }
 

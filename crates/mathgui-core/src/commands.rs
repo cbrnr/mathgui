@@ -3,6 +3,8 @@
 //! a root is `sqrt`. `\angle` is ∠, the angle sign of `5∠30°`. Text mode's syntax reads them; graphical mode turns them into their
 //! characters as they are typed.
 
+use std::ops::Range;
+
 /// The Greek letters by their names: the lowercase ones, and the capitals that differ from
 /// Latin letters.
 const GREEK: &[(&str, char)] = &[
@@ -80,6 +82,40 @@ pub fn command(name: &str) -> Option<char> {
         return Some(ANGLE);
     }
     GREEK.iter().find(|(n, _)| *n == name).map(|&(_, c)| c)
+}
+
+/// Whether more letters could make `name` a command: `alph`, and nothing yet.
+pub fn begins_command(name: &str) -> bool {
+    let mut names = GREEK.iter().map(|(n, _)| *n).chain(["angle"]);
+    names.any(|n| n.starts_with(name))
+}
+
+/// The backslashes in `text` with the letters after them that are no command, as ranges of
+/// characters, and whether more letters could make them one.
+pub fn unfinished(text: &str) -> Vec<(Range<usize>, bool)> {
+    let mut found = Vec::new();
+    let mut chars = text.chars().enumerate().peekable();
+    while let Some((start, c)) = chars.next() {
+        if c != '\\' {
+            continue;
+        }
+        let mut name = String::new();
+        while let Some((_, c)) = chars.next_if(|(_, c)| c.is_ascii_alphabetic()) {
+            name.push(c);
+        }
+        if command(&name).is_none() {
+            found.push((start..start + 1 + name.len(), begins_command(&name)));
+        }
+    }
+    found
+}
+
+/// Whether `text`, up to the caret, ends with a command still being typed.
+pub fn is_typing(text: &str) -> bool {
+    let end = text.chars().count();
+    unfinished(text)
+        .last()
+        .is_some_and(|(place, begins)| *begins && place.end == end)
 }
 
 /// The name of the Greek letter `c`, as a command writes it.

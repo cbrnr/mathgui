@@ -143,10 +143,22 @@ impl Evaluator {
                 }
                 Some(Err(error)) => (None, Err(error.to_string()), Some(error.span.clone())),
             };
+            let defined = match &statement {
+                Some(Statement::Define { name, params, .. })
+                    if params.is_empty() && result.is_ok() =>
+                {
+                    match so_far.scope.definition(name) {
+                        Some(Definition::Value(value)) => Some(value.clone()),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            };
             results.outcomes.push(Outcome {
                 region,
                 statement,
                 result,
+                defined,
                 place,
             });
         }

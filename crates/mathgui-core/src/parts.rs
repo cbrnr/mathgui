@@ -858,6 +858,35 @@ pub fn widen_text(text: &str, selected: Range<usize>) -> Option<Range<usize>> {
     read.range(&wider)
 }
 
+/// The bracket beside the caret after `caret` characters of text mode's `text`, the one before it
+/// first, and its partner, as characters' indexes. No partner for one that has none; an opening
+/// one the caret is right after isn't told then, as what it encloses is still to be typed.
+pub fn brackets_at(text: &str, caret: usize) -> Option<(usize, Option<usize>)> {
+    let mut open: Vec<(usize, char)> = Vec::new();
+    let mut partners: Vec<(usize, Option<usize>)> = Vec::new();
+    for (i, c) in text.chars().enumerate() {
+        let opening = match c {
+            '(' | '[' | '{' => {
+                open.push((i, c));
+                continue;
+            }
+            ')' => '(',
+            ']' => '[',
+            '}' => '{',
+            _ => continue,
+        };
+        // One of another kind that isn't closed before it leaves both without a partner.
+        let partner = open.pop_if(|(_, c)| *c == opening).map(|(at, _)| at);
+        partners.push((i, partner));
+        partners.extend(partner.map(|at| (at, Some(i))));
+    }
+    partners.extend(open.iter().map(|&(at, _)| (at, None)));
+    let at = |i: usize| partners.iter().find(|(at, _)| *at == i).copied();
+    let typed = |i: usize| open.iter().any(|&(at, _)| at == i);
+    let before = caret.checked_sub(1).filter(|&i| !typed(i)).and_then(at);
+    before.or_else(|| at(caret))
+}
+
 /// The characters of text mode's `text` that are units, as the parser reads them (see
 /// [`crate::units::unit_nodes`]): `m/s^2` of `9.81 m/s^2`, `km/h` of `v = km/h`; spaces inside a unit
 /// included, in order.

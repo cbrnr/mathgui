@@ -21,13 +21,18 @@ pub fn mark(rows: &Row, text: &str, place: &Range<usize>) -> Option<Mark> {
     if rows.is_empty() {
         return None;
     }
+    exactly(rows, text, place).or(Some(Mark {
+        path: Vec::new(),
+        nodes: 0..rows.len(),
+    }))
+}
+
+/// What says in `rows`, the formula `text` as it is drawn, what the bytes `place` of the text
+/// do; `None` where that can't be told.
+pub fn exactly(rows: &Row, text: &str, place: &Range<usize>) -> Option<Mark> {
     let (linear, written) = rows.linear_places();
-    moved(text, place, &linear)
-        .and_then(|place| find(rows, &mut Vec::new(), &written, &place))
-        .or(Some(Mark {
-            path: Vec::new(),
-            nodes: 0..rows.len(),
-        }))
+    let place = moved(text, place, &linear)?;
+    find(rows, &mut Vec::new(), &written, &place)
 }
 
 /// The bytes of `text` to mark for an error at `place`: where something is missing, what is

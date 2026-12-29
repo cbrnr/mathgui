@@ -13,7 +13,7 @@
 //! Coordinates are in points: x from the formula's left edge, y downward from its baseline.
 
 use mathgui_core::commands::{
-    ANGLE, ARROW, EACH_OVER, EACH_TIMES, ELEMENT_OF, INTEGRAL, RANGE, TRANSPOSE,
+    ANGLE, ARROW, EACH_OVER, EACH_TIMES, ELEMENT_OF, INTEGRAL, RANGE, TRANSPOSE, unfinished,
 };
 use mathgui_core::look::DecimalMark;
 use mathgui_core::marks::Mark;
@@ -143,6 +143,9 @@ pub struct Formula {
     /// The items of its units (see [`unit_roles_in`]), a fraction's bar among them (`m/s²`),
     /// to be drawn apart from names.
     pub units: Vec<std::ops::Range<usize>>,
+    /// The items of backslashes with letters that are no command (yet), and whether more letters
+    /// could make them one.
+    pub commands: Vec<(std::ops::Range<usize>, bool)>,
 }
 
 impl Formula {
@@ -154,6 +157,15 @@ impl Formula {
     /// Whether item `index` is part of a unit.
     pub fn in_unit(&self, index: usize) -> bool {
         self.units.iter().any(|r| r.contains(&index))
+    }
+
+    /// Whether item `index` is part of a command not finished: whether more letters could make it
+    /// one.
+    pub fn in_command(&self, index: usize) -> Option<bool> {
+        let mut commands = self.commands.iter();
+        commands
+            .find(|(r, _)| r.contains(&index))
+            .map(|&(_, begins)| begins)
     }
 
     /// Where the caret is drawn at `caret`, if that is a place in the formula.
@@ -269,6 +281,9 @@ impl Formula {
                 .into_iter()
                 .map(|r| r.start + offset..r.end + offset),
         );
+        let commands = other.commands.into_iter();
+        self.commands
+            .extend(commands.map(|(r, begins)| (r.start + offset..r.end + offset, begins)));
         self.items
             .extend(other.items.into_iter().map(|item| item.shifted(dx, dy)));
         self.carets
@@ -539,6 +554,7 @@ impl Layout<'_, '_> {
             return Formula {
                 insets: Vec::new(),
                 units: Vec::new(),
+                commands: Vec::new(),
                 width,
                 ascent: strut_ascent,
                 descent: strut_descent,
@@ -580,6 +596,16 @@ impl Layout<'_, '_> {
         if self.decimal == DecimalMark::Comma {
             use_decimal_comma(row, &mut styles, separates);
         }
+        // Each node a character; what is none ends a command.
+        let text: String = row
+            .nodes
+            .iter()
+            .map(|node| match node {
+                Node::Char(c) => *c,
+                _ => ' ',
+            })
+            .collect();
+        let commands = unfinished(&text);
         for (index, node) in row.nodes.iter().enumerate() {
             laid.carets.push(stop(index, x, path));
             // A thin space between a number and its unit, but for a degree sign alone.
@@ -709,6 +735,9 @@ impl Layout<'_, '_> {
             });
             let start = laid.items.len();
             laid.place(part, at, 0.0);
+            if let Some((_, begins)) = commands.iter().find(|(place, _)| place.contains(&index)) {
+                laid.commands.push((start..laid.items.len(), *begins));
+            }
             // A unit's row is all unit: the node it is in says so already.
             if units[index] && !unit {
                 laid.units.push(start..laid.items.len());
@@ -761,6 +790,7 @@ impl Layout<'_, '_> {
         Formula {
             insets: Vec::new(),
             units: Vec::new(),
+            commands: Vec::new(),
             width: before + glyph.advance + after,
             ascent: glyph.ascent,
             descent: glyph.descent,
@@ -928,6 +958,7 @@ impl Layout<'_, '_> {
         let mut laid = Formula {
             insets: Vec::new(),
             units: Vec::new(),
+            commands: Vec::new(),
             width,
             ascent: up + num.ascent,
             descent: down + den.descent,
@@ -960,6 +991,7 @@ impl Layout<'_, '_> {
         let mut laid = Formula {
             insets: Vec::new(),
             units: Vec::new(),
+            commands: Vec::new(),
             width: end + 0.07 * size,
             ascent: -top + rule / 2.0 + extra,
             descent: bottom + rule / 2.0,
@@ -1113,6 +1145,7 @@ impl Layout<'_, '_> {
             let mut laid = Formula {
                 insets: Vec::new(),
                 units: Vec::new(),
+                commands: Vec::new(),
                 width: open.advance + body.width + close.advance,
                 ascent: open.ascent,
                 descent: open.descent,
@@ -1160,6 +1193,7 @@ impl Layout<'_, '_> {
         let mut laid = Formula {
             insets: Vec::new(),
             units: Vec::new(),
+            commands: Vec::new(),
             width: 2.0 * width + body.width,
             ascent: -top,
             descent: bottom,

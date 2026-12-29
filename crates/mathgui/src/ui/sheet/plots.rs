@@ -32,8 +32,8 @@ use mathgui_core::worksheet::{Content, Region};
 use mathgui_layout::{Graphic, layout_plot};
 
 use super::{
-    Colors, EDGE, FONT_SIZE, MARGIN, Sheet, Shown, Typeset, baseline, caret_to, error_tooltip,
-    select_clicked_operand, snap, text_mode_levels, tidy_text, units_apart,
+    Colors, EDGE, FONT_SIZE, MARGIN, Sheet, Shown, Typeset, baseline, caret_to, colored,
+    error_tooltip, select_clicked_operand, snap, text_mode_levels, tidy_text,
 };
 use crate::action::PlotOption;
 use crate::settings::FormulaMode;
@@ -1197,7 +1197,7 @@ impl Sheet {
             FontId::proportional(SMALL * self.zoom)
         };
         let ink = if failed { colors.error } else { colors.ink };
-        let unit = self.inks(&Shown::Nothing, colors).unit;
+        let inks = self.inks(&Shown::Nothing, colors);
         let mut text = self.edited_text(index).to_owned();
         if curve && ctx.memory(|m| m.has_focus(text_id)) {
             text_mode_levels(&ctx, text_id, &text, &mut self.levels);
@@ -1205,7 +1205,7 @@ impl Sheet {
         let mut layouter = |ui: &Ui, text: &dyn egui::TextBuffer, _wrap_width: f32| {
             let text = text.as_str();
             if is_formula(field) && !failed {
-                let job = units_apart(text, &font, ink, unit);
+                let job = colored(text, &font, &inks);
                 return ui.fonts_mut(|f| f.layout_job(job));
             }
             ui.fonts_mut(|f| f.layout_no_wrap(text.to_owned(), font.clone(), ink))
@@ -1240,6 +1240,9 @@ impl Sheet {
         let output = ui.scope_builder(builder, |ui| editor.show(ui)).inner;
         if curve {
             select_clicked_operand(&ctx, &output, &text);
+        }
+        if is_formula(field) && output.response.response.has_focus() {
+            super::aids::mark_brackets(ui, &output, &text, colors);
         }
         let response = &output.response.response;
         if response.changed() {
