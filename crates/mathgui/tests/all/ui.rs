@@ -2455,6 +2455,40 @@ fn the_toolbar_shows_and_hides_the_palette() {
 }
 
 #[test]
+fn the_palette_slides_in_and_out() {
+    let mut harness = window_stepping(FormulaMode::Graphical, 1.0 / 60.0);
+    // egui's, which kittest turns off.
+    harness
+        .ctx
+        .all_styles_mut(|style| style.animation_time = 1.0 / 12.0);
+    let ctx = harness.ctx.clone();
+    let left = |harness: &Harness<'_, App>| {
+        let button = harness.query_by_label("Square Root");
+        button.map(|button| button.rect().left())
+    };
+    // The page's left edge, which follows the room there is.
+    let page = |harness: &Harness<'_, App>| harness.state().sheet().on_screen(Pos2::ZERO).x;
+    // Where they are 0.1 seconds after the palette is toggled, and at the end.
+    let toggle = |harness: &mut Harness<'_, App>| {
+        harness.state_mut().perform(&ctx, Action::TogglePalette);
+        harness.run_steps(6);
+        let midway = (left(harness), page(harness));
+        harness.run_steps(12);
+        (midway, (left(harness), page(harness)))
+    };
+    let alone = page(&harness);
+    let (midway, shown) = toggle(&mut harness);
+    assert!(midway.0 > shown.0, "{midway:?} {shown:?}");
+    assert!(
+        shown.1 < midway.1 && midway.1 < alone,
+        "{midway:?} {shown:?}"
+    );
+    let (midway, hidden) = toggle(&mut harness);
+    assert!(midway.0 > shown.0, "{midway:?} {shown:?}");
+    assert_eq!(hidden, (None, alone));
+}
+
+#[test]
 fn the_toolbars_open_button_opens_a_worksheet() {
     let dir = scratch("toolbar-open");
     let path = dir.join("sheet.mgw");

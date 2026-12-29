@@ -405,7 +405,14 @@ const BUTTON: Vec2 = vec2(38.0, 32.0);
 /// The height of a group's title.
 const TITLE: f32 = 28.0;
 
-/// The palette as a panel at the window's right, its labels set in `font`, its buttons
+/// The panel's id.
+const PANEL: &str = "palette";
+
+/// How many seconds the palette takes to slide in or out.
+const SLIDE: f32 = 0.15;
+
+/// The palette as a panel at the window's right if it is `shown`, sliding in and out as that
+/// changes, what is beside it following; its labels set in `font`, its buttons
 /// enabled where they can put something into `target`, the groups in `folded` without
 /// theirs: what was clicked.
 pub fn panel(
@@ -413,17 +420,23 @@ pub fn panel(
     font: &MathFont,
     target: Target,
     folded: &BTreeSet<Group>,
+    shown: bool,
 ) -> Option<Clicked> {
+    // egui slides the panel in the style's animation time, from where it was last; moved on
+    // here first, in our time, the panel is where egui looks, as no time passes in between.
+    let id = ui.scope_id().with(PANEL).with("animation");
+    ui.ctx().animate_bool_with_time(id, shown, SLIDE);
+    let mut expanded = shown;
     // The scroll bar is in the room at the right.
     let margin = egui::Margin {
         right: 0,
         ..egui::Margin::symmetric(SIDE as i8, 0)
     };
-    egui::Panel::right("palette")
+    egui::Panel::right(PANEL)
         .exact_size(WIDTH)
         .resizable(false)
         .frame(egui::Frame::side_top_panel(ui.style()).inner_margin(margin))
-        .show(ui, |ui| {
+        .show_collapsible(ui, &mut expanded, |ui| {
             let mut clicked = None;
             // A low window has no room for all.
             egui::ScrollArea::vertical()
@@ -444,7 +457,7 @@ pub fn panel(
                     }
                 });
             clicked
-        })
+        })?
         .inner
 }
 

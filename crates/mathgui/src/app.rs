@@ -972,12 +972,11 @@ impl App {
         let keys = self.windows.active().is_none()
             && !self.dialog_open()
             && !egui::Popup::is_any_open(&ctx);
-        let palette = self.options.settings.palette.then(|| {
-            let target = self.sheet.palette_target();
-            let folded = &self.options.settings.folded;
-            palette::panel(ui, &self.sheet.fonts().math, target, folded)
-        });
-        match palette.flatten() {
+        let target = self.sheet.palette_target();
+        let Settings {
+            palette, folded, ..
+        } = &self.options.settings;
+        match palette::panel(ui, &self.sheet.fonts().math, target, folded, *palette) {
             Some(palette::Clicked::Insert(insert)) => self.sheet.palette(&ctx, insert),
             Some(palette::Clicked::Title(group)) => {
                 let folded = &mut self.options.settings.folded;
