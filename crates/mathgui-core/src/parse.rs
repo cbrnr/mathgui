@@ -72,13 +72,44 @@ pub struct ParseError {
 impl ParseError {
     /// What is wrong in `text`, and in which column.
     pub(crate) fn located(&self, text: &str) -> String {
-        let column = text[..self.span.start].chars().count() + 1;
-        format!("{self} (column {column})")
+        format!("{self} (column {})", column(text, &self.span))
     }
+}
+
+/// The column in `text`, from 1, that `place` starts in.
+pub(crate) fn column(text: &str, place: &Range<usize>) -> usize {
+    text[..place.start].chars().count() + 1
 }
 
 /// Reads a statement: a definition, an evaluation, or an expression.
 pub fn parse(text: &str) -> Result<Statement, ParseError> {
+    let mut statement = parse_placed(text)?.statement;
+    statement.take_places(&mut Vec::new());
+    Ok(statement)
+}
+
+/// A statement with the places in its text that errors can mark.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Placed {
+    /// Each expression of what it defines or shows is an [`Expr::Placed`].
+    pub statement: Statement,
+    /// The unit or `∠` it is shown in, as a range of bytes.
+    pub shown: Option<Range<usize>>,
+}
+
+impl Placed {
+    /// The statement by itself, and its places in the order of [`Expr::take_places`], what it
+    /// is shown in last.
+    pub fn split(mut self) -> (Statement, Vec<Range<usize>>) {
+        let mut places = Vec::new();
+        self.statement.take_places(&mut places);
+        places.extend(self.shown);
+        (self.statement, places)
+    }
+}
+
+/// Reads a statement as [`parse`] does, with its places.
+pub(crate) fn parse_placed(text: &str) -> Result<Placed, ParseError> {
     let mut parser = Parser::new(text)?;
     if parser.peek() == &Token::End {
         return Err(parser.error("the formula is empty"));
@@ -86,8 +117,17 @@ pub fn parse(text: &str) -> Result<Statement, ParseError> {
     let start = parser.span().start;
     let expr = parser.expr(0)?;
     let lhs_span = start..parser.last_end;
+    let mut form_span = None;
+    let mut shown = |parser: &mut Parser| {
+        let after = parser.span().end;
+        let form = parser.shown()?;
+        let start = parser.text[after..].len() - parser.text[after..].trim_start().len() + after;
+        form_span = (start < parser.last_end).then_some(start..parser.last_end);
+        Ok(form)
+    };
     let statement = match parser.peek() {
         Token::Define => {
+            let expr = expr.without_places();
             if matches!(expr, Expr::Index(..)) {
                 return Err(ParseError {
                     message: "a vector is defined as a whole, such as v := [1; 2; 3]".into(),
@@ -134,7 +174,7 @@ pub fn parse(text: &str) -> Result<Statement, ParseError> {
                         "a function has no value to show; evaluate a call such as {name}(1) ="
                     )));
                 }
-                Token::Equals => Some(parser.shown()?),
+                Token::Equals => Some(shown(&mut parser)?),
                 _ => None,
             };
             Statement::Define {
@@ -144,11 +184,14 @@ pub fn parse(text: &str) -> Result<Statement, ParseError> {
                 shown,
             }
         }
-        Token::Equals => Statement::Evaluate(expr, parser.shown()?),
+        Token::Equals => Statement::Evaluate(expr, shown(&mut parser)?),
         _ => Statement::Expr(expr),
     };
     parser.end()?;
-    Ok(statement)
+    Ok(Placed {
+        statement,
+        shown: form_span,
+    })
 }
 
 /// Reads an expression.
@@ -156,7 +199,7 @@ pub fn parse_expr(text: &str) -> Result<Expr, ParseError> {
     let mut parser = Parser::new(text)?;
     let expr = parser.expr(0)?;
     parser.end()?;
-    Ok(expr)
+    Ok(expr.without_places())
 }
 
 /// Reads a plot's formula: `f(x) for x in 0..10`, `(U, I)`, `0 -> Z_R -> Z`.
@@ -186,7 +229,13 @@ pub fn parse_graph(text: &str) -> Result<Graph, ParseError> {
         _ => None,
     };
     match parser.peek() {
-        Token::End => Ok(Graph { shape, each }),
+        Token::End => Ok(Graph {
+            shape: shape.without_places(),
+            each: each.map(|each| Loop {
+                values: each.values.without_places(),
+                ..each
+            }),
+        }),
         Token::For => Err(parser.error("a plot's formula has one for")),
         Token::Comma => Err(parser.error("a point is written in parentheses: (x, y)")),
         Token::Equals | Token::Define => Err(parser.error(
@@ -624,6 +673,11 @@ impl Parser {
         }
     }
 
+    /// `expr`, which starts at `start` and ends with the last token taken, with its place.
+    fn placed(&self, expr: Expr, start: usize) -> Expr {
+        Expr::Placed(start..self.last_end, Box::new(expr))
+    }
+
     /// Reads the `=` that shows a value, and how to show it after it: `∠`, a unit, or both.
     fn shown(&mut self) -> Result<Form, ParseError> {
         let span = self.span();
@@ -783,6 +837,7 @@ impl Parser {
             if left_power < min {
                 break;
             }
+            let sign = self.span();
             let after = self.next();
             if op == Op::Polar {
                 left = self.polar(left, at)?;
@@ -798,9 +853,14 @@ impl Parser {
             };
             let right = self.with(right, right_at, right_power)?;
             left = Expr::binary(op, left, right);
+            left = match op {
+                Op::Add | Op::Sub => Expr::Placed(sign, Box::new(left)),
+                _ => self.placed(left, at),
+            };
         }
         if min == 0 && self.peek() == &Token::Range {
             left = self.range(left)?;
+            left = self.placed(left, at);
         }
         self.leave();
         Ok(left)
@@ -831,7 +891,7 @@ impl Parser {
     /// unit of the whole if one follows: `230∠30° V`.
     fn polar(&mut self, magnitude: Expr, at: usize) -> Result<Expr, ParseError> {
         let (angle, takes_unit) = self.angle(&Token::Angle)?;
-        let number = Expr::binary(Op::Polar, magnitude, angle);
+        let number = self.placed(Expr::binary(Op::Polar, magnitude, angle), at);
         if !takes_unit {
             return Ok(number);
         }
@@ -841,7 +901,7 @@ impl Parser {
                 message: format!("{unit} can't be the unit of the magnitude"),
                 span: start..self.last_end,
             }),
-            Some(unit) => Ok(Expr::quantity(number, unit)),
+            Some(unit) => Ok(self.placed(Expr::quantity(number, unit), at)),
             None => Ok(number),
         }
     }
@@ -860,7 +920,7 @@ impl Parser {
                 let (operand, takes_unit) = self.angle(&token)?;
                 self.leave();
                 let signed = if token == Token::Minus {
-                    -operand
+                    self.placed(-operand, start)
                 } else {
                     operand
                 };
@@ -868,16 +928,16 @@ impl Parser {
             }
             Token::Number(value) => {
                 self.next();
-                Expr::Number(value)
+                self.placed(Expr::Number(value), start)
             }
             Token::Imaginary(value) => {
                 self.next();
-                Expr::Imaginary(value)
+                self.placed(Expr::Imaginary(value), start)
             }
             Token::Open => {
                 let inner = self.group()?;
                 takes_unit = !self.postfix_follows();
-                self.postfix(inner)?
+                self.postfix(inner, start)?
             }
             _ => {
                 takes_unit = false;
@@ -895,7 +955,7 @@ impl Parser {
                     self.error("to raise a number in polar form, put it in parentheses: (2∠30°)^2")
                 );
             }
-            Some(unit) => Expr::quantity(value, unit),
+            Some(unit) => self.placed(Expr::quantity(value, unit), start),
             None => {
                 takes_unit &= self.peek() != &Token::Caret;
                 self.with(value, start, ANGLE_MIN)?
@@ -979,19 +1039,22 @@ impl Parser {
                     Some(quantity) => quantity,
                     None => {
                         self.next();
-                        self.quantity(Expr::Number(value), start)?
+                        let number = self.placed(Expr::Number(value), start);
+                        self.quantity(number, start)?
                     }
                 }
             }
             Token::Imaginary(value) => {
                 let start = self.span().start;
                 self.next();
-                self.quantity(Expr::Imaginary(value), start)?
+                let number = self.placed(Expr::Imaginary(value), start);
+                self.quantity(number, start)?
             }
             Token::Name(name) if name.starts_with('\u{B0}') => {
                 return Err(self.error(format!("{name} is a unit: write it after a number")));
             }
             Token::Name(name) => {
+                let own = self.span();
                 self.next();
                 let value = match self.peek() {
                     Token::Open => {
@@ -1019,7 +1082,13 @@ impl Parser {
                     }
                     _ => Expr::Name(name),
                 };
-                self.postfix(value)?
+                let value = match value {
+                    Expr::Call(..) | Expr::CallEach(..) | Expr::Name(_) => {
+                        Expr::Placed(own.clone(), Box::new(value))
+                    }
+                    value => self.placed(value, own.start),
+                };
+                self.postfix(value, own.start)?
             }
             // `(3 + 4i) Ω`, `[1; 2] m`: a unit after parentheses, as after a number.
             Token::Open | Token::OpenBracket => {
@@ -1027,23 +1096,29 @@ impl Parser {
                 let inner = if token == Token::Open {
                     self.group()?
                 } else {
-                    self.matrix()?
+                    let matrix = self.matrix()?;
+                    self.placed(matrix, start)
                 };
                 if self.postfix_follows() {
-                    self.postfix(inner)?
+                    self.postfix(inner, start)?
                 } else {
                     self.quantity(inner, start)?
                 }
             }
-            Token::OpenBrace => self.piecewise()?,
+            Token::OpenBrace => {
+                let start = self.span().start;
+                let cases = self.piecewise()?;
+                self.placed(cases, start)
+            }
             Token::Minus | Token::Plus => {
+                let start = self.span().start;
                 self.next();
                 let at = self.span().start;
                 let min = min.max(NEG + 1);
                 let operand = self.prefix_after(&token, min)?;
                 let operand = self.with(operand, at, min)?;
                 if token == Token::Minus {
-                    -operand
+                    self.placed(-operand, start)
                 } else {
                     operand
                 }
@@ -1067,12 +1142,13 @@ impl Parser {
         matches!(self.peek(), Token::OpenBracket | Token::Transpose)
     }
 
-    /// `value` with the indexes and transposes after it: `A[1, 2]`, `A⊤`.
-    fn postfix(&mut self, value: Expr) -> Result<Expr, ParseError> {
+    /// `value`, which starts at `start`, with the indexes and transposes after it: `A[1, 2]`,
+    /// `A⊤`.
+    fn postfix(&mut self, value: Expr, start: usize) -> Result<Expr, ParseError> {
         let mut value = value;
         while self.postfix_follows() {
             if self.next() == Token::Transpose {
-                value = Expr::Call("transpose".into(), vec![value]);
+                value = self.placed(Expr::Call("transpose".into(), vec![value]), start);
                 continue;
             }
             if self.peek() == &Token::CloseBracket {
@@ -1087,7 +1163,7 @@ impl Parser {
                 indexes.push(self.index()?);
             }
             self.close_bracket()?;
-            value = Expr::Index(Box::new(value), indexes);
+            value = self.placed(Expr::Index(Box::new(value), indexes), start);
         }
         Ok(value)
     }
@@ -1156,7 +1232,11 @@ impl Parser {
         }
         let start = self.span().start;
         let each = self.one_loop()?;
-        let Expr::Range(from, to, None) = each.values else {
+        let values = match each.values {
+            Expr::Placed(_, inner) => *inner,
+            values => values,
+        };
+        let Expr::Range(from, to, None) = values else {
             return Err(ParseError {
                 message: format!("{name} goes through a whole range, without a step: {example}"),
                 span: start..self.last_end,
@@ -1548,7 +1628,7 @@ impl Parser {
     /// `number`, which starts at `start`, with its unit if one follows.
     fn quantity(&mut self, number: Expr, start: usize) -> Result<Expr, ParseError> {
         Ok(match self.quantity_unit(start)? {
-            Some(unit) => Expr::quantity(number, unit),
+            Some(unit) => self.placed(Expr::quantity(number, unit), start),
             None => number,
         })
     }
@@ -1597,17 +1677,28 @@ impl Parser {
             return Ok(None);
         }
         let (at, last_end) = (self.at, self.last_end);
+        let place = |token: usize| self.tokens[at + token].1.clone();
+        let placed = |place: Range<usize>, expr| Expr::Placed(place, Box::new(expr));
+        // `4`, `*`, `10`, `^`, `(`, `-`, `3`, `)`.
+        let (four, tens) = (place(0), place(2));
+        let digits = place(4 + usize::from(open) + usize::from(minus));
+        let end = place(taken - 1).end;
+        let mut power = placed(digits.clone(), power);
+        if minus {
+            power = placed(place(4 + usize::from(open)).start..digits.end, -power);
+        }
+        let ten = placed(tens.clone(), Expr::Number(10.0));
+        let ten = placed(tens.start..end, Expr::binary(Op::Pow, ten, power));
+        let value = placed(four, Expr::Number(value));
+        let number = placed(start..end, Expr::binary(Op::Mul, value, ten));
         for _ in 0..taken {
             self.next();
         }
-        let power = if minus { -power } else { power };
-        let ten = Expr::binary(Op::Pow, Expr::Number(10.0), power);
-        let number = Expr::binary(Op::Mul, Expr::Number(value), ten);
         let unit = self.quantity_unit(start)?;
         if unit.is_none() {
             (self.at, self.last_end) = (at, last_end);
         }
-        Ok(unit.map(|unit| Expr::quantity(number, unit)))
+        Ok(unit.map(|unit| self.placed(Expr::quantity(number, unit), start)))
     }
 
     /// The unit after the number that starts at `start`, if one follows: a name (which must

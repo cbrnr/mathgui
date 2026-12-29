@@ -10,6 +10,8 @@
 //! [`Row::linear`] writes a tree as text mode's syntax, which the parser reads: that is how
 //! graphical mode's formulas get their meaning, and how the file keeps them.
 
+use std::ops::Range;
+
 use crate::ast::{Big, DERIVATIVE, Over};
 use crate::commands::ELEMENT_OF;
 use crate::typeset::DEFINE;
@@ -162,158 +164,20 @@ impl Row {
     /// `:=`, cases in braces (`{0 if x<0; x otherwise}`), a matrix and an index in brackets, and an empty row as [`PLACEHOLDER`]. Read by the parser, it means what the tree
     /// shows.
     pub fn linear(&self) -> String {
-        let mut text = String::new();
-        self.write_linear(&mut text);
-        text
+        let mut writer = Writer::default();
+        writer.nodes(&self.nodes, 0);
+        writer.text
     }
 
-    fn write_linear(&self, text: &mut String) {
-        if self.is_empty() {
-            text.push(PLACEHOLDER);
-            return;
-        }
-        let nodes = &self.nodes;
-        let mut i = 0;
-        while i < nodes.len() {
-            match &nodes[i] {
-                Node::Char('\u{D7}') => {
-                    if let [Node::Char('1'), Node::Char('0'), Node::Sup(exponent), ..] =
-                        &nodes[i + 1..]
-                        && exponent
-                            .nodes
-                            .iter()
-                            .all(|n| matches!(n, Node::Char(c) if c.is_ascii_digit() || *c == '-'))
-                        && !exponent.is_empty()
-                    {
-                        text.push('e');
-                        exponent.write_linear(text);
-                        i += 4;
-                        continue;
-                    }
-                    text.push('*');
-                }
-                Node::Char(DEFINE) => text.push_str(":="),
-                Node::Char(ELEMENT_OF) => text.push_str(" in "),
-                Node::Char(c) => text.push(*c),
-                Node::Frac { num, den } => {
-                    text.push_str("((");
-                    num.write_linear(text);
-                    text.push_str(")/(");
-                    den.write_linear(text);
-                    text.push_str("))");
-                }
-                Node::Sup(row) => {
-                    text.push_str("^(");
-                    row.write_linear(text);
-                    text.push(')');
-                }
-                Node::Sub(row) => {
-                    text.push('_');
-                    row.write_linear(text);
-                    // `x_1 y` is two names; `x_1y` would be one.
-                    if matches!(nodes.get(i + 1), Some(Node::Char(c)) if c.is_alphanumeric() || *c == '_')
-                    {
-                        text.push(' ');
-                    }
-                }
-                Node::Sqrt(row) => {
-                    text.push_str("sqrt(");
-                    row.write_linear(text);
-                    text.push(')');
-                }
-                Node::Paren(row) => {
-                    text.push('(');
-                    row.write_linear(text);
-                    text.push(')');
-                }
-                Node::Index(row) => {
-                    text.push('[');
-                    row.write_linear(text);
-                    text.push(']');
-                }
-                Node::Matrix(rows) => {
-                    text.push('[');
-                    for (i, row) in rows.iter().enumerate() {
-                        for (j, element) in row.iter().enumerate() {
-                            text.push_str(match (i, j) {
-                                (0, 0) => "",
-                                (_, 0) => "; ",
-                                _ => ", ",
-                            });
-                            element.write_linear(text);
-                        }
-                    }
-                    text.push(']');
-                }
-                Node::Big {
-                    big,
-                    below,
-                    above,
-                    of,
-                } => {
-                    start_call(text, big.name());
-                    of.write_linear(text);
-                    text.push_str(" for ");
-                    let equals = below.nodes.iter().position(|n| *n == Node::Char('='));
-                    match (equals, above) {
-                        (Some(at), Some(above)) => {
-                            let part = |nodes: &[Node]| Row::new(nodes.to_vec());
-                            part(&below.nodes[..at]).write_linear(text);
-                            text.push_str(" in ");
-                            part(&below.nodes[at + 1..]).write_linear(text);
-                            text.push_str("..");
-                            above.write_linear(text);
-                        }
-                        // `k∈1` with an upper limit: nothing typed is lost.
-                        (None, Some(above)) if !above.is_empty() => {
-                            below.write_linear(text);
-                            text.push_str("..");
-                            above.write_linear(text);
-                        }
-                        _ => below.write_linear(text),
-                    }
-                    text.push(')');
-                }
-                Node::Integral { from, to, of, by } => {
-                    start_call(text, Over::Integral.name());
-                    of.write_linear(text);
-                    text.push_str(" for ");
-                    by.write_linear(text);
-                    text.push_str(" in ");
-                    from.write_linear(text);
-                    text.push_str("..");
-                    to.write_linear(text);
-                    text.push(')');
-                }
-                Node::Derivative { by, of } => {
-                    start_call(text, DERIVATIVE);
-                    of.write_linear(text);
-                    text.push_str(", ");
-                    match by.nodes.split_last() {
-                        Some((Node::Sup(order), name)) => {
-                            Row::new(name.to_vec()).write_linear(text);
-                            text.push_str(", ");
-                            order.write_linear(text);
-                        }
-                        _ => by.write_linear(text),
-                    }
-                    text.push(')');
-                }
-                Node::Cases(cases) => {
-                    text.push('{');
-                    for (i, case) in cases.iter().enumerate() {
-                        if i > 0 {
-                            text.push_str("; ");
-                        }
-                        case.value.write_linear(text);
-                        text.push_str(if case.is_otherwise() { " " } else { " if " });
-                        case.condition.write_linear(text);
-                    }
-                    text.push('}');
-                }
-            }
-            i += 1;
-        }
+    /// The row as [`Row::linear`] writes it, and where each node in it and in the rows inside
+    /// it was written.
+    pub(crate) fn linear_places(&self) -> (String, Vec<Written>) {
+        let mut writer = Writer {
+            written: Some(Vec::new()),
+            ..Writer::default()
+        };
+        writer.nodes(&self.nodes, 0);
+        (writer.text, writer.written.unwrap_or_default())
     }
 
     /// Every caret position in the row and the rows inside it, in the order moving right
@@ -329,13 +193,224 @@ impl Row {
     }
 }
 
-/// Writes `name` and its `(` after `text`, apart from a name before it.
-fn start_call(text: &mut String, name: &str) {
-    if text.ends_with(|c: char| c.is_alphanumeric() || c == '_') {
-        text.push(' ');
+/// Where a node of a row was written: the row's path, the node's index in it, and its bytes in
+/// the text; for an empty row, those of its placeholder.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Written {
+    pub path: Vec<Step>,
+    pub node: usize,
+    pub bytes: Range<usize>,
+}
+
+/// Writes rows as text mode's syntax.
+#[derive(Default)]
+struct Writer {
+    text: String,
+    /// The row being written.
+    path: Vec<Step>,
+    /// Where the nodes were written, if that is asked for.
+    written: Option<Vec<Written>>,
+}
+
+impl Writer {
+    /// Keeps that `node` of the row being written was written from byte `start` on.
+    fn wrote(&mut self, node: usize, start: usize) {
+        if let Some(written) = &mut self.written {
+            written.push(Written {
+                path: self.path.clone(),
+                node,
+                bytes: start..self.text.len(),
+            });
+        }
     }
-    text.push_str(name);
-    text.push('(');
+
+    /// Writes `row`, the row `child` of `node`.
+    fn child(&mut self, node: usize, child: usize, row: &Row) {
+        self.part(node, child, &row.nodes, 0);
+    }
+
+    /// Writes `nodes`, those of the row `child` of `node` from its `first` on.
+    fn part(&mut self, node: usize, child: usize, nodes: &[Node], first: usize) {
+        self.path.push(Step { node, child });
+        self.nodes(nodes, first);
+        self.path.pop();
+    }
+
+    /// Writes `name` and its `(`, apart from a name before it.
+    fn start_call(&mut self, name: &str) {
+        if self
+            .text
+            .ends_with(|c: char| c.is_alphanumeric() || c == '_')
+        {
+            self.text.push(' ');
+        }
+        self.text.push_str(name);
+        self.text.push('(');
+    }
+
+    /// Writes `nodes`, those of a row from its `first` on.
+    fn nodes(&mut self, nodes: &[Node], first: usize) {
+        if nodes.is_empty() {
+            let start = self.text.len();
+            self.text.push(PLACEHOLDER);
+            self.wrote(first, start);
+            return;
+        }
+        let mut i = 0;
+        while i < nodes.len() {
+            let at = first + i;
+            let start = self.text.len();
+            match &nodes[i] {
+                Node::Char('\u{D7}') => {
+                    if let [Node::Char('1'), Node::Char('0'), Node::Sup(exponent), ..] =
+                        &nodes[i + 1..]
+                        && exponent
+                            .nodes
+                            .iter()
+                            .all(|n| matches!(n, Node::Char(c) if c.is_ascii_digit() || *c == '-'))
+                        && !exponent.is_empty()
+                    {
+                        self.text.push('e');
+                        self.wrote(at, start);
+                        let start = self.text.len();
+                        self.child(at + 3, 0, exponent);
+                        self.wrote(at + 3, start);
+                        i += 4;
+                        continue;
+                    }
+                    self.text.push('*');
+                }
+                Node::Char(DEFINE) => self.text.push_str(":="),
+                Node::Char(ELEMENT_OF) => self.text.push_str(" in "),
+                Node::Char(c) => self.text.push(*c),
+                Node::Frac { num, den } => {
+                    self.text.push_str("((");
+                    self.child(at, 0, num);
+                    self.text.push_str(")/(");
+                    self.child(at, 1, den);
+                    self.text.push_str("))");
+                }
+                Node::Sup(row) => {
+                    self.text.push_str("^(");
+                    self.child(at, 0, row);
+                    self.text.push(')');
+                }
+                Node::Sub(row) => {
+                    self.text.push('_');
+                    self.child(at, 0, row);
+                    // `x_1 y` is two names; `x_1y` would be one.
+                    if matches!(nodes.get(i + 1), Some(Node::Char(c)) if c.is_alphanumeric() || *c == '_')
+                    {
+                        self.text.push(' ');
+                    }
+                }
+                Node::Sqrt(row) => {
+                    self.text.push_str("sqrt(");
+                    self.child(at, 0, row);
+                    self.text.push(')');
+                }
+                Node::Paren(row) => {
+                    self.text.push('(');
+                    self.child(at, 0, row);
+                    self.text.push(')');
+                }
+                Node::Index(row) => {
+                    self.text.push('[');
+                    self.child(at, 0, row);
+                    self.text.push(']');
+                }
+                Node::Matrix(rows) => {
+                    self.text.push('[');
+                    let mut next = 0;
+                    for (i, row) in rows.iter().enumerate() {
+                        for (j, element) in row.iter().enumerate() {
+                            self.text.push_str(match (i, j) {
+                                (0, 0) => "",
+                                (_, 0) => "; ",
+                                _ => ", ",
+                            });
+                            self.child(at, next, element);
+                            next += 1;
+                        }
+                    }
+                    self.text.push(']');
+                }
+                Node::Big {
+                    big,
+                    below,
+                    above,
+                    of,
+                } => {
+                    self.start_call(big.name());
+                    self.child(at, nodes[i].child_count() - 1, of);
+                    self.text.push_str(" for ");
+                    let equals = below.nodes.iter().position(|n| *n == Node::Char('='));
+                    match (equals, above) {
+                        (Some(equals), Some(above)) => {
+                            self.part(at, 0, &below.nodes[..equals], 0);
+                            self.text.push_str(" in ");
+                            self.part(at, 0, &below.nodes[equals + 1..], equals + 1);
+                            self.text.push_str("..");
+                            self.child(at, 1, above);
+                        }
+                        // `k∈1` with an upper limit: nothing typed is lost.
+                        (None, Some(above)) if !above.is_empty() => {
+                            self.child(at, 0, below);
+                            self.text.push_str("..");
+                            self.child(at, 1, above);
+                        }
+                        _ => self.child(at, 0, below),
+                    }
+                    self.text.push(')');
+                }
+                Node::Integral { from, to, of, by } => {
+                    self.start_call(Over::Integral.name());
+                    self.child(at, 2, of);
+                    self.text.push_str(" for ");
+                    self.child(at, 3, by);
+                    self.text.push_str(" in ");
+                    self.child(at, 0, from);
+                    self.text.push_str("..");
+                    self.child(at, 1, to);
+                    self.text.push(')');
+                }
+                Node::Derivative { by, of } => {
+                    self.start_call(DERIVATIVE);
+                    self.child(at, 1, of);
+                    self.text.push_str(", ");
+                    match by.nodes.split_last() {
+                        Some((Node::Sup(order), name)) => {
+                            self.part(at, 0, name, 0);
+                            self.text.push_str(", ");
+                            // The order is in a superscript of the variable.
+                            self.path.push(Step { node: at, child: 0 });
+                            let start = self.text.len();
+                            self.child(name.len(), 0, order);
+                            self.wrote(name.len(), start);
+                            self.path.pop();
+                        }
+                        _ => self.child(at, 0, by),
+                    }
+                    self.text.push(')');
+                }
+                Node::Cases(cases) => {
+                    self.text.push('{');
+                    for (n, case) in cases.iter().enumerate() {
+                        if n > 0 {
+                            self.text.push_str("; ");
+                        }
+                        self.child(at, 2 * n, &case.value);
+                        self.text
+                            .push_str(if case.is_otherwise() { " " } else { " if " });
+                        self.child(at, 2 * n + 1, &case.condition);
+                    }
+                    self.text.push('}');
+                }
+            }
+            self.wrote(at, start);
+            i += 1;
+        }
+    }
 }
 
 impl Node {

@@ -18,6 +18,7 @@
 mod continuous;
 
 use std::collections::HashMap;
+use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -31,9 +32,43 @@ use crate::value::{Scalar, Value, format};
 
 pub(crate) use continuous::{Shared, real};
 
+/// Why a statement has no value, and where in its text.
+#[derive(Clone, Debug, PartialEq, thiserror::Error)]
+#[error("{reason}")]
+pub struct EvalError {
+    pub reason: Reason,
+    /// The bytes of the text to mark, where the statement was read with its places.
+    pub place: Option<Range<usize>>,
+}
+
+impl EvalError {
+    /// The error at `place`, unless it has one already, further inside.
+    fn at(mut self, place: &Range<usize>) -> EvalError {
+        self.place.get_or_insert_with(|| place.clone());
+        self
+    }
+
+    /// The error at `expr`, whose value it is about, unless it has a place already.
+    fn about(self, expr: &Expr) -> EvalError {
+        match expr {
+            Expr::Placed(place, _) => self.at(place),
+            _ => self,
+        }
+    }
+}
+
+impl From<Reason> for EvalError {
+    fn from(reason: Reason) -> EvalError {
+        EvalError {
+            reason,
+            place: None,
+        }
+    }
+}
+
 /// Why a statement has no value.
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
-pub enum EvalError {
+pub enum Reason {
     #[error("{0} is not defined")]
     Undefined(String),
     /// A function uses a name defined only after the function.
@@ -47,7 +82,7 @@ pub enum EvalError {
 }
 
 fn other(message: impl Into<String>) -> EvalError {
-    EvalError::Other(message.into())
+    Reason::Other(message.into()).into()
 }
 
 /// `value`, if it can be shown in `form`: its unit one of the value's dimension.
@@ -108,7 +143,7 @@ impl Scope {
         Scope::default()
     }
 
-    /// A scope whose evaluations fail with [`EvalError::Canceled`] once `canceled` is set.
+    /// A scope whose evaluations fail with [`Reason::Canceled`] once `canceled` is set.
     pub fn until(canceled: Arc<AtomicBool>) -> Scope {
         Scope {
             canceled,
@@ -119,7 +154,7 @@ impl Scope {
     /// Whether to go on.
     fn check(&self) -> Result<(), EvalError> {
         if self.canceled.load(Ordering::Relaxed) {
-            return Err(EvalError::Canceled);
+            return Err(Reason::Canceled.into());
         }
         Ok(())
     }
@@ -139,6 +174,21 @@ impl Scope {
     /// computed), an evaluation gives its value, and so does a definition that shows it.
     /// A variable whose value fails is still defined, so that what uses it says so.
     pub fn run(&mut self, statement: &Statement) -> Result<Option<Value>, EvalError> {
+        self.run_placed(statement, None)
+    }
+
+    /// Runs `statement` as [`Scope::run`] does; what it is shown in is at `form_place`.
+    pub(crate) fn run_placed(
+        &mut self,
+        statement: &Statement,
+        form_place: Option<&Range<usize>>,
+    ) -> Result<Option<Value>, EvalError> {
+        let shows = |value, form: &Form| {
+            shows(value, form).map_err(|error| match form_place {
+                Some(place) => error.at(place),
+                None => error,
+            })
+        };
         let top = Context {
             before: self.definitions.len(),
             params: &[],
@@ -168,7 +218,8 @@ impl Scope {
             } => {
                 let definition = Definition::Function {
                     params: params.clone(),
-                    body: body.clone(),
+                    // What fails in it is marked where it is called.
+                    body: body.clone().without_places(),
                 };
                 self.define(name, definition);
                 Ok(None)
@@ -217,17 +268,21 @@ impl Scope {
 
     /// Why `name` can't be found in `context`.
     fn missing(&self, name: &str, context: Context) -> EvalError {
-        match context.function {
-            Some(function) if self.by_name.contains_key(name) => EvalError::DefinedBelow {
+        let reason = match context.function {
+            Some(function) if self.by_name.contains_key(name) => Reason::DefinedBelow {
                 function: function.to_owned(),
                 name: name.to_owned(),
             },
-            _ => EvalError::Undefined(name.to_owned()),
-        }
+            _ => Reason::Undefined(name.to_owned()),
+        };
+        reason.into()
     }
 
     fn eval(&self, expr: &Expr, context: Context) -> Result<Value, EvalError> {
         match expr {
+            Expr::Placed(place, inner) => {
+                self.eval(inner, context).map_err(|error| error.at(place))
+            }
             Expr::Number(value) => Ok(Scalar::real(*value).into()),
             Expr::Imaginary(value) => Ok(Scalar::number(Complex64::new(0.0, *value)).into()),
             Expr::Quantity(number, unit) => {
@@ -276,7 +331,8 @@ impl Scope {
                         value => Err(other(format!(
                             "an element of a matrix is a number, not {}",
                             value.describe()
-                        ))),
+                        ))
+                        .about(element)),
                     })
                     .collect::<Result<Vec<_>, _>>()?;
                 Ok(Matrix::new(rows.len(), columns, elements).into_value())
@@ -287,7 +343,8 @@ impl Scope {
                     .iter()
                     .enumerate()
                     .map(|(i, index)| match index {
-                        Index::At(index) => whole_indexes(&self.eval(index, context)?),
+                        Index::At(index) => whole_indexes(&self.eval(index, context)?)
+                            .map_err(|error| error.about(index)),
                         Index::All => Ok((1..=length(&value, i, indexes.len())).collect()),
                     })
                     .collect::<Result<Vec<_>, _>>()?;
@@ -303,7 +360,8 @@ impl Scope {
                     value => Err(other(format!(
                         "a range goes from one number to another, not {}",
                         value.describe()
-                    ))),
+                    ))
+                    .about(end)),
                 };
                 let step = step.as_deref().map(end).transpose()?;
                 range(end(from)?, end(to)?, step)
@@ -359,7 +417,8 @@ impl Scope {
                         return Err(other(format!(
                             "an element of a matrix is a number, not {}",
                             value.describe()
-                        )));
+                        ))
+                        .about(element));
                     }
                 }
             }
@@ -375,7 +434,8 @@ impl Scope {
                 "{} goes through a vector, not {}",
                 each.name,
                 value.describe()
-            )));
+            ))
+            .about(&each.values));
         }
         Ok(value)
     }
@@ -414,10 +474,13 @@ impl Scope {
     fn holds(&self, condition: &Condition, context: Context) -> Result<bool, EvalError> {
         match condition {
             Condition::Compare(first, rest) => {
-                let mut left = number(self.eval(first, context)?)?;
-                for (comparison, right) in rest {
-                    let right = number(self.eval(right, context)?)?;
-                    if !compare(*comparison, left, right)? {
+                let value = |expr: &Expr| {
+                    number(self.eval(expr, context)?).map_err(|error| error.about(expr))
+                };
+                let mut left = value(first)?;
+                for (comparison, expr) in rest {
+                    let right = value(expr)?;
+                    if !compare(*comparison, left, right).map_err(|error| error.about(expr))? {
                         return Ok(false);
                     }
                     left = right;
@@ -527,9 +590,7 @@ impl Scope {
                 };
                 return self.eval(body, inner);
             }
-            Callable::Builtin(Function::Whole(_, apply)) => {
-                apply(&values).map_err(EvalError::Other)?
-            }
+            Callable::Builtin(Function::Whole(_, apply)) => apply(&values).map_err(other)?,
             Callable::Builtin(Function::Numbers(_, apply)) => {
                 let numbers = values
                     .iter()
@@ -541,7 +602,7 @@ impl Scope {
                         ))),
                     })
                     .collect::<Result<Vec<_>, _>>()?;
-                apply(&numbers).map_err(EvalError::Other)?.into()
+                apply(&numbers).map_err(other)?.into()
             }
         };
         each(value, |value| {
@@ -754,7 +815,7 @@ fn combine(op: Op, left: Value, right: Value) -> Result<Value, EvalError> {
         (Op::EachPow, ..) => elementwise(Op::Pow, ".^"),
         (_, Value::Scalar(a), Value::Scalar(b)) => arithmetic(op, *a, *b).map(Value::from),
         (Op::Add | Op::Sub, Value::Matrix(a), Value::Matrix(b)) if a.same_shape(b) => {
-            a.plus(op, b).map(Value::Matrix).map_err(EvalError::Other)
+            a.plus(op, b).map(Value::Matrix).map_err(other)
         }
         (Op::Add | Op::Sub, ..) => {
             let verb = if op == Op::Add { "added" } else { "subtracted" };
@@ -766,7 +827,7 @@ fn combine(op: Op, left: Value, right: Value) -> Result<Value, EvalError> {
         }
         (Op::Mul, Value::Matrix(a), Value::Matrix(b)) => {
             if a.columns() == b.rows() {
-                let product = a.times(b).map_err(EvalError::Other)?;
+                let product = a.times(b).map_err(other)?;
                 return Ok(product.into_value());
             }
             let hint = if a.is_vector() && a.same_shape(b) {
@@ -802,7 +863,7 @@ fn combine(op: Op, left: Value, right: Value) -> Result<Value, EvalError> {
                     format(&right, None)
                 )));
             }
-            let power = a.power(exponent as i32).map_err(EvalError::Other)?;
+            let power = a.power(exponent as i32).map_err(other)?;
             each(Value::Matrix(power), |e| finite(e, || "the result".into()))
         }
         (Op::Pow, ..) => Err(other(format!(

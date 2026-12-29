@@ -27,6 +27,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
+use std::ops::Range;
 use std::sync::Arc;
 
 use base64::Engine as _;
@@ -37,6 +38,7 @@ use crate::evaluator::Evaluator;
 use crate::headers::{Edge, Side, Slot};
 use crate::look::{Look, Powers, ResultFormat, Rounding, WorksheetFormat};
 use crate::pages::{LAST_PAGE, Margins, PageSize};
+use crate::parse::column;
 use crate::plot::{Extent, Plot, Scale, Traced};
 use crate::typeset::ImaginaryUnit;
 use crate::value::{Value, format_real};
@@ -166,6 +168,9 @@ pub struct Outcome {
     pub region: usize,
     pub statement: Option<Statement>,
     pub result: Result<Option<Value>, String>,
+    /// Where it failed: the bytes of the region's text at fault, none of them where something
+    /// is missing. `None` where nothing in particular is.
+    pub place: Option<Range<usize>>,
 }
 
 impl Worksheet {
@@ -458,7 +463,14 @@ impl Worksheet {
                 }
                 (_, Ok(Some(value))) => writeln!(report, "{written} {}", format.value(value, None)),
                 (_, Ok(None)) => writeln!(report, "{written}"),
-                (_, Err(message)) => writeln!(report, "{written}  error: {message}"),
+                (Some(_), Err(message)) => writeln!(report, "{written}  error: {message}"),
+                (None, Err(message)) => {
+                    let column = match (&self.regions[region].content, &outcome.place) {
+                        (Content::Math(text), Some(place)) => column(text, place),
+                        _ => 1,
+                    };
+                    writeln!(report, "{written}  error: {message} (column {column})")
+                }
             };
         }
         report

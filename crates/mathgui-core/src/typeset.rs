@@ -306,6 +306,7 @@ const ATOM: u8 = 10;
 
 fn tightness(expr: &Expr) -> u8 {
     match expr {
+        Expr::Placed(_, inner) => tightness(inner),
         // Nothing marks where the cases end but the parentheses around them.
         Expr::Piecewise { .. } | Expr::Range(..) => 0,
         Expr::Binary(Op::Add | Op::Sub, ..) => SUM,
@@ -335,6 +336,7 @@ fn tightness(expr: &Expr) -> u8 {
 
 fn push_expr(out: &mut Vec<Node>, expr: &Expr, imaginary: ImaginaryUnit) {
     match expr {
+        Expr::Placed(_, inner) => push_expr(out, inner, imaginary),
         Expr::Number(value) => push_number(out, &shown_number(*value)),
         Expr::Imaginary(value) => {
             push_number(out, &shown_number(*value));

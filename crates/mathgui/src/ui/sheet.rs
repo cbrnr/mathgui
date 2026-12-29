@@ -59,7 +59,7 @@ use mathgui_core::print::tidy;
 use mathgui_core::rows::{Caret, Node, Row};
 use mathgui_core::typeset::ImaginaryUnit;
 use mathgui_core::worksheet::{Content, Outcome, Picture, Region, Worksheet};
-use mathgui_core::{markdown, typeset};
+use mathgui_core::{markdown, marks, typeset};
 use mathgui_layout::{
     Fonts, Formula, Graphic, Ink, Item, Text, layout, layout_plot, layout_text, layout_unit,
     layout_with_insets,
@@ -166,6 +166,8 @@ struct Laid {
     /// What it shows after its text.
     shown: Shown,
     typeset: Typeset,
+    /// Where a formula that fails is marked (see [`Formula::below`]).
+    fault: Option<(f32, f32, f32)>,
 }
 
 pub struct Sheet {
@@ -939,6 +941,25 @@ impl Sheet {
         }
     }
 
+    /// The bytes at fault in the text of formula `index`, if it fails as it is.
+    fn fault(&self, index: usize) -> Option<Range<usize>> {
+        let outcome = self.outcome(index)?;
+        outcome.result.as_ref().err()?;
+        let whole = || 0..text(&self.state.worksheet.regions[index]).len();
+        Some(outcome.place.clone().unwrap_or_else(whole))
+    }
+
+    /// Where to mark what is at fault in formula `index`, if it fails: `rows` is it as it is
+    /// drawn, laid out as `typeset`.
+    fn fault_in(&self, index: usize, rows: &Row, typeset: &Typeset) -> Option<(f32, f32, f32)> {
+        let place = self.fault(index)?;
+        let Typeset::Math { formula, .. } = typeset else {
+            return None;
+        };
+        let text = text(&self.state.worksheet.regions[index]);
+        formula.below(&marks::mark(rows, text, &place)?)
+    }
+
     /// How the result of region `index` is written.
     fn format_of(&self, index: usize) -> ResultFormat {
         let worksheet = &self.state.worksheet;
@@ -1370,7 +1391,8 @@ impl Sheet {
     }
 
     /// The colors a formula showing `shown` is drawn in: its results dimmed until they are
-    /// those of the worksheet as it is, all of it red with an error.
+    /// those of the worksheet as it is, all of it red with an error. So are a plot's and those
+    /// in a PDF; on the page, only the part at fault is marked ([`paint_fault`]).
     fn inks(&self, shown: &Shown, colors: &Colors) -> Inks {
         let error = matches!(shown, Shown::Error(_));
         let ink = if error { colors.error } else { colors.ink };
@@ -1435,13 +1457,19 @@ impl Sheet {
             return laid.clone();
         }
         let shown = self.shown(index);
+        let typeset = self.typeset(index, &shown);
+        let fault = match content {
+            Content::Math(text) => self.fault_in(index, &self.rows_for(id, text), &typeset),
+            _ => None,
+        };
         let laid = Rc::new(Laid {
             content: content.clone(),
             index,
             results,
             format: self.format_of(index),
             look: self.look(),
-            typeset: self.typeset(index, &shown),
+            typeset,
+            fault,
             shown,
         });
         self.laid.insert(id, laid.clone());
@@ -1515,7 +1543,12 @@ impl Sheet {
         }
         // Glyphs may reach a little past the region.
         if ui.is_rect_visible(outer.expand(FONT_SIZE * zoom)) {
-            laid.paint(ui.painter(), at, zoom, &self.inks(shown, colors));
+            let inks = self.inks(&Shown::Nothing, colors);
+            laid.paint(ui.painter(), at, zoom, &inks);
+            if let Some((from, to, bottom)) = kept.fault {
+                let from = at + vec2(from, laid.baseline() + bottom) * zoom;
+                paint_fault(ui.painter(), from, to * zoom + at.x, zoom, colors.error);
+            }
         }
         if let Shown::Error(message) = shown {
             error_tooltip(&body.union(handle.clone()), outer, message);
@@ -1582,10 +1615,13 @@ impl Sheet {
         };
         let at = self.on_screen(pos2(region.x, region.y)) - vec2(0.0, baseline(ui, &font));
         let shown = self.shown(index);
-        let ink = match shown {
-            Shown::Error(_) => colors.error,
-            _ => colors.ink,
-        };
+        let fault = self.fault(index).filter(|_| math);
+        let fault = fault.and_then(|place| marks::solid(&edited, &place));
+        let fault = fault.map(|bytes| {
+            let chars = |byte: usize| CCursor::new(edited[..byte].chars().count());
+            (chars(bytes.start), chars(bytes.end))
+        });
+        let ink = colors.ink;
         let galley = ui
             .painter()
             .layout_no_wrap(edited.clone(), font.clone(), ink);
@@ -1612,7 +1648,7 @@ impl Sheet {
         // Never wrapped: a region is as wide as its longest line. Its width here is that of
         // the text before this frame's typing, at which egui would wrap the line for a frame.
         // A formula's units in their own color, as typeset.
-        let unit_ink = math.then(|| self.inks(&shown, colors).unit);
+        let unit_ink = math.then(|| self.inks(&Shown::Nothing, colors).unit);
         let mut unwrapped = |ui: &Ui, text: &dyn egui::TextBuffer, _wrap_width: f32| {
             let text = text.as_str();
             match unit_ink.filter(|&unit| unit != ink) {
@@ -1650,6 +1686,15 @@ impl Sheet {
             .layout(egui::Layout::left_to_right(egui::Align::Min));
         let output = ui.scope_builder(place, |ui| editor.show(ui)).inner;
         let response = &output.response.response;
+        // Once it is typed on, the place is no longer that of the text.
+        if let Some((from, to)) = fault.filter(|_| !response.changed()) {
+            let [from, to] = [from, to].map(|c| output.galley.pos_from_cursor(c));
+            let at = output.galley_pos.to_vec2();
+            // Not as far down as the line reaches, but below its descenders.
+            let down = vec2(0.0, -1.0) * zoom;
+            let start = from.left_bottom() + at + down;
+            paint_fault(ui.painter(), start, to.left() + at.x, zoom, colors.error);
+        }
         // In a formula, a double-click selects the operand under the pointer and a
         // triple-click all of it, in place of egui's word and line.
         if math {
@@ -1954,8 +1999,13 @@ impl Sheet {
             Stroke::new(1.0, colors.active),
             StrokeKind::Inside,
         );
-        let inks = self.inks(&shown, colors);
+        let fault = self.fault_in(index, editor.root(), &laid);
+        let inks = self.inks(&Shown::Nothing, colors);
         self.formula_edited(ui, id, &body, at, &laid, &inks, colors.active);
+        if let Some((from, to, bottom)) = fault {
+            let from = at + vec2(from, laid.baseline() + bottom) * zoom;
+            paint_fault(ui.painter(), from, to * zoom + at.x, zoom, colors.error);
+        }
         if let Shown::Error(message) = &shown {
             self.message = Some((outer, message.clone()));
         }
@@ -2798,6 +2848,29 @@ fn baseline(ui: &Ui, font: &FontId) -> f32 {
 /// `at` on the grid.
 fn snap(at: Pos2) -> Pos2 {
     pos2((at.x / GRID).round() * GRID, (at.y / GRID).round() * GRID)
+}
+
+/// Marks what is at fault in a formula with a wavy line under it, from just below `start` to
+/// `end` across.
+fn paint_fault(painter: &egui::Painter, start: Pos2, end: f32, zoom: f32, color: Color32) {
+    /// Half a wave, and how far it goes up and down from its middle.
+    const HALF: f32 = 2.5;
+    const HEIGHT: f32 = 1.1;
+    /// The least a mark is long: a narrow character's would be a dot.
+    const LEAST: f32 = 4.0 * HALF;
+    let short = (LEAST * zoom - (end - start.x)).max(0.0);
+    let (from, to) = (start.x - short / 2.0, end + short / 2.0);
+    let middle = start.y + 2.5 * zoom;
+    let steps = (to - from) / (HALF * zoom / 4.0);
+    let points = (0..=steps.round() as usize)
+        .map(|i| {
+            let x = (i as f32 / steps.round() * (to - from)).min(to - from);
+            let wave = (x / (HALF * zoom) * std::f32::consts::PI).sin();
+            pos2(from + x, middle - wave * HEIGHT * zoom)
+        })
+        .collect();
+    let stroke = Stroke::new((1.1 * zoom).max(1.0), color);
+    painter.add(egui::Shape::line(points, stroke));
 }
 
 /// The tooltip that says what is wrong with the region around `outer`, while `response` is

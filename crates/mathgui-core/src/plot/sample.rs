@@ -10,7 +10,7 @@ use super::axis::{Name, Scale};
 use super::{Axis, Line, Plot};
 use crate::ast::{Expr, Graph, Point, Shape, Unit};
 use crate::builtins::unit_text;
-use crate::eval::{EvalError, Scope, Shared, real};
+use crate::eval::{EvalError, Reason, Scope, Shared, real};
 use crate::parse::{parse_expr, parse_graph, parse_unit};
 use crate::units::{self, Dim};
 use crate::value::{Scalar, Value, format};
@@ -375,7 +375,7 @@ fn quantity(number: f64, dim: Dim) -> Scalar {
 const NOT_ABOVE_0: &str = "a logarithmic axis has only numbers above 0";
 
 fn other(message: impl Into<String>) -> EvalError {
-    EvalError::Other(message.into())
+    Reason::Other(message.into()).into()
 }
 
 /// The number a curve needs for each value of `name`.
@@ -488,7 +488,12 @@ impl<'a> Values<'a> {
     ) -> Result<Option<[f64; 2]>, EvalError> {
         let point = match point {
             Ok(point) => point,
-            Err(error @ EvalError::Other(_)) => {
+            Err(
+                error @ EvalError {
+                    reason: Reason::Other(_),
+                    ..
+                },
+            ) => {
                 self.error.get_or_insert(error);
                 return Ok(None);
             }

@@ -14,6 +14,7 @@ use crate::units;
 impl Display for Expr {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         match self {
+            Expr::Placed(_, inner) => inner.fmt(f),
             Expr::Number(value) => f.write_str(&number(*value)),
             Expr::Imaginary(value) => write!(f, "{}i", number(*value)),
             Expr::Name(name) => f.write_str(name),
@@ -434,6 +435,7 @@ const ATOM: u8 = 10;
 
 fn tightness(expr: &Expr) -> u8 {
     match expr {
+        Expr::Placed(_, inner) => tightness(inner),
         Expr::Range(..) => 0,
         Expr::Binary(Op::Add | Op::Sub, ..) => SUM,
         Expr::Binary(Op::Mul | Op::Div | Op::EachMul | Op::EachDiv, ..) => PRODUCT,

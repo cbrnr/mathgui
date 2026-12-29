@@ -1170,7 +1170,7 @@ fn an_unfinished_formula_keeps_its_structure() {
     calculate(&mut harness);
     assert_eq!(
         harness.state().sheet().shown(0),
-        Shown::Error("a placeholder is empty (column 7)".into())
+        Shown::Error("a placeholder is empty".into())
     );
     // Clicked again, it is the fraction it was, the caret where the click is.
     let rect = harness.state().sheet().region_rect(0).expect("drawn");
@@ -1406,6 +1406,92 @@ fn an_error_shows_over_the_regions_around_the_formula_edited() {
         let rect = message(&harness);
         let edited = harness.state().sheet().region_rect(0).expect("drawn");
         assert!(rect.bottom() <= edited.top(), "{rect} {edited}");
+    }
+}
+
+#[test]
+fn only_the_part_at_fault_is_marked() {
+    // Where the wavy line is, the only thing drawn in the errors' color.
+    let red = |color: egui::Color32| color.r() > 150 && color.g() < 80;
+    let mark = |harness: &Harness<'_, App>| {
+        let mut marks = shapes(harness).into_iter().filter_map(|shape| match shape {
+            egui::Shape::Path(path) => match path.stroke.color {
+                egui::epaint::ColorMode::Solid(color) if red(color) => {
+                    Some(shape.visual_bounding_rect())
+                }
+                _ => None,
+            },
+            _ => None,
+        });
+        let mark = marks.next();
+        assert_eq!(marks.next(), None);
+        mark
+    };
+    for mode in [FormulaMode::Graphical, FormulaMode::Text] {
+        let mut harness = window_in(mode);
+        harness.ctx.set_theme(egui::Theme::Light);
+        type_formulas(&mut harness, &["x := 1000000 + q", "y := 2"]);
+        press(&mut harness, Key::Escape);
+        calculate(&mut harness);
+        harness.run_steps(3);
+        // Below the `q` at the end, typeset and edited alike.
+        for edited in [false, true] {
+            let region = harness.state().sheet().region_rect(0).expect("drawn");
+            if edited {
+                click(&mut harness, region.center());
+                calculate(&mut harness);
+                harness.run_steps(3);
+            }
+            let region = harness.state().sheet().region_rect(0).expect("drawn");
+            let mark = mark(&harness).expect("a mark");
+            assert!(mark.width() < 20.0, "{mode:?} {edited}: {mark}");
+            assert!(
+                (mark.right() - region.right()).abs() < 6.0,
+                "{mark} {region}"
+            );
+            assert!(
+                (mark.top() - region.bottom()).abs() < 6.0,
+                "{mark} {region}"
+            );
+        }
+        // Once it is replaced by a number, nothing is.
+        press(&mut harness, Key::End);
+        press(&mut harness, Key::Backspace);
+        type_text(&mut harness, "7");
+        press(&mut harness, Key::Escape);
+        calculate(&mut harness);
+        harness.run_steps(3);
+        assert_eq!(mark(&harness), None);
+    }
+    let Some(dir) = std::env::var_os("MATHGUI_SCREENSHOTS") else {
+        return;
+    };
+    for (name, mode, theme) in [
+        ("light", FormulaMode::Graphical, egui::Theme::Light),
+        ("dark", FormulaMode::Text, egui::Theme::Dark),
+    ] {
+        let mut harness = window_in(mode);
+        harness.ctx.set_theme(theme);
+        type_formulas(
+            &mut harness,
+            &[
+                "F := m_1*9.81 m/s^2",
+                "x := 1 m + 5 m + 3 s",
+                "y := 2 + 1/0",
+                "v := [1; 2]",
+                "v[5] + 3 =",
+                "z := 2 +",
+                "5 m = kg",
+                "f(3) + sqrt(q)/2 =",
+            ],
+        );
+        calculate(&mut harness);
+        harness.run_steps(3);
+        let picture = harness.render().expect("a picture");
+        let dir = std::path::PathBuf::from(&dir);
+        picture
+            .save(dir.join(format!("faults-{name}.png")))
+            .expect("written");
     }
 }
 

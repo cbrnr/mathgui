@@ -15,6 +15,7 @@
 use mathgui_core::commands::{
     ANGLE, ARROW, EACH_OVER, EACH_TIMES, ELEMENT_OF, INTEGRAL, RANGE, TRANSPOSE,
 };
+use mathgui_core::marks::Mark;
 use mathgui_core::rows::{CONDITION_WORDS, Caret, LOOP_WORDS, Node, Row, Step};
 use mathgui_core::units::unit_roles_in;
 
@@ -112,6 +113,15 @@ pub struct RowBox {
     pub rect: Rect,
 }
 
+/// Where a node of a row was laid out: the row's path, the node's index in it, and how far down
+/// it reaches.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NodeEnd {
+    pub path: Vec<Step>,
+    pub node: usize,
+    pub bottom: f32,
+}
+
 /// A laid out formula: its extent around the baseline, what to draw, the caret's places,
 /// and where each row went.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -124,6 +134,8 @@ pub struct Formula {
     pub items: Vec<Item>,
     pub carets: Vec<CaretStop>,
     pub rows: Vec<RowBox>,
+    /// How far down each node of those rows reaches.
+    pub nodes: Vec<NodeEnd>,
     /// The items of what [`layout_with_insets`] set into the formula, which is no part of
     /// its tree; empty without one.
     pub insets: Vec<std::ops::Range<usize>>,
@@ -151,6 +163,28 @@ impl Formula {
     /// The extent of the row at `path`.
     pub fn row_box(&self, path: &[Step]) -> Option<Rect> {
         self.rows.iter().find(|r| r.path == path).map(|r| r.rect)
+    }
+
+    /// Where a line below what `mark` names goes: from where to where across, and how far down
+    /// that reaches.
+    pub fn below(&self, mark: &Mark) -> Option<(f32, f32, f32)> {
+        if mark.nodes.is_empty() {
+            let row = self.row_box(&mark.path)?;
+            return Some((row.left, row.right, row.bottom));
+        }
+        let x = |offset| {
+            let caret = Caret {
+                path: mark.path.clone(),
+                offset,
+            };
+            Some(self.stop(&caret)?.x)
+        };
+        let marked = self
+            .nodes
+            .iter()
+            .filter(|n| n.path == mark.path && mark.nodes.contains(&n.node));
+        let bottom = marked.map(|n| n.bottom).reduce(f32::max)?;
+        Some((x(mark.nodes.start)?, x(mark.nodes.end)?, bottom))
     }
 
     /// Where the caret goes from `caret` with the up arrow (`up`) or the down arrow, in the
@@ -247,6 +281,11 @@ impl Formula {
             rect: row.rect.shifted(dx, dy),
             ..row
         }));
+        self.nodes
+            .extend(other.nodes.into_iter().map(|node| NodeEnd {
+                bottom: node.bottom + dy,
+                ..node
+            }));
     }
 }
 
@@ -454,6 +493,7 @@ impl Layout<'_, '_> {
                 width,
                 ascent: strut_ascent,
                 descent: strut_descent,
+                nodes: Vec::new(),
                 items: vec![Item::Placeholder(rect)],
                 carets: vec![stop(0, pad, path)],
                 rows: vec![RowBox {
@@ -580,6 +620,7 @@ impl Layout<'_, '_> {
                             Some(Formula {
                                 carets: Vec::new(),
                                 rows: Vec::new(),
+                                nodes: Vec::new(),
                                 ..order
                             })
                         }
@@ -607,6 +648,11 @@ impl Layout<'_, '_> {
             laid.ascent = laid.ascent.max(part.ascent);
             laid.descent = laid.descent.max(part.descent);
             let width = part.width;
+            laid.nodes.push(NodeEnd {
+                path: path.clone(),
+                node: index,
+                bottom: part.descent,
+            });
             let start = laid.items.len();
             laid.place(part, at, 0.0);
             // A unit's row is all unit: the node it is in says so already.
@@ -673,6 +719,7 @@ impl Layout<'_, '_> {
             }],
             carets: Vec::new(),
             rows: Vec::new(),
+            nodes: Vec::new(),
         }
     }
 
@@ -838,6 +885,7 @@ impl Layout<'_, '_> {
             })],
             carets: Vec::new(),
             rows: Vec::new(),
+            nodes: Vec::new(),
         };
         let (num_x, den_x) = ((width - num.width) / 2.0, (width - den.width) / 2.0);
         laid.place(num, num_x, -up);
@@ -873,6 +921,7 @@ impl Layout<'_, '_> {
             }],
             carets: Vec::new(),
             rows: Vec::new(),
+            nodes: Vec::new(),
         };
         laid.place(body, surd + 0.05 * size, 0.0);
         laid
@@ -1028,6 +1077,7 @@ impl Layout<'_, '_> {
                 ],
                 carets: Vec::new(),
                 rows: Vec::new(),
+                nodes: Vec::new(),
             };
             laid.place(body, open.advance, 0.0);
             return laid;
@@ -1071,6 +1121,7 @@ impl Layout<'_, '_> {
             ],
             carets: Vec::new(),
             rows: Vec::new(),
+            nodes: Vec::new(),
         };
         laid.place(body, width, 0.0);
         laid

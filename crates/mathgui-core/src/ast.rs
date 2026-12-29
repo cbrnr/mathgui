@@ -2,6 +2,8 @@
 //! and graphical mode both read formulas into these; parentheses are not kept, as the tree
 //! already says what belongs together.
 
+use std::ops::Range;
+
 /// A binary operator.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Op {
@@ -65,6 +67,10 @@ pub enum Expr {
         cases: Vec<Case>,
         otherwise: Option<Box<Expr>>,
     },
+    /// An expression with its place in the text it was read from: the bytes to mark where it
+    /// fails, the sign of a sum or difference, the name of a call, all of any other. Only
+    /// [`crate::parse::parse_placed`] gives these, for the evaluator to say where an error is.
+    Placed(Range<usize>, Box<Expr>),
 }
 
 /// What joins the terms of a sum or the factors of a product, drawn as a big sign.
@@ -197,6 +203,21 @@ pub enum Condition {
 }
 
 impl Condition {
+    /// Hands `take` each value compared, in the order of the text.
+    fn each_inner(&mut self, take: &mut impl FnMut(&mut Expr)) {
+        match self {
+            Condition::Compare(first, rest) => {
+                take(first);
+                rest.iter_mut().for_each(|(_, value)| take(value));
+            }
+            Condition::Not(inner) => inner.each_inner(take),
+            Condition::And(left, right) | Condition::Or(left, right) => {
+                left.each_inner(take);
+                right.each_inner(take);
+            }
+        }
+    }
+
     /// Hands `take` every name in it, as [`Expr::names`] does.
     pub fn names(&self, take: &mut impl FnMut(&str)) {
         match self {
@@ -246,7 +267,9 @@ impl Expr {
         match self {
             Expr::Number(_) | Expr::Imaginary(_) => {}
             Expr::Name(name) => take(name),
-            Expr::Neg(inner) | Expr::Quantity(inner, _) => inner.names(take),
+            Expr::Neg(inner) | Expr::Quantity(inner, _) | Expr::Placed(_, inner) => {
+                inner.names(take);
+            }
             Expr::Binary(_, left, right) => {
                 left.names(take);
                 right.names(take);
@@ -299,6 +322,77 @@ impl Expr {
                 }
             }
         }
+    }
+
+    /// Hands `take` each expression right inside this one, in the order of the text.
+    fn each_inner(&mut self, take: &mut impl FnMut(&mut Expr)) {
+        match self {
+            Expr::Number(_) | Expr::Imaginary(_) | Expr::Name(_) => {}
+            Expr::Neg(inner)
+            | Expr::Quantity(inner, _)
+            | Expr::Derivative(inner, _)
+            | Expr::Placed(_, inner) => take(inner),
+            Expr::Binary(_, left, right) => {
+                take(left);
+                take(right);
+            }
+            Expr::Call(_, args) | Expr::CallEach(_, args) => args.iter_mut().for_each(take),
+            Expr::Matrix(rows) => rows.iter_mut().flatten().for_each(take),
+            Expr::Loops(element, loops) => {
+                take(element);
+                loops.iter_mut().for_each(|each| take(&mut each.values));
+            }
+            Expr::Big(_, term, each) => {
+                take(term);
+                take(&mut each.values);
+            }
+            Expr::Over(_, of, span) => {
+                take(of);
+                take(&mut span.from);
+                take(&mut span.to);
+            }
+            Expr::Range(from, to, step) => {
+                take(from);
+                take(to);
+                if let Some(step) = step {
+                    take(step);
+                }
+            }
+            Expr::Index(value, indexes) => {
+                take(value);
+                for index in indexes {
+                    if let Index::At(index) = index {
+                        take(index);
+                    }
+                }
+            }
+            Expr::Piecewise { cases, otherwise } => {
+                for case in cases {
+                    take(&mut case.value);
+                    case.condition.each_inner(take);
+                }
+                if let Some(value) = otherwise {
+                    take(value);
+                }
+            }
+        }
+    }
+
+    /// Takes the places ([`Expr::Placed`]) out of the expression and puts them into `places`,
+    /// each before those inside it: expressions that are equal have as many, in the same order.
+    pub(crate) fn take_places(&mut self, places: &mut Vec<Range<usize>>) {
+        while let Expr::Placed(place, inner) = self {
+            places.push(place.clone());
+            let inner = std::mem::replace(&mut **inner, Expr::Number(0.0));
+            *self = inner;
+        }
+        self.each_inner(&mut |inner| inner.take_places(places));
+    }
+
+    /// The expression without its places.
+    pub(crate) fn without_places(mut self) -> Expr {
+        self.take_places(&mut Vec::new());
+        self
     }
 
     pub fn name(name: &str) -> Expr {
@@ -375,6 +469,25 @@ pub enum Point {
     Pair(Expr, Expr),
 }
 
+impl Shape {
+    /// The shape without the places in its expressions.
+    pub(crate) fn without_places(self) -> Shape {
+        match self {
+            Shape::Value(value) => Shape::Value(value.without_places()),
+            Shape::Pair(x, y) => Shape::Pair(x.without_places(), y.without_places()),
+            Shape::Arrows(points) => Shape::Arrows(
+                points
+                    .into_iter()
+                    .map(|point| match point {
+                        Point::At(value) => Point::At(value.without_places()),
+                        Point::Pair(x, y) => Point::Pair(x.without_places(), y.without_places()),
+                    })
+                    .collect(),
+            ),
+        }
+    }
+}
+
 impl Graph {
     /// Hands `take` every name in it, as [`Expr::names`] does.
     pub fn names(&self, take: &mut impl FnMut(&str)) {
@@ -445,6 +558,14 @@ pub enum Statement {
 }
 
 impl Statement {
+    /// Takes the places out of its expression, as [`Expr::take_places`] does.
+    pub(crate) fn take_places(&mut self, places: &mut Vec<Range<usize>>) {
+        match self {
+            Statement::Define { body, .. } => body.take_places(places),
+            Statement::Evaluate(expr, _) | Statement::Expr(expr) => expr.take_places(places),
+        }
+    }
+
     /// The expression it defines something as, or shows.
     pub fn expr(&self) -> &Expr {
         match self {

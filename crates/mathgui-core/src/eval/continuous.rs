@@ -3,7 +3,7 @@
 
 use num_complex::Complex64;
 
-use super::{Context, EvalError, ROUNDING, Scope, other};
+use super::{Context, EvalError, ROUNDING, Reason, Scope, other};
 use crate::ast::{Expr, Over, Span, Variable};
 use crate::builtins::{self, unit_text};
 use crate::numerics;
@@ -183,7 +183,7 @@ impl Scope {
                 |x| {
                     let value = f(x)?;
                     shared.takes(value)?;
-                    Ok(value.number)
+                    Ok::<_, EvalError>(value.number)
                 },
                 x,
                 by.order,
@@ -211,7 +211,10 @@ fn integral(f: Sampled, from: f64, to: f64, dim: Dim) -> Result<Scalar, EvalErro
     if from == to {
         // For its unit, if it has a value there.
         match f(from) {
-            Err(EvalError::Other(_)) => {}
+            Err(EvalError {
+                reason: Reason::Other(_),
+                ..
+            }) => {}
             value => shared.takes(value?)?,
         }
     }
@@ -219,7 +222,7 @@ fn integral(f: Sampled, from: f64, to: f64, dim: Dim) -> Result<Scalar, EvalErro
         |x| {
             let value = f(x)?;
             shared.takes(value)?;
-            Ok(value.number)
+            Ok::<_, EvalError>(value.number)
         },
         from,
         to,
@@ -248,7 +251,12 @@ fn root(f: Sampled, name: &str, from: f64, to: f64, dim: Dim) -> Result<Scalar, 
             let value = match f(x) {
                 Ok(value) => value,
                 // It may have no value here and there: `ln(x)` at 0.
-                Err(error @ EvalError::Other(_)) => {
+                Err(
+                    error @ EvalError {
+                        reason: Reason::Other(_),
+                        ..
+                    },
+                ) => {
                     failed.get_or_insert(error);
                     return Ok(None);
                 }

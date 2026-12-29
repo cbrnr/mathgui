@@ -7,6 +7,7 @@ mod evaluator;
 mod headers;
 mod history;
 mod markdown;
+mod marks;
 mod matrices;
 mod mcdx;
 mod numerics;

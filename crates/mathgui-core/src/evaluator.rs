@@ -11,8 +11,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::ast::Statement;
-use crate::eval::{Definition, EvalError, Scope};
-use crate::parse::{parse, parse_expr, parse_graph};
+use crate::eval::{Definition, EvalError, Reason, Scope};
+use crate::parse::{ParseError, Placed, parse_expr, parse_graph, parse_placed};
 use crate::plot::{Plot, Traced};
 use crate::value::Value;
 use crate::worksheet::{Content, Outcome, Results, Worksheet};
@@ -95,26 +95,30 @@ impl Evaluator {
         used: &mut HashMap<Key, Known>,
     ) -> Option<Results> {
         let order = worksheet.order();
-        // Of the formulas that aren't empty, the statement, or why there is none.
-        let parsed: Vec<Option<Result<Statement, String>>> = order
+        // Of the formulas that aren't empty, the statement, with its places and without, or why
+        // there is none.
+        let parsed: Vec<Option<Result<(Placed, Statement), ParseError>>> = order
             .iter()
             .map(|&region| match &worksheet.regions[region].content {
                 Content::Math(text) if !text.trim().is_empty() => {
-                    Some(parse(text).map_err(|error| error.located(text)))
+                    Some(parse_placed(text).map(|placed| {
+                        let (statement, _) = placed.clone().split();
+                        (placed, statement)
+                    }))
                 }
                 _ => None,
             })
             .collect();
         let defined_after = |at: usize, name: &str| {
             parsed[at + 1..].iter().any(|statement| {
-                matches!(statement, Some(Ok(Statement::Define { name: n, .. })) if n == name)
+                matches!(statement, Some(Ok((_, Statement::Define { name: n, .. }))) if n == name)
             })
         };
-        let explain = |at: usize, error: EvalError| match error {
-            EvalError::Undefined(name) if defined_after(at, &name) => {
+        let explain = |at: usize, error: EvalError| match error.reason {
+            Reason::Undefined(name) if defined_after(at, &name) => {
                 format!("{name} is defined only further down")
             }
-            error => error.to_string(),
+            reason => reason.to_string(),
         };
         let mut so_far = Numbered {
             scope: Scope::until(canceled.clone()),
@@ -129,19 +133,21 @@ impl Evaluator {
                 let traced = self.plot(plot, &so_far, used, |error| explain(at, error));
                 results.plots.push((region, traced));
             }
-            let (statement, result) = match statement {
+            let (statement, result, place) = match statement {
                 None => continue,
-                Some(Ok(statement)) => (
-                    Some(statement.clone()),
-                    self.statement(statement, &mut so_far, used)
-                        .map_err(|error| explain(at, error)),
-                ),
-                Some(Err(message)) => (None, Err(message.clone())),
+                Some(Ok((placed, statement))) => {
+                    let result = self.statement(placed, statement, &mut so_far, used);
+                    let place = result.as_ref().err().and_then(|error| error.place.clone());
+                    let result = result.map_err(|error| explain(at, error));
+                    (Some(statement.clone()), result, place)
+                }
+                Some(Err(error)) => (None, Err(error.to_string()), Some(error.span.clone())),
             };
             results.outcomes.push(Outcome {
                 region,
                 statement,
                 result,
+                place,
             });
         }
         // The last region may have been canceled.
@@ -156,8 +162,10 @@ impl Evaluator {
         used.get(key)
     }
 
+    /// What `statement` gives; `placed` is the same with its places.
     fn statement(
         &mut self,
+        placed: &Placed,
         statement: &Statement,
         so_far: &mut Numbered,
         used: &mut HashMap<Key, Known>,
@@ -177,7 +185,9 @@ impl Evaluator {
             return Ok(value.clone());
         }
         self.computed += 1;
-        let value = so_far.scope.run(statement);
+        let value = so_far
+            .scope
+            .run_placed(&placed.statement, placed.shown.as_ref());
         let made = defines
             .and_then(|name| so_far.scope.definition(name))
             .cloned();
