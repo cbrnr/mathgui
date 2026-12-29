@@ -10,13 +10,16 @@
 
 use std::collections::BTreeSet;
 
-use eframe::egui::{self, Align2, Color32, CornerRadius, Rect, Sense, Ui, Vec2, pos2, vec2};
+use eframe::egui::{
+    self, Align2, Color32, CornerRadius, Rect, RichText, Sense, Ui, Vec2, pos2, vec2,
+};
 use mathgui_core::commands::{ANGLE, EACH_TIMES, INTEGRAL, RANGE, TRANSPOSE, letter_name};
 use mathgui_core::reference::CONSTANTS;
 use mathgui_core::rows::{Node, Row};
 use mathgui_core::typeset::DEFINE;
 use mathgui_layout::{Formula, Item, MathFont, layout};
 
+use crate::ui::hint;
 use crate::ui::sheet::paint_items;
 
 /// What has the keyboard, for the palette to put its symbols into.
@@ -45,15 +48,16 @@ pub struct Insert<'a> {
     pub structure: bool,
 }
 
-/// A button: its label and the label's size in points, what it puts in, and its name,
-/// which its tooltip shows.
+/// A button: its label and the label's size in points, what it puts in, and what its tooltip
+/// shows, for every button alike: its name, and what to type for it.
 struct Entry {
     label: Row,
     size: f32,
     insert: Insert<'static>,
-    name: Option<&'static str>,
-    /// What its tooltip shows in place of the name.
-    tip: Option<String>,
+    name: String,
+    /// The value of a constant, after its name.
+    value: &'static str,
+    typed: String,
 }
 
 impl Entry {
@@ -67,13 +71,14 @@ impl Entry {
     }
 }
 
-/// A structure's or an operator's button.
+/// A structure's or an operator's button; `typed` types it in both modes.
 fn entry(
     nodes: Vec<Node>,
     keys: &'static str,
     text: &'static str,
     back: usize,
-    name: &'static str,
+    name: &str,
+    typed: &str,
 ) -> Entry {
     Entry {
         // A fraction smaller, to leave room around it.
@@ -89,8 +94,9 @@ fn entry(
             back,
             structure: true,
         },
-        name: Some(name),
-        tip: None,
+        name: name.to_owned(),
+        value: "",
+        typed: typed.to_owned(),
     }
 }
 
@@ -101,13 +107,14 @@ fn structures() -> Vec<Entry> {
         den: Row::chars("b"),
     };
     vec![
-        entry(vec![fraction], "/", "/", 0, "Fraction"),
+        entry(vec![fraction], "/", "/", 0, "Fraction", "/"),
         entry(
             vec![Node::Char('x'), Node::Sup(Row::chars("n"))],
             "^",
             "^",
             0,
             "Power",
+            "^",
         ),
         entry(
             vec![Node::Char('x'), Node::Sub(Row::chars("1"))],
@@ -115,22 +122,32 @@ fn structures() -> Vec<Entry> {
             "_",
             0,
             "Subscript",
+            "_",
         ),
-        entry(vec![Node::Sqrt(x())], "√", "sqrt()", 1, "Square Root"),
-        entry(vec![Node::Paren(x())], "(", "()", 1, "Parentheses"),
+        entry(
+            vec![Node::Sqrt(x())],
+            "√",
+            "sqrt()",
+            1,
+            "Square Root",
+            "sqrt(",
+        ),
+        entry(vec![Node::Paren(x())], "(", "()", 1, "Parentheses", "("),
         entry(
             Row::chars("{").nodes,
             "{",
             "{ if ; otherwise}",
             16,
             "Piecewise Definition",
+            "{0 if x < 0; x otherwise}",
         ),
         entry(
             vec![Node::Matrix(vec![vec![x()]])],
             "[",
             "[]",
             1,
-            "Vector or Matrix (, across, ; down), or Index",
+            "Vector, Matrix, or Index",
+            "[1, 2; 3, 4]",
         ),
         entry(
             vec![Node::Char('A'), Node::Char(TRANSPOSE)],
@@ -138,27 +155,31 @@ fn structures() -> Vec<Entry> {
             "transpose()",
             1,
             "Transpose",
+            "transpose(A)",
         ),
         entry(
             Row::chars("∑").nodes,
             "∑",
             "sum( for k in 1..)",
             14,
-            "Sum (sum(k^2 for k in 1..n))",
+            "Sum",
+            "sum(k^2 for k in 1..n)",
         ),
         entry(
             Row::chars("∏").nodes,
             "∏",
             "product( for k in 1..)",
             14,
-            "Product (product(k for k in 1..n))",
+            "Product",
+            "product(k for k in 1..n)",
         ),
         entry(
             vec![Node::Char(INTEGRAL)],
             "∫",
             "integral( for x in 0..1)",
             15,
-            "Integral (integral(x^2 for x in 0..1))",
+            "Integral",
+            "integral(x^2 for x in 0..1)",
         ),
         entry(
             vec![Node::Frac {
@@ -168,41 +189,52 @@ fn structures() -> Vec<Entry> {
             "∂",
             "derivative(, x)",
             4,
-            "Derivative (derivative(f(x), x))",
+            "Derivative",
+            "derivative(f(x), x)",
         ),
         entry(
             Row::chars("for").nodes,
             " for ",
             " for ",
             0,
-            "Element for Each Value ([t^2 for t in 0..10])",
+            "Element for Each Value",
+            "[t^2 for t in 0..10]",
         ),
         entry(
             vec![Node::Char(RANGE)],
             "..",
             "..",
             0,
-            "Range (1..n, 0..1 step 0.1), or All of a Row or Column (A[1, ..])",
+            "Range",
+            "0..1 step 0.1",
         ),
     ]
 }
 
 fn operators() -> Vec<Entry> {
     vec![
-        entry(vec![Node::Char(DEFINE)], ":", " := ", 0, "Define"),
-        entry(vec![Node::Char('=')], "=", " =", 0, "Evaluate"),
-        entry(vec![Node::Char('*')], "*", "*", 0, "Multiply"),
+        entry(vec![Node::Char(DEFINE)], ":", " := ", 0, "Define", ":="),
+        entry(vec![Node::Char('=')], "=", " =", 0, "Evaluate", "="),
+        entry(vec![Node::Char('*')], "*", "*", 0, "Multiply", "*"),
         entry(
             vec![Node::Char(EACH_TIMES)],
             "⊙",
             " .* ",
             0,
-            "Multiply Each Element (.*)",
+            "Multiply Each Element",
+            ".*",
         ),
-        entry(vec![Node::Char(ANGLE)], "∠", "∠", 0, "Angle (Polar Form)"),
-        entry(Row::chars("≠").nodes, "≠", " != ", 0, "Not Equal (!=)"),
-        entry(Row::chars("≤").nodes, "≤", " <= ", 0, "At Most (<=)"),
-        entry(Row::chars("≥").nodes, "≥", " >= ", 0, "At Least (>=)"),
+        entry(
+            vec![Node::Char(ANGLE)],
+            "∠",
+            "∠",
+            0,
+            "Angle of a Complex Number",
+            "@",
+        ),
+        entry(Row::chars("≠").nodes, "≠", " != ", 0, "Not Equal", "!="),
+        entry(Row::chars("≤").nodes, "≤", " <= ", 0, "At Most", "<="),
+        entry(Row::chars("≥").nodes, "≥", " >= ", 0, "At Least", ">="),
     ]
 }
 
@@ -214,17 +246,29 @@ const GREEK: &[&str] = &[
 fn greek() -> Vec<Entry> {
     GREEK
         .iter()
-        .map(|&letter| Entry {
-            label: Row::chars(letter),
-            size: 17.0,
-            insert: Insert {
-                keys: letter,
-                text: letter,
-                back: 0,
-                structure: false,
-            },
-            name: None,
-            tip: None,
+        .map(|&letter| {
+            let command = letter
+                .chars()
+                .next()
+                .and_then(letter_name)
+                .unwrap_or(letter);
+            // `Gamma` is a capital's, `gamma` a small letter's.
+            let small = command.to_lowercase();
+            let name = format!("{}{}", small[..1].to_uppercase(), &small[1..]);
+            let capital = if small == command { "" } else { "Capital " };
+            Entry {
+                label: Row::chars(letter),
+                size: 17.0,
+                insert: Insert {
+                    keys: letter,
+                    text: letter,
+                    back: 0,
+                    structure: false,
+                },
+                name: format!("{capital}{name}"),
+                value: "",
+                typed: format!("\\{command}"),
+            }
         })
         .collect()
 }
@@ -236,8 +280,7 @@ fn constants() -> Vec<Entry> {
         .map(|constant| {
             // Only `π` has a command.
             let letter = constant.name.chars().next();
-            let command = letter.and_then(letter_name);
-            let typed = command.map_or(String::new(), |name| format!("\n\\{name}"));
+            let command = letter.and_then(letter_name).map(|name| format!("\\{name}"));
             Entry {
                 label: Row::chars(constant.name),
                 size: 17.0,
@@ -247,8 +290,9 @@ fn constants() -> Vec<Entry> {
                     back: 0,
                     structure: false,
                 },
-                name: None,
-                tip: Some(format!("{} ({}){typed}", constant.about, constant.value)),
+                name: constant.about.to_owned(),
+                value: constant.value,
+                typed: command.unwrap_or_else(|| constant.name.to_owned()),
             }
         })
         .collect()
@@ -262,18 +306,18 @@ pub fn structure(name: &str) -> Option<Insert<'static>> {
     inserts.find(|insert| call(insert.text))
 }
 
-/// Units' symbols that keyboards lack, with their names.
-const UNITS: &[(&str, &str)] = &[
-    ("\u{B0}", "Degree"),
-    ("\u{B0}C", "Degree Celsius"),
-    ("\u{B0}F", "Degree Fahrenheit"),
-    ("\u{3A9}", "Ohm"),
+/// Units' symbols that keyboards lack, with their names and what to type for them.
+const UNITS: &[(&str, &str, &str)] = &[
+    ("\u{B0}", "Degree", "deg"),
+    ("\u{B0}C", "Degree Celsius", "degC"),
+    ("\u{B0}F", "Degree Fahrenheit", "degF"),
+    ("\u{3A9}", "Ohm", "ohm"),
 ];
 
 fn units() -> Vec<Entry> {
     UNITS
         .iter()
-        .map(|&(symbol, name)| Entry {
+        .map(|&(symbol, name, typed)| Entry {
             label: Row::chars(symbol),
             size: 17.0,
             insert: Insert {
@@ -282,8 +326,9 @@ fn units() -> Vec<Entry> {
                 back: 0,
                 structure: false,
             },
-            name: Some(name),
-            tip: None,
+            name: name.to_owned(),
+            value: "",
+            typed: typed.to_owned(),
         })
         .collect()
 }
@@ -494,30 +539,15 @@ fn button(
         Sense::hover()
     };
     let (rect, mut response) = ui.allocate_exact_size(BUTTON, sense);
-    let name = entry
-        .name
-        .map_or_else(|| entry.label.linear(), str::to_owned);
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, &name));
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::Role::Button, enabled, entry.name.as_str())
+    });
     let why = match target {
         _ if enabled => None,
-        Target::Text => Some("Structures go in formulas"),
-        _ => Some("Click in a formula or on the page to use the palette"),
+        Target::Text => Some("Structures can only be inserted into formulas."),
+        _ => Some("To use the palette, first click in a formula or on the page."),
     };
-    // A symbol's tip is the command that types it: `\alpha`.
-    let command = entry.name.is_none().then(|| {
-        let mut chars = name.chars();
-        let letter = chars.next().filter(|_| chars.next().is_none())?;
-        letter_name(letter).map(|n| format!("\\{n}"))
-    });
-    let named = entry.tip.clone().or(entry.name.map(str::to_owned));
-    let tip = match (named.or(command.flatten()), why) {
-        (Some(name), Some(why)) => Some(format!("{name}\n{why}")),
-        (Some(name), None) => Some(name),
-        (None, why) => why.map(str::to_owned),
-    };
-    if let Some(tip) = tip {
-        response = response.on_hover_text(tip);
-    }
+    response = response.on_hover_ui(|ui| tooltip(ui, entry, why));
     // As the toolbar's: a background only under the pointer.
     let visuals = ui.visuals();
     let (fill, ink_color) = if !enabled {
@@ -540,6 +570,23 @@ fn button(
     let origin = pos2(rect.center().x - ink.center().x, rect.center().y + baseline);
     paint_items(ui.painter(), &formula.items, origin, 1.0, |_| ink_color);
     response
+}
+
+/// The tooltip of `entry`, on one line: its name, a constant's value, and what to type for it,
+/// dimmed and in text mode's font; below it, `why` it can't be put in.
+fn tooltip(ui: &mut Ui, entry: &Entry, why: Option<&str>) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 10.0;
+        let label = |ui: &mut Ui, text| ui.add(egui::Label::new(text).extend());
+        label(ui, RichText::new(&entry.name));
+        if !entry.value.is_empty() {
+            label(ui, RichText::new(entry.value));
+        }
+        label(ui, RichText::new(&entry.typed).monospace().weak());
+    });
+    if let Some(why) = why {
+        ui.add(hint(why));
+    }
 }
 
 /// Where `formula` puts ink, from its baseline's left end: its glyphs' boxes, its rules

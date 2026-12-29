@@ -1290,17 +1290,67 @@ fn the_palette_types_into_the_formula() {
     press(&mut harness, Key::Escape);
     // With nothing to put them into, the buttons are disabled.
     assert!(disabled(&harness, "Square Root"));
-    assert!(disabled(&harness, "π"));
+    assert!(disabled(&harness, "Circle Constant"));
     // At the insertion point, a button starts a formula.
     click_page(&mut harness, pos2(72.0, 120.0));
     assert!(!disabled(&harness, "Square Root"));
     click_button(&mut harness, "Square Root");
     type_text(&mut harness, "2*");
-    click_button(&mut harness, "π");
+    click_button(&mut harness, "Circle Constant");
     let (tree, _) = edited_tree(&harness).expect("a graphical editor");
     assert_eq!(tree, "sqrt(2*π)");
     press(&mut harness, Key::Enter);
     assert_eq!(regions(&harness)[1], math(72.0, 120.0, "sqrt(2*π)"));
+}
+
+#[test]
+fn the_palettes_tooltips_name_a_button_and_what_to_type_on_one_line() {
+    let mut harness = window_with_palette(FormulaMode::Graphical);
+    click_page(&mut harness, pos2(72.0, 72.0));
+    for (name, typed) in [
+        ("Fraction", "/"),
+        ("Sum", "sum(k^2 for k in 1..n)"),
+        ("Not Equal", "!="),
+        ("Circle Constant", "\\pi"),
+        ("Euler's Number", "e"),
+        ("Alpha", "\\alpha"),
+        ("Capital Gamma", "\\Gamma"),
+        ("Ohm", "ohm"),
+    ] {
+        let at = harness.get_by_label(name).rect().center();
+        harness.hover_at(at);
+        harness.run_steps(10);
+        // The button's and the tooltip's.
+        let names: Vec<_> = harness.get_all_by_label(name).map(|n| n.rect()).collect();
+        assert_eq!(names.len(), 2, "{name}");
+        let typed = harness.get_by_label(typed).rect();
+        let beside =
+            |r: &egui::Rect| r.right() < typed.left() && r.y_range().contains(typed.center().y);
+        assert!(names.iter().any(beside), "{name}");
+        if let Some(dir) = std::env::var_os("MATHGUI_SCREENSHOTS") {
+            let path = std::path::PathBuf::from(dir).join(format!("tip-{name}.png"));
+            let image = harness.render().expect("a screenshot");
+            image.save(path).expect("written");
+        }
+    }
+}
+
+#[test]
+fn a_disabled_palette_button_says_why_below_its_name() {
+    let mut harness = window_with_palette(FormulaMode::Graphical);
+    click_page(&mut harness, pos2(72.0, 72.0));
+    type_text(&mut harness, "\"Text");
+    let at = harness.get_by_label("Sum").rect().center();
+    harness.hover_at(at);
+    harness.run_steps(10);
+    let typed = harness.get_by_label("sum(k^2 for k in 1..n)").rect();
+    let why = harness.get_by_label("Structures can only be inserted into formulas.");
+    assert!(why.rect().top() >= typed.bottom());
+    if let Some(dir) = std::env::var_os("MATHGUI_SCREENSHOTS") {
+        let path = std::path::PathBuf::from(dir).join("tip-disabled.png");
+        let image = harness.render().expect("a screenshot");
+        image.save(path).expect("written");
+    }
 }
 
 #[test]
@@ -1311,7 +1361,7 @@ fn the_palettes_groups_fold_away() {
     let top = |harness: &Harness<'_, App>| harness.get_by_label("Ohm").rect().top();
     let before = top(&harness);
     click_button(&mut harness, "Collapse Greek");
-    assert!(harness.query_by_label("α").is_none());
+    assert!(harness.query_by_label("Alpha").is_none());
     assert!(top(&harness) < before - 200.0);
     // The formula edited keeps the keyboard.
     click_button(&mut harness, "Ohm");
@@ -1320,7 +1370,7 @@ fn the_palettes_groups_fold_away() {
     // The settings keep it.
     assert_eq!(harness.state().settings().folded, [Group::Greek].into());
     click_button(&mut harness, "Expand Greek");
-    assert!(harness.query_by_label("α").is_some());
+    assert!(harness.query_by_label("Alpha").is_some());
     assert_eq!(top(&harness), before);
 }
 
@@ -1728,10 +1778,7 @@ fn a_loop_over_a_range_is_typed_in_both_modes() {
 fn the_palette_makes_a_matrix_and_its_transpose() {
     let mut harness = window_with_palette(FormulaMode::Graphical);
     click_page(&mut harness, pos2(72.0, 72.0));
-    click_button(
-        &mut harness,
-        "Vector or Matrix (, across, ; down), or Index",
-    );
+    click_button(&mut harness, "Vector, Matrix, or Index");
     type_text(&mut harness, "1,2]");
     click_button(&mut harness, "Transpose");
     type_text(&mut harness, "=");
@@ -1743,21 +1790,12 @@ fn the_palette_makes_a_loop_over_a_range() {
     for mode in [FormulaMode::Text, FormulaMode::Graphical] {
         let mut harness = window_with_palette(mode);
         click_page(&mut harness, pos2(72.0, 72.0));
-        click_button(
-            &mut harness,
-            "Vector or Matrix (, across, ; down), or Index",
-        );
+        click_button(&mut harness, "Vector, Matrix, or Index");
         // In graphical mode `for` leaves the fraction.
         type_text(&mut harness, "1/x");
-        click_button(
-            &mut harness,
-            "Element for Each Value ([t^2 for t in 0..10])",
-        );
+        click_button(&mut harness, "Element for Each Value");
         type_text(&mut harness, "x in 1");
-        click_button(
-            &mut harness,
-            "Range (1..n, 0..1 step 0.1), or All of a Row or Column (A[1, ..])",
-        );
+        click_button(&mut harness, "Range");
         type_text(&mut harness, "3");
         press(&mut harness, Key::Escape);
         assert_eq!(
@@ -1770,8 +1808,8 @@ fn the_palette_makes_a_loop_over_a_range() {
 
 #[test]
 fn the_palette_makes_integrals_and_derivatives() {
-    let integral = "Integral (integral(x^2 for x in 0..1))";
-    let derivative = "Derivative (derivative(f(x), x))";
+    let integral = "Integral";
+    let derivative = "Derivative";
     for mode in [FormulaMode::Text, FormulaMode::Graphical] {
         let mut harness = window_with_palette(mode);
         click_page(&mut harness, pos2(72.0, 72.0));
@@ -1849,7 +1887,7 @@ fn a_change_does_not_wait_for_a_long_calculation() {
 
 #[test]
 fn the_palette_makes_a_sum() {
-    let name = "Sum (sum(k^2 for k in 1..n))";
+    let name = "Sum";
     for mode in [FormulaMode::Text, FormulaMode::Graphical] {
         let mut harness = window_with_palette(mode);
         click_page(&mut harness, pos2(72.0, 72.0));
@@ -1934,8 +1972,8 @@ fn a_text_region_takes_the_symbols_but_not_the_structures() {
     click_page(&mut harness, pos2(72.0, 72.0));
     type_text(&mut harness, "\"The angle ");
     assert!(disabled(&harness, "Fraction"));
-    assert!(!disabled(&harness, "α"));
-    click_button(&mut harness, "α");
+    assert!(!disabled(&harness, "Alpha"));
+    click_button(&mut harness, "Alpha");
     type_text(&mut harness, " is small.");
     assert_eq!(harness.state().sheet().editing(), Some(0));
     assert_eq!(
