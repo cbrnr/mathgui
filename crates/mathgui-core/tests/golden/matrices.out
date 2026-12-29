@@ -16,5 +16,11 @@ V := [230∠0° V; 230∠-120° V]
 V = [230∠0°; 230∠-120°] V
 V = [230; -115 - 199.186i] V
 [1, 2; 3]  error: row 2 has fewer elements than the first: each has 2 (column 8)
-A + 1 =  error: a 2×2 matrix and a number can't be added
+A + 1 =  error: a 2×2 matrix and a number can't be added: write .+ for each element
 A[3, 1] =  error: a 2×2 matrix has no element [3, 1]
+b .+ 1 = [10; 9]
+[A, b; [0, 0], 1] = [3, 1, 9; 1, 2, 8; 0, 0, 1]
+[A, [b; 1]] =  error: a column vector of 3 can't be beside a 2×2 matrix: they need the same number of rows
+mean(b) = 8.5
+stdev(b) = 0.707107
+interp(1.5, [1; 2], [10 V; 20 V]) = 15 V

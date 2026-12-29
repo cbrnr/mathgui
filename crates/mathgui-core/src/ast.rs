@@ -14,6 +14,9 @@ pub enum Op {
     Pow,
     /// `5∠30°`: a complex number by its magnitude and its angle.
     Polar,
+    /// `v .+ 1`: to each element, and `v .- 1`.
+    EachAdd,
+    EachSub,
     /// `v .* w`: each element of one by that of the other.
     EachMul,
     /// `v ./ w`.

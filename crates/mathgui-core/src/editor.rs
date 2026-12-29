@@ -33,8 +33,9 @@
 //! - `[` after an operand is the index of an element (`v[1]`), and elsewhere a matrix: `,`
 //!   goes to the next element of the row, making a column where there is none to fill, `;`
 //!   to the next row, and `]` leaves the brackets, dropping the rows and columns left empty
-//!   at the end. `.` before `*` and `/` makes them ⊙ and ⊘, for each element, and `..` is the
-//!   sign of a range. `for` in a matrix and `step` in a range leave the fraction before them.
+//!   at the end. `.` before `+`, `-`, `*`, and `/` makes them ⊕, ⊖, ⊙, and ⊘, for each
+//!   element, and `..` is the sign of a range. `for` in a matrix and `step` in a range leave
+//!   the fraction before them.
 //! - `∑` and `∏` (the palette's; `sum(k^2 for k in 1..n)` is typed as text mode writes it)
 //!   make a sum and a product, the caret below the sign, for `k=1`; the selection is what is
 //!   added up. `∈` or the word `in` there takes away the upper limit left empty (`k∈v`), and
@@ -57,8 +58,8 @@
 
 use crate::ast::Big;
 use crate::commands::{
-    self, ANGLE, ARROW, DERIVATIVE_KEY, EACH_OVER, EACH_TIMES, ELEMENT_OF, INTEGRAL, RANGE,
-    TRANSPOSE, command,
+    self, ANGLE, ARROW, DERIVATIVE_KEY, EACH_MINUS, EACH_OVER, EACH_PLUS, EACH_TIMES, ELEMENT_OF,
+    INTEGRAL, RANGE, TRANSPOSE, command,
 };
 use crate::parts::{self, Kind, Levels, word};
 use crate::rows::{
@@ -93,20 +94,21 @@ pub struct Selection {
 /// less tightly than a power, and Space.
 const LEAVES_SUP: &[char] = &[
     ' ', '+', '-', '\u{2212}', '*', '\u{B7}', '\u{D7}', '/', '\u{F7}', '=', ',', ':', DEFINE,
-    ANGLE, '@', '<', '>', '!', '\u{2260}', '\u{2264}', '\u{2265}', EACH_TIMES, EACH_OVER, RANGE,
-    ARROW,
+    ANGLE, '@', '<', '>', '!', '\u{2260}', '\u{2264}', '\u{2265}', EACH_TIMES, EACH_OVER,
+    EACH_PLUS, EACH_MINUS, RANGE, ARROW,
 ];
 
 /// Characters that leave what a sum adds up when typed at its end, after an operand: the
 /// operators that bind less tightly than a product.
 const LEAVES_TERMS: &[char] = &[
     '+', '-', '\u{2212}', '=', ',', DEFINE, '<', '>', '!', '\u{2260}', '\u{2264}', '\u{2265}',
-    RANGE, ARROW,
+    EACH_PLUS, EACH_MINUS, RANGE, ARROW,
 ];
 
 /// Characters after which a sign belongs to an operand: `2*-1`.
 const BEFORE_SIGN: &[char] = &[
-    '*', '\u{B7}', '\u{D7}', ANGLE, EACH_TIMES, EACH_OVER, '+', '-', '\u{2212}',
+    '*', '\u{B7}', '\u{D7}', ANGLE, EACH_TIMES, EACH_OVER, EACH_PLUS, EACH_MINUS, '+', '-',
+    '\u{2212}',
 ];
 
 /// Characters that would go on with a sum before them, which they are to follow whole.
@@ -351,8 +353,8 @@ impl Editor {
         c == ' '
     }
 
-    /// Makes the `.` before the caret and `c` the operator they spell, ⊙, ⊘ or ‥; whether they
-    /// do.
+    /// Makes the `.` before the caret and `c` the operator they spell, ⊕, ⊖, ⊙, ⊘, or ‥;
+    /// whether they do.
     fn dotted_operator(&mut self, c: char) -> bool {
         let Some(sign) = parts::dotted_sign(Some(&c)) else {
             return false;

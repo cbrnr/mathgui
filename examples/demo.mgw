@@ -247,7 +247,7 @@ Type `[`. Then `,` goes across and `;` goes down:
 first element of $v$.
 
 `*` is the matrix product. A dot means for each
-element: `v .* w`, `v.^2`, `sqrt.(v)`.
+element: `v .+ 1`, `v .* w`, `sqrt.(v)`.
 
 On the right, $s$ solves the equations $A*s = b$.
 @math 456,2840
@@ -282,6 +282,11 @@ max([t*(4 - t) for t in 0..4 step 1]) =
 sum(k^2 for k in 1..10) =
 @math 616,3200
 product(k for k in 1..5) =
+@text 72,3264
+`mean(v)` and `stdev(v)` describe data, and
+`interp(x, X, Y)` reads a table between its points.
+@math 456,3264
+interp(15, [10; 20], [4; 8]) =
 @text 72,3440
 ## 13  Integrals, derivatives, and roots
 @text 72,3472

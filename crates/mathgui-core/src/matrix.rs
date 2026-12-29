@@ -121,6 +121,52 @@ impl Matrix {
         Ok(Matrix::new(self.rows, self.columns, elements))
     }
 
+    /// The matrix put together from `blocks`, row after row of them: those in a row go side by
+    /// side, the rows below each other. An error comes with the place of the block that
+    /// doesn't fit.
+    pub fn joined(blocks: &[Vec<Matrix>]) -> Result<Matrix, ((usize, usize), String)> {
+        let mut elements = Vec::new();
+        let (mut rows, mut columns) = (0, 0);
+        for (i, side_by_side) in blocks.iter().enumerate() {
+            let Some(first) = side_by_side.first() else {
+                continue;
+            };
+            if let Some(j) = side_by_side.iter().position(|b| b.rows != first.rows) {
+                let message = format!(
+                    "{} can't be beside {}: they need the same number of rows",
+                    side_by_side[j].name(),
+                    first.name()
+                );
+                return Err(((i, j), message));
+            }
+            let width = side_by_side.iter().map(|b| b.columns).sum();
+            if i > 0 && width != columns {
+                let message = format!(
+                    "a row with {width} columns can't be below one with {columns}: they need the \
+                     same number of columns"
+                );
+                return Err(((i, 0), message.replace("with 1 columns", "with 1 column")));
+            }
+            columns = width;
+            for row in 0..first.rows {
+                for block in side_by_side {
+                    let start = row * block.columns;
+                    elements.extend_from_slice(&block.elements[start..start + block.columns]);
+                }
+            }
+            rows += first.rows;
+        }
+        Ok(Matrix::new(rows, columns, elements))
+    }
+
+    /// As [`Matrix::describe`], but "a number" for one element.
+    fn name(&self) -> String {
+        match self.elements.len() {
+            1 => "a number".into(),
+            _ => self.describe(),
+        }
+    }
+
     /// The matrix product; `other` has as many rows as `self` has columns.
     pub fn times(&self, other: &Matrix) -> Result<Matrix, String> {
         let mut elements = Vec::with_capacity(self.rows * other.columns);
@@ -347,7 +393,7 @@ fn divide(a: Complex64, b: Complex64) -> Complex64 {
 }
 
 /// The sum or difference (`op`) of two elements, a plain 0 fitting any unit.
-fn add(op: Op, a: Scalar, b: Scalar) -> Result<Scalar, String> {
+pub fn add(op: Op, a: Scalar, b: Scalar) -> Result<Scalar, String> {
     let fit = |zero: Scalar, other: Scalar| {
         if zero.is_plain_zero() {
             Scalar {

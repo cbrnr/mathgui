@@ -33,7 +33,8 @@
 //! - `[1, 2; 3, 4]` is a matrix: `,` goes across, `;` down, so `[1, 2]` is a row and
 //!   `[1; 2]` a column. A unit may follow it: `[1; 2] m`. `v[1]` and `A[1, 2]` are elements,
 //!   counted from 1, of a name, a call, a matrix or what is in parentheses.
-//! - A dot means for each element: `v .* w`, `v ./ w`, `v.^2`, `sin.(v)`. A point before
+//! - A dot means for each element: `v .+ 1`, `v .- 1`, `v .* w`, `v ./ w`, `v.^2`,
+//!   `sin.(v)`. A point before
 //!   such an operator is no number's: `2.*v` is `2 .* v`.
 //! - `0..10 step 0.1` is a column of the numbers from 0 to 10, 0.1 apart; `0..10` has whole
 //!   steps. It binds least of all operators: `1..n + 1` ends at `n + 1`.
@@ -45,7 +46,8 @@
 //! - `integral(t^2 for t in 0..10 s)` and `root(cos(x) - x for x in 0..1)` go through all the
 //!   numbers of a range, which has no step. `derivative(s(t), t)` is with respect to `t`, a
 //!   number after it the derivative's order.
-//! - `A⊤` is read as `transpose(A)`, `⊙` as `.*` and `⊘` as `./`.
+//! - `A⊤` is read as `transpose(A)`, `⊕` as `.+`, `⊖` as `.-`, `⊙` as `.*`, and
+//!   `⊘` as `./`.
 //! - A plot's formulas ([`parse_graph`]) have points `(x, y)` and arrows `a -> b` (`→` is
 //!   read too) besides, and a `for` without brackets: `u(t) for t in 0..20 ms`.
 //! - `·` and `×` are read as `*`, `÷` as `/`, `−` as `-`, `≔` as `:=`.
@@ -58,7 +60,10 @@ use crate::ast::{
     Over, Point, Shape, Span, Statement, Unit, Variable,
 };
 use crate::builtins;
-use crate::commands::{ANGLE, ARROW, EACH_OVER, EACH_TIMES, ELEMENT_OF, RANGE, TRANSPOSE, command};
+use crate::commands::{
+    ANGLE, ARROW, EACH_MINUS, EACH_OVER, EACH_PLUS, EACH_TIMES, ELEMENT_OF, RANGE, TRANSPOSE,
+    command,
+};
 use crate::units;
 
 /// Why text doesn't parse, and where: `span` is a range of bytes in the text.
@@ -285,6 +290,8 @@ enum Token {
     Star,
     Slash,
     Caret,
+    EachPlus,
+    EachMinus,
     EachStar,
     EachSlash,
     EachCaret,
@@ -351,6 +358,8 @@ impl fmt::Display for Token {
             Token::Star => "*",
             Token::Slash => "/",
             Token::Caret => "^",
+            Token::EachPlus => ".+",
+            Token::EachMinus => ".-",
             Token::EachStar => ".*",
             Token::EachSlash => "./",
             Token::EachCaret => ".^",
@@ -398,6 +407,8 @@ fn tokens(text: &str) -> Result<Vec<(Token, Range<usize>)>, ParseError> {
             RANGE => Some(Token::Range),
             ARROW => Some(Token::Arrow),
             ELEMENT_OF => Some(Token::Name("in".into())),
+            EACH_PLUS => Some(Token::EachPlus),
+            EACH_MINUS => Some(Token::EachMinus),
             EACH_TIMES => Some(Token::EachStar),
             EACH_OVER => Some(Token::EachSlash),
             TRANSPOSE => Some(Token::Transpose),
@@ -554,13 +565,17 @@ fn command_at(text: &str, start: usize) -> (&str, usize) {
     (&text[from..end], end)
 }
 
-/// The operator beginning with a point that `text` starts with: `.*`, `./`, `.^`, `.(`, `..`.
+/// The operator beginning with a point that `text` starts with: `.+`, `.-`, `.*`, `./`, `.^`, `.(`, `..`.
 fn dotted_operator(text: &str) -> Option<Token> {
     let mut chars = text.chars();
     if chars.next() != Some('.') {
         return None;
     }
     Some(match chars.next()? {
+        '+' => Token::EachPlus,
+        // `0.->Z` is an arrow.
+        '-' if chars.next() != Some('>') => Token::EachMinus,
+        '\u{2212}' => Token::EachMinus,
         '*' | '\u{00B7}' | '\u{22C5}' | '\u{00D7}' => Token::EachStar,
         '/' | '\u{00F7}' => Token::EachSlash,
         '^' => Token::EachCaret,
@@ -604,6 +619,8 @@ fn binding(token: &Token) -> Option<(Op, u8, u8)> {
         Token::Minus => Some((Op::Sub, 1, 2)),
         Token::Star => Some((Op::Mul, 3, 4)),
         Token::Slash => Some((Op::Div, 3, 4)),
+        Token::EachPlus => Some((Op::EachAdd, 1, 2)),
+        Token::EachMinus => Some((Op::EachSub, 1, 2)),
         Token::EachStar => Some((Op::EachMul, 3, 4)),
         Token::EachSlash => Some((Op::EachDiv, 3, 4)),
         Token::EachCaret => Some((Op::EachPow, 8, 7)),
@@ -879,7 +896,7 @@ impl Parser {
             let right = self.with(right, right_at, right_power)?;
             left = Expr::binary(op, left, right);
             left = match op {
-                Op::Add | Op::Sub => Expr::Placed(sign, Box::new(left)),
+                Op::Add | Op::Sub | Op::EachAdd | Op::EachSub => Expr::Placed(sign, Box::new(left)),
                 _ => self.placed(left, at),
             };
         }

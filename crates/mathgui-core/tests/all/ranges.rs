@@ -130,7 +130,7 @@ fn loops_make_columns_and_matrices() {
     let f = "f(n) := [k*n for k in 1..n]";
     assert_eq!(last(&[f, "f(3) ="]), "[3; 6; 9]");
     assert!(value("[t for t in [1, 2; 3, 4]]").contains("goes through a vector"));
-    assert!(value("[1..t for t in 2..3]").contains("an element of a matrix is a number"));
+    assert!(value("[1..t for t in 2..3]").contains("a number, not a column vector"));
     assert!(value("[1 for a in 1..2000 for b in 1..2000]").contains("more than a million"));
 }
 

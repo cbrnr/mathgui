@@ -150,6 +150,19 @@ pub const FUNCTIONS: &[Functions] = &[
             f("cross", "cross(a, b)", "Cross Product"),
             f("sum", "sum(v)", "Sum of the Elements"),
             f("product", "product(v)", "Product of the Elements"),
+            f("count", "count(v)", "Number of Elements"),
+        ],
+    },
+    Functions {
+        title: "Data",
+        functions: &[
+            f("mean", "mean(v)", "Mean"),
+            f("stdev", "stdev(v)", "Standard Deviation of a Sample"),
+            f(
+                "interp",
+                "interp(x, X, Y)",
+                "Value Between Points of a Table",
+            ),
         ],
     },
     Functions {

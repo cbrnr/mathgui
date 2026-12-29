@@ -58,6 +58,12 @@ pub const TRANSPOSE: char = '\u{22A4}';
 /// `.*` as one character: each element times the other's.
 pub const EACH_TIMES: char = '\u{2299}';
 
+/// `.+` as one character: added to each element.
+pub const EACH_PLUS: char = '\u{2295}';
+
+/// `.-` as one character: subtracted from each element.
+pub const EACH_MINUS: char = '\u{2296}';
+
 /// `..` as one character: the numbers from the one before it to the one after it.
 pub const RANGE: char = '\u{2025}';
 

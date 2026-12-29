@@ -4,7 +4,8 @@ A cross-platform worksheet calculator for everyday engineering and science calcu
 
 - Real and complex numbers, also by magnitude and angle (`5∠30°`), and built-in functions
 - Piecewise definitions (`f(x) := {0 if x < 0; x^2 otherwise}`)
-- Vectors and matrices (`[1, 2; 3, 4]*[5; 6]`), with determinants, inverses, and functions applied to each element (`sin.(v)`)
+- Vectors and matrices (`[1, 2; 3, 4]*[5; 6]`), with determinants, inverses, operators and functions applied to each element (`v .+ 1`, `sin.(v)`), and vectors joined (`[v; w]`)
+- Means and standard deviations of data, and tables read between their points (`interp(x, X, Y)`)
 - Ranges (`0..10 step 0.1`) and vectors made element by element (`[t^2 for t in 0..10]`), and rows and columns of a matrix (`A[1, ..]`)
 - Sums and products, `sum(k^2 for k in 1..n)` and `product(…)`, typeset with Σ and Π
 - Integrals (`integral(v(t) for t in 0..10 s)`), derivatives (`derivative(s(t), t)`), and roots (`root(cos(x) - x for x in 0..1)`), all numeric and with units

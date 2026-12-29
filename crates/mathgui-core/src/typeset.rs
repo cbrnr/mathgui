@@ -5,7 +5,7 @@
 //! which tells the tree that it is one number; it is drawn as a product's dot). A unit follows its number (`5m`; the layout sets it apart and
 //! upright), the units with powers below 0 under a fraction bar. Parentheses go only where
 //! the tree needs them, fewer than in text mode, as a fraction and a superscript already
-//! group their parts. A matrix has its elements in rows and columns, `.*` is ⊙, `./` is ⊘,
+//! group their parts. A matrix has its elements in rows and columns, `.+` is ⊕, `.-` is ⊖, `.*` is ⊙, `./` is ⊘,
 //! and `transpose(A)` a raised T after `A`. An integral has its sign, its limits and a `dt`, and
 //! a derivative a `d/dt` before what it is of. The imaginary unit after a number is `i` or `j`, as
 //! [`ImaginaryUnit`] says: text mode reads both, so the tree's text reads back either way.
@@ -13,7 +13,9 @@
 use crate::ast::{
     Condition, Expr, Form, Graph, Index, Loop, Op, Over, Point, Shape, Statement, Unit,
 };
-use crate::commands::{ANGLE, ARROW, EACH_OVER, EACH_TIMES, ELEMENT_OF, RANGE, TRANSPOSE};
+use crate::commands::{
+    ANGLE, ARROW, EACH_MINUS, EACH_OVER, EACH_PLUS, EACH_TIMES, ELEMENT_OF, RANGE, TRANSPOSE,
+};
 use crate::parse::{parse, parse_expr, parse_graph, parse_unit};
 use crate::print::{condition_tightness, is_scaled, polar_quantity, starts_scaled, takes_index};
 use crate::rows::{CaseRows, Node, OTHERWISE, Row};
@@ -309,7 +311,7 @@ fn tightness(expr: &Expr) -> u8 {
         Expr::Placed(_, inner) => tightness(inner),
         // Nothing marks where the cases end but the parentheses around them.
         Expr::Piecewise { .. } | Expr::Range(..) => 0,
-        Expr::Binary(Op::Add | Op::Sub, ..) => SUM,
+        Expr::Binary(Op::Add | Op::Sub | Op::EachAdd | Op::EachSub, ..) => SUM,
         Expr::Binary(Op::Mul | Op::EachMul | Op::EachDiv, ..) => PRODUCT,
         // It goes on to the end of the product after its sign.
         Expr::Neg(_) | Expr::Big(..) | Expr::Derivative(..) => NEG,
@@ -397,12 +399,14 @@ fn push_expr(out: &mut Vec<Node>, expr: &Expr, imaginary: ImaginaryUnit) {
             let (left_min, right_min, sign) = match op {
                 Op::Add => (SUM, SUM + 1, '+'),
                 Op::Sub => (SUM, SUM + 1, '-'),
+                Op::EachAdd => (SUM, SUM + 1, EACH_PLUS),
+                Op::EachSub => (SUM, SUM + 1, EACH_MINUS),
                 Op::EachMul => (PRODUCT, PRODUCT + 1, EACH_TIMES),
                 Op::EachDiv => (PRODUCT, PRODUCT + 1, EACH_OVER),
                 _ => (PRODUCT, PRODUCT + 1, '*'),
             };
             // `(5m)·s`: `5m·s` would be a quantity in m·s. And `(∑k)·s`: `∑k·s` adds up `k·s`.
-            let in_product = !matches!(op, Op::Add | Op::Sub);
+            let in_product = !matches!(op, Op::Add | Op::Sub | Op::EachAdd | Op::EachSub);
             if *op == Op::Mul && ends_with_quantity(left) && starts_with_unit(right)
                 || in_product && ends_with_big(left)
             {

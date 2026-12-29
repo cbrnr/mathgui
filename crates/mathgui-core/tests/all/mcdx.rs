@@ -525,3 +525,30 @@ fn integrals_derivatives_and_roots_are_translated() {
          d := root(t^2 - 2 for t in 0..2)\n"
     );
 }
+
+#[test]
+fn functions_of_data_get_their_names_here() {
+    let function = |name: &str| format!(r#"<ml:id labels="FUNCTION">{name}</ml:id>"#);
+    let vector = |a: &str, b: &str| {
+        let elements = [real(a), real(b)].concat();
+        format!(r#"<ml:matrix rows="2" cols="1">{elements}</ml:matrix>"#)
+    };
+    let of = |name: &str, args: &[String]| call(&function(name), args);
+    let table = [vector("0", "10"), vector("4", "8"), real("5")];
+    let out = report(&[
+        define(&id("a"), &of("linterp", &table)),
+        define(&id("b"), &of("length", &[vector("1", "2")])),
+        define(&id("c"), &of("Stdev", &[vector("1", "3")])),
+        define(&id("d"), &of("mean", &[vector("1", "2")])),
+    ]);
+    assert_eq!(
+        out,
+        "a := interp(5, [0; 10], [4; 8])\nb := count([1; 2])\nc := stdev([1; 3])\nd := mean([1; 2])\n"
+    );
+    // That of a whole population isn't a sample's.
+    let import = import(&file(
+        &math(0, &define(&id("a"), &of("stdev", &table[..1]))),
+        &[],
+    ));
+    assert!(import.worksheet.report().is_empty());
+}

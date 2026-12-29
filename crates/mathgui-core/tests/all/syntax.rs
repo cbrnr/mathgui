@@ -583,6 +583,8 @@ pub fn exprs() -> impl Strategy<Value = Expr> {
             Op::Div,
             Op::Pow,
             Op::Polar,
+            Op::EachAdd,
+            Op::EachSub,
             Op::EachMul,
             Op::EachDiv,
             Op::EachPow,

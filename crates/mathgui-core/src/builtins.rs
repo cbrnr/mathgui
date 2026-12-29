@@ -8,16 +8,17 @@
 //! halves a unit's powers; `abs`, `Re`, `Im`, `min`, `max` and `mod` keep the unit, the
 //! last three of arguments with one dimension; `arg` and `atan2` give an angle.
 //!
-//! `transpose`, `det`, `norm`, `dot` and `cross` take vectors and matrices, and so do `min`,
-//! `max`, `sum` and `product` (`sum(k^2 for k in 1..n)` is no call, but a sum of its own); the others take numbers, and each element of a vector where a dot says so
-//! (`sin.(v)`).
+//! `transpose`, `det`, `norm`, `dot`, and `cross` take vectors and matrices, and so do `min`,
+//! `max`, `sum`, `product` (`sum(k^2 for k in 1..n)` is no call, but a sum of its own),
+//! `count`, `mean`, and `stdev`; `interp` looks a number up in a table of two vectors. The
+//! others take numbers, and each element of a vector where a dot says so (`sin.(v)`).
 
 use std::f64::consts::{E, PI};
 
 use num_complex::Complex64;
 
 use crate::ast::{Big, DERIVATIVE, Over};
-use crate::eval::join_elements;
+use crate::eval::{ROUNDING, join_elements};
 use crate::matrix::{Matrix, sum_of_products};
 use crate::units::{Dim, default_unit};
 use crate::value::{Scalar, Value, format};
@@ -115,6 +116,14 @@ pub fn function(name: &str) -> Option<Function> {
         "max" => (AtLeastOne, |a| extreme("max", a, f64::max)),
         "sum" => (Exactly(1), |a| joined(Big::Sum, &a[0])),
         "product" => (Exactly(1), |a| joined(Big::Product, &a[0])),
+        "mean" => (Exactly(1), |a| mean(&a[0]).map(Value::from)),
+        "stdev" => (Exactly(1), |a| deviation(&a[0]).map(Value::from)),
+        "count" => (Exactly(1), |a| {
+            Ok(Scalar::real(a[0].elements().len() as f64).into())
+        }),
+        "interp" => (Exactly(3), |a| {
+            interpolated(&a[0], &a[1], &a[2]).map(Value::from)
+        }),
         _ => {
             let (arity, apply) = number_function(name)?;
             return Some(Function::Numbers(arity, apply));
@@ -130,10 +139,7 @@ fn joined(big: Big, value: &Value) -> Result<Value, String> {
 
 /// `value` as a matrix, a number as one of one element.
 fn matrix(value: &Value) -> Matrix {
-    match value {
-        Value::Scalar(scalar) => Matrix::new(1, 1, vec![*scalar]),
-        Value::Matrix(matrix) => matrix.clone(),
-    }
+    value.clone().into_matrix()
 }
 
 /// The elements of the two vectors that `name` takes, rows or columns, of one length.
@@ -193,6 +199,96 @@ fn norm(value: &Value) -> Result<Scalar, String> {
     Ok(Scalar {
         number: Complex64::from(length),
         dim,
+    })
+}
+
+/// The mean of `value`'s elements.
+fn mean(value: &Value) -> Result<Scalar, String> {
+    let dim = value.dim().ok_or("mean needs elements of one unit")?;
+    let elements = value.elements();
+    let sum: Complex64 = elements.iter().map(|e| e.number).sum();
+    Ok(Scalar {
+        number: sum / elements.len() as f64,
+        dim,
+    })
+}
+
+/// The standard deviation of `value`'s elements as a sample: with one less than their count.
+fn deviation(value: &Value) -> Result<Scalar, String> {
+    let dim = value.dim().ok_or("stdev needs elements of one unit")?;
+    let elements = value.elements();
+    if elements.len() < 2 {
+        return Err("stdev needs at least 2 elements".into());
+    }
+    let numbers = elements
+        .iter()
+        .map(|&e| real("stdev", e))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mean = numbers.iter().sum::<f64>() / numbers.len() as f64;
+    let from_mean = numbers.iter().fold(0.0, |sum: f64, x| sum.hypot(x - mean));
+    Ok(Scalar {
+        number: Complex64::from(from_mean / (numbers.len() as f64 - 1.0).sqrt()),
+        dim,
+    })
+}
+
+/// The value at `x` on the lines between the points that the vectors `xs`, ascending, and
+/// `ys` hold.
+fn interpolated(x: &Value, xs: &Value, ys: &Value) -> Result<Scalar, String> {
+    let Value::Scalar(x) = x else {
+        return Err(format!(
+            "interp takes a number first, not {}: write [interp(x, X, Y) for x in v]",
+            x.describe()
+        ));
+    };
+    let tables = [xs.clone(), ys.clone()];
+    let [places, values] = vectors("interp", &tables)?;
+    if places.len() < 2 {
+        return Err("interp needs a table of at least 2 points".into());
+    }
+    let dim = xs.dim().ok_or("interp needs places of one unit")?;
+    let value_dim = ys.dim().ok_or("interp needs values of one unit")?;
+    if x.dim != dim && !x.is_plain_zero() {
+        return Err(format!(
+            "interp needs a place in the unit of the table's, {}, not {}",
+            unit_text(dim),
+            unit_text(x.dim)
+        ));
+    }
+    let at = real("interp", *x)?;
+    for pair in places.windows(2) {
+        if real("interp", pair[0])? >= real("interp", pair[1])? {
+            return Err("interp needs the table's places in ascending order".into());
+        }
+    }
+    let place = |i: usize| places[i].number.re;
+    let last = places.len() - 1;
+    // An end missed only by rounding is reached.
+    let slack = ROUNDING * place(0).abs().max(place(last).abs());
+    if at < place(0) - slack || at > place(last) + slack {
+        let shown = |number: f64| {
+            let number = Complex64::from(number);
+            format(&Scalar { number, dim }.into(), None)
+        };
+        return Err(format!(
+            "{} is outside the table, which goes from {} to {}",
+            shown(at),
+            shown(place(0)),
+            shown(place(last))
+        ));
+    }
+    let right = places.partition_point(|p| p.number.re <= at).clamp(1, last);
+    let left = right - 1;
+    let (from, to) = (values[left].number, values[right].number);
+    let part = ((at - place(left)) / (place(right) - place(left))).clamp(0.0, 1.0);
+    let number = if part == 1.0 {
+        to
+    } else {
+        from + (to - from) * part
+    };
+    Ok(Scalar {
+        number,
+        dim: value_dim,
     })
 }
 

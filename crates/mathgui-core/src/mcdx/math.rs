@@ -575,6 +575,8 @@ impl Translator {
             let [a, b] = two(&args)?;
             let (a, b) = (translator.expr(a)?, translator.expr(b)?);
             let each = match op {
+                Op::Add if translator.spread(&a) != translator.spread(&b) => Op::EachAdd,
+                Op::Sub if translator.spread(&a) != translator.spread(&b) => Op::EachSub,
                 Op::Mul if translator.spread(&a) && translator.spread(&b) => Op::EachMul,
                 Op::Div if translator.spread(&a) && translator.spread(&b) => Op::EachDiv,
                 Op::Pow if translator.spread(&a) => Op::EachPow,
@@ -764,6 +766,20 @@ impl Translator {
             .map(|a| self.expr(*a))
             .collect::<Result<Vec<_>, _>>()?;
         let each = values.iter().any(|v| self.spread(v));
+        if !known && subscript.is_empty() {
+            // Functions that have another name here, or that mean something else.
+            match (base.as_str(), values.as_slice()) {
+                ("linterp", [places, table, x]) if !each => {
+                    let args = vec![x.clone(), places.clone(), table.clone()];
+                    return Ok(Expr::Call("interp".into(), args));
+                }
+                ("length", [_]) => return Ok(Expr::Call("count".into(), values)),
+                ("Stdev", [_]) => return Ok(Expr::Call("stdev".into(), values)),
+                // The deviation of a whole population, and a curve through points.
+                ("stdev" | "interp", _) => return problem(format!("the function {base}")),
+                _ => {}
+            }
+        }
         let (name, mut values, numbers) = match builtins::function(&base) {
             Some(builtin) if !known && subscript.is_empty() => {
                 let numbers = matches!(builtin, builtins::Function::Numbers(..));

@@ -60,6 +60,14 @@ impl Value {
         dims.all(|e| e.dim == dim).then_some(dim)
     }
 
+    /// It as a matrix, a number as one of one element.
+    pub fn into_matrix(self) -> Matrix {
+        match self {
+            Value::Scalar(scalar) => Matrix::new(1, 1, vec![scalar]),
+            Value::Matrix(matrix) => matrix,
+        }
+    }
+
     /// What messages call it: "a number", "a column vector of 3".
     pub fn describe(&self) -> String {
         match self {

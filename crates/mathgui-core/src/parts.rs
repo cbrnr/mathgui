@@ -15,7 +15,9 @@
 use std::collections::HashMap;
 use std::ops::Range;
 
-use crate::commands::{ANGLE, ARROW, EACH_OVER, EACH_TIMES, ELEMENT_OF, RANGE, TRANSPOSE};
+use crate::commands::{
+    ANGLE, ARROW, EACH_MINUS, EACH_OVER, EACH_PLUS, EACH_TIMES, ELEMENT_OF, RANGE, TRANSPOSE,
+};
 use crate::editor::Selection;
 use crate::rows::{Caret, CaseRows, LOOP_WORDS, Node, OTHERWISE, Row, Step};
 use crate::typeset::DEFINE;
@@ -116,7 +118,7 @@ fn level(c: char) -> Option<Kind> {
         RANGE => Some(Kind::Range),
         ARROW => Some(Kind::Arrows),
         ELEMENT_OF => Some(Kind::Loops),
-        '+' | '-' | '\u{2212}' => Some(Kind::Sum),
+        '+' | '-' | '\u{2212}' | EACH_PLUS | EACH_MINUS => Some(Kind::Sum),
         '*' | '/' | '\u{B7}' | '\u{D7}' | '\u{F7}' | '\u{22C5}' | EACH_TIMES | EACH_OVER => {
             Some(Kind::Product)
         }
@@ -789,10 +791,12 @@ fn after_loop_word(text: &[char]) -> bool {
         })
 }
 
-/// The one character for the operator that `c` makes after a `.`: `⊙` for `.*`, `⊘` for `./`,
+/// The one character for the operator that `c` makes after a `.`: `⊕` for `.+`, `⊖` for `.-`, `⊙` for `.*`, `⊘` for `./`,
 /// `‥` for `..`.
 pub(crate) fn dotted_sign(c: Option<&char>) -> Option<char> {
     match c? {
+        '+' => Some(EACH_PLUS),
+        '-' | '\u{2212}' => Some(EACH_MINUS),
         '*' | '\u{B7}' | '\u{D7}' | '\u{22C5}' => Some(EACH_TIMES),
         '/' | '\u{F7}' => Some(EACH_OVER),
         '.' => Some(RANGE),

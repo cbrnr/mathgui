@@ -13,7 +13,8 @@
 //! Coordinates are in points: x from the formula's left edge, y downward from its baseline.
 
 use mathgui_core::commands::{
-    ANGLE, ARROW, EACH_OVER, EACH_TIMES, ELEMENT_OF, INTEGRAL, RANGE, TRANSPOSE, unfinished,
+    ANGLE, ARROW, EACH_MINUS, EACH_OVER, EACH_PLUS, EACH_TIMES, ELEMENT_OF, INTEGRAL, RANGE,
+    TRANSPOSE, unfinished,
 };
 use mathgui_core::look::DecimalMark;
 use mathgui_core::marks::Mark;
@@ -379,7 +380,9 @@ fn shown(c: char, italic: bool) -> (char, Class) {
         'A'..='Z' if italic => (offset(0x1D434, 'A'), Class::Ordinary),
         '-' | '\u{2212}' => (Some('\u{2212}'), Class::Binary),
         '*' | '\u{B7}' | '\u{D7}' | '\u{22C5}' => (Some('\u{22C5}'), Class::Binary),
-        '+' | '/' | '\u{F7}' | EACH_TIMES | EACH_OVER | RANGE => (Some(c), Class::Binary),
+        '+' | '/' | '\u{F7}' | EACH_PLUS | EACH_MINUS | EACH_TIMES | EACH_OVER | RANGE => {
+            (Some(c), Class::Binary)
+        }
         '=' | '<' | '>' | '\u{2264}' | '\u{2265}' | '\u{2260}' | '\u{2254}' | ELEMENT_OF
         | ARROW => (Some(c), Class::Relation),
         ',' | ';' => (Some(c), Class::Punctuation),

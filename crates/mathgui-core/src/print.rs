@@ -38,6 +38,8 @@ impl Display for Expr {
                     Op::Sub => (SUM, SUM + 1, " - "),
                     Op::Mul => (PRODUCT, PRODUCT + 1, "*"),
                     Op::Div => (PRODUCT, PRODUCT + 1, "/"),
+                    Op::EachAdd => (SUM, SUM + 1, " .+ "),
+                    Op::EachSub => (SUM, SUM + 1, " .- "),
                     Op::EachMul => (PRODUCT, PRODUCT + 1, " .* "),
                     Op::EachDiv => (PRODUCT, PRODUCT + 1, " ./ "),
                     Op::EachPow => (ATOM, POWER - 1, ".^"),
@@ -437,7 +439,7 @@ fn tightness(expr: &Expr) -> u8 {
     match expr {
         Expr::Placed(_, inner) => tightness(inner),
         Expr::Range(..) => 0,
-        Expr::Binary(Op::Add | Op::Sub, ..) => SUM,
+        Expr::Binary(Op::Add | Op::Sub | Op::EachAdd | Op::EachSub, ..) => SUM,
         Expr::Binary(Op::Mul | Op::Div | Op::EachMul | Op::EachDiv, ..) => PRODUCT,
         Expr::Neg(_) => NEG,
         Expr::Binary(Op::Polar, ..) => POLAR,
@@ -495,7 +497,7 @@ fn ends_with_quantity(operand: &Expr, min: u8, neg: bool) -> bool {
         },
         Expr::Binary(op, _, right) => {
             let right_min = match op {
-                Op::Add | Op::Sub => SUM + 1,
+                Op::Add | Op::Sub | Op::EachAdd | Op::EachSub => SUM + 1,
                 Op::Mul | Op::Div | Op::EachMul | Op::EachDiv => PRODUCT + 1,
                 Op::Pow | Op::EachPow | Op::Polar => POWER - 1,
             };

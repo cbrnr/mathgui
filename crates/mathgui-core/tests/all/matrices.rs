@@ -46,6 +46,7 @@ fn prints_and_reads_matrices() {
         "A[1, 2] =",
         "f(v) := v[1]*v[n + 1]",
         "a .* b ./ c",
+        "a .+ b*c .- (d - 1)",
         "(a + b).^2",
         "2.^v",
         "sin.(v)^2",
@@ -70,6 +71,8 @@ fn prints_and_reads_matrices() {
     assert_eq!(parse_expr("2.5*v"), parse_expr("2.5 * v"));
     // The signs formulas are typeset with.
     assert_eq!(parse_expr("a⊙b⊘c"), parse_expr("a .* b ./ c"));
+    assert_eq!(parse_expr("a⊕b⊖c"), parse_expr("a .+ b .- c"));
+    assert_eq!(parse_expr("2.+v"), parse_expr("2 .+ v"));
     assert_eq!(parse_expr("A⊤*B"), parse_expr("transpose(A)*B"));
     assert_eq!(tidy("[1,2;3,4]").as_deref(), Some("[1, 2; 3, 4]"));
 }
@@ -93,6 +96,95 @@ fn says_what_is_wrong_with_a_matrix() {
         let found = error(text);
         assert!(found.contains(message), "{text}: {found}");
     }
+}
+
+#[test]
+fn a_dot_adds_to_each_element() {
+    assert_eq!(value("[1; 2] .+ 1"), "[2; 3]");
+    assert_eq!(value("1 .- [1, 2]"), "[0, -1]");
+    assert_eq!(value("[1; 2] .+ [3; 4]"), "[4; 6]");
+    assert_eq!(value("[1 m; 0] .+ 2 m"), "[3; 2] m");
+    assert_eq!(value("2 .+ 3"), "5");
+    assert!(value("[1 m; 2 m] .+ 1 s").contains("can't be added"));
+    assert!(value("0 .+ 1 s").contains("can't be added"));
+    assert!(value("[1; 2] .- [1, 2]").contains(".- needs vectors or matrices of one shape"));
+    assert!(value("[1; 2] + 1").ends_with("can't be added: write .+ for each element"));
+    assert!(value("1 - [1; 2]").ends_with("can't be subtracted: write .- for each element"));
+    assert!(value("[1; 2] + [1, 2]").ends_with("can't be added"));
+}
+
+#[test]
+fn vectors_and_matrices_are_put_together() {
+    let v = "v := [1; 2]";
+    assert_eq!(last(&[v, "[v; 3] ="]), "[1; 2; 3]");
+    assert_eq!(last(&[v, "[0; v; v] ="]), "[0; 1; 2; 1; 2]");
+    assert_eq!(last(&[v, "[v, v] ="]), "[1, 1; 2, 2]");
+    assert_eq!(last(&[v, "[v] ="]), "[1; 2]");
+    assert_eq!(
+        last(&["A := [1, 2; 3, 4]", "[A, [5; 6]] ="]),
+        "[1, 2, 5; 3, 4, 6]"
+    );
+    assert_eq!(
+        last(&["A := [1, 2; 3, 4]", "[A, A; [0, 0, 0], 9] ="]),
+        "[1, 2, 1, 2; 3, 4, 3, 4; 0, 0, 0, 9]"
+    );
+    assert_eq!(last(&[v, "[1..3; v] ="]), "[1; 2; 3; 1; 2]");
+    assert_eq!(value("[[1 m; 2 m]; 0]"), "[1; 2; 0] m");
+    let wrong = last(&[v, "[v, 1..3] ="]);
+    assert_eq!(
+        wrong,
+        "a column vector of 3 can't be beside a column vector of 2: they need the same number of rows"
+    );
+    assert!(last(&[v, "[1, v] ="]).contains("a column vector of 2 can't be beside a number"));
+    let wrong = last(&["[1, 2; 3, 4] =", "[[1, 2]; 3] ="]);
+    assert!(
+        wrong.contains("a row with 1 column can't be below one with 2"),
+        "{wrong}"
+    );
+}
+
+#[test]
+fn data_has_a_mean_a_deviation_and_a_count() {
+    assert_eq!(value("mean([2; 4; 9])"), "5");
+    assert_eq!(value("mean([1 m, 2 m])"), "1.5 m");
+    assert_eq!(value("mean(3)"), "3");
+    assert_eq!(value("stdev([2; 4; 4; 4; 5; 5; 7; 9])"), "2.13809");
+    assert_eq!(value("stdev([1 m; 3 m])"), "1.41421 m");
+    assert_eq!(value("count([1, 2; 3, 4])"), "4");
+    assert_eq!(value("count(1..10)"), "10");
+    assert_eq!(value("count(5)"), "1");
+    assert!(value("mean([1 m; 1 s])").contains("mean needs elements of one unit"));
+    assert!(value("stdev([1])").contains("at least 2 elements"));
+    assert!(value("stdev([1; 2i])").contains("a real number"));
+}
+
+#[test]
+fn a_table_is_interpolated_between_its_points() {
+    let table = ["T := [0 K; 10 K; 30 K]", "R := [100 Ω; 104 Ω; 110 Ω]"];
+    let at = |x: &str| last(&[table[0], table[1], &format!("interp({x}, T, R) =")]);
+    assert_eq!(at("5 K"), "102 Ω");
+    assert_eq!(at("20 K"), "107 Ω");
+    for (x, r) in [("0", "100 Ω"), ("10 K", "104 Ω"), ("30 K", "110 Ω")] {
+        assert_eq!(at(x), r);
+    }
+    // An end missed only by rounding.
+    assert_eq!(value("interp(0.1 + 0.2, [0; 0.3], [1; 2])"), "2");
+    assert_eq!(
+        at("31 K"),
+        "31 K is outside the table, which goes from 0 K to 30 K"
+    );
+    assert!(at("-1 K").contains("is outside the table"));
+    assert!(at("5 m").contains("the unit of the table's, K, not m"));
+    assert!(at("T").contains("[interp(x, X, Y) for x in v]"));
+    assert!(value("interp(1, [0; 2; 1], [1; 2; 3])").contains("ascending"));
+    assert!(value("interp(1, [0; 2], [1; 2; 3])").contains("of one length"));
+    assert!(value("interp(1, [0, 1; 2, 3], [1; 2; 3; 4])").contains("needs vectors"));
+    let f = "f(t) := interp(t, T, R)";
+    let with = |line: &str| last(&[table[0], table[1], f, line]);
+    assert_eq!(with("f.([5 K; 20 K]) ="), "[102; 107] Ω");
+    // Its kinks don't trouble an integral, nor a root: 1020 K·Ω and 2140 K·Ω.
+    assert_eq!(with("integral(f(t) for t in 0 K..30 K)/(1 K) ="), "3160 Ω");
+    assert_eq!(with("root(f(t) - 107 Ω for t in 0 K..30 K) ="), "20 K");
 }
 
 #[test]
@@ -309,6 +401,8 @@ fn text_modes_syntax_typed_graphically_means_the_same() {
         "v_1[2]",
         "[f(a, b), (c)]",
         "a .* b ./ c",
+        "v .+ 1 .- x^2 .+ -a",
+        "[v, w; 0, [1, 2]]",
         "x^2 .* y",
         "v.^2 + 1",
         "sin.(v)",

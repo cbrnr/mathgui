@@ -9,8 +9,8 @@
 //! only what decides: `{1 if x = 0; sin(x)/x otherwise}` has a value at 0. Values that differ
 //! by no more than rounding ([`ROUNDING`]) are equal in every comparison.
 //!
-//! Matrices ([`crate::matrix`]) of one shape add, and `*` is the matrix product; `.*`, `./`,
-//! `.^` and `f.(v)` go element by element, a number going with each of them.
+//! Matrices ([`crate::matrix`]) of one shape add, and `*` is the matrix product; `.+`, `.-`,
+//! `.*`, `./`, `.^`, and `f.(v)` go element by element, a number going with each of them.
 //!
 //! An evaluation can be canceled from another thread ([`Scope::until`]): what repeats itself
 //! looks out for that.
@@ -26,7 +26,7 @@ use num_complex::Complex64;
 
 use crate::ast::{Big, Comparison, Condition, Expr, Form, Index, Loop, Op, Statement, Unit};
 use crate::builtins::{self, Arity, Function, unit_text};
-use crate::matrix::Matrix;
+use crate::matrix::{self, Matrix};
 use crate::units;
 use crate::value::{Scalar, Value, format};
 
@@ -322,20 +322,25 @@ impl Scope {
                 })
             }
             Expr::Matrix(rows) => {
-                let columns = rows.first().map_or(0, Vec::len);
-                let elements = rows
+                let mut count = 0;
+                let blocks = rows
                     .iter()
-                    .flatten()
-                    .map(|element| match self.eval(element, context)? {
-                        Value::Scalar(scalar) => Ok(scalar),
-                        value => Err(other(format!(
-                            "an element of a matrix is a number, not {}",
-                            value.describe()
-                        ))
-                        .about(element)),
+                    .map(|row| {
+                        row.iter()
+                            .map(|element| {
+                                let block = self.eval(element, context)?.into_matrix();
+                                count += block.elements().len();
+                                if count > MAX_ELEMENTS {
+                                    return Err(too_many().about(element));
+                                }
+                                Ok(block)
+                            })
+                            .collect()
                     })
-                    .collect::<Result<Vec<_>, _>>()?;
-                Ok(Matrix::new(rows.len(), columns, elements).into_value())
+                    .collect::<Result<Vec<Vec<_>>, _>>()?;
+                Matrix::joined(&blocks)
+                    .map(Matrix::into_value)
+                    .map_err(|((i, j), message)| other(message).about(&rows[i][j]))
             }
             Expr::Index(value, indexes) => {
                 let value = self.eval(value, context)?;
@@ -415,7 +420,7 @@ impl Scope {
                     Value::Scalar(scalar) => elements.push(scalar),
                     value => {
                         return Err(other(format!(
-                            "an element of a matrix is a number, not {}",
+                            "for makes an element of each value, a number, not {}",
                             value.describe()
                         ))
                         .about(element));
@@ -748,10 +753,7 @@ fn length(value: &Value, i: usize, count: usize) -> usize {
 /// The elements of `value` at `indexes`: their numbers in a vector, or their rows and
 /// columns.
 fn elements(value: &Value, indexes: &[Vec<usize>]) -> Result<Value, EvalError> {
-    let matrix = match value {
-        Value::Scalar(scalar) => Matrix::new(1, 1, vec![*scalar]),
-        Value::Matrix(matrix) => matrix.clone(),
-    };
+    let matrix = value.clone().into_matrix();
     let first = [1];
     let (rows, columns): (&[usize], &[usize]) = match indexes {
         [rows, columns] => (rows, columns),
@@ -810,6 +812,16 @@ fn combine(op: Op, left: Value, right: Value) -> Result<Value, EvalError> {
         })
     };
     match (op, &left, &right) {
+        (Op::EachAdd | Op::EachSub, Value::Scalar(a), Value::Scalar(b)) => {
+            arithmetic(op, *a, *b).map(Value::from)
+        }
+        (Op::EachAdd | Op::EachSub, ..) => {
+            let sign = if op == Op::EachAdd { ".+" } else { ".-" };
+            // A plain 0 fits any unit, as where matrices add.
+            for_each(sign, &[left.clone(), right.clone()], |e| {
+                matrix::add(op, e[0], e[1]).map_err(other)
+            })
+        }
         (Op::EachMul, ..) => elementwise(Op::Mul, ".*"),
         (Op::EachDiv, ..) => elementwise(Op::Div, "./"),
         (Op::EachPow, ..) => elementwise(Op::Pow, ".^"),
@@ -818,9 +830,18 @@ fn combine(op: Op, left: Value, right: Value) -> Result<Value, EvalError> {
             a.plus(op, b).map(Value::Matrix).map_err(other)
         }
         (Op::Add | Op::Sub, ..) => {
-            let verb = if op == Op::Add { "added" } else { "subtracted" };
+            let (verb, sign) = match op {
+                Op::Add => ("added", ".+"),
+                _ => ("subtracted", ".-"),
+            };
+            let number = |value: &Value| matches!(value, Value::Scalar(_));
+            let hint = if number(&left) || number(&right) {
+                format!(": write {sign} for each element")
+            } else {
+                String::new()
+            };
             Err(other(format!(
-                "{} and {} can't be {verb}",
+                "{} and {} can't be {verb}{hint}",
                 left.describe(),
                 right.describe()
             )))
@@ -992,16 +1013,17 @@ pub(crate) fn arithmetic(op: Op, left: Scalar, right: Scalar) -> Result<Scalar, 
     let (a, b) = (left.number, right.number);
     let too_large = || other("the unit's power is too large");
     let (number, dim) = match op {
-        Op::Add | Op::Sub => {
+        Op::Add | Op::Sub | Op::EachAdd | Op::EachSub => {
+            let adds = matches!(op, Op::Add | Op::EachAdd);
             if left.dim != right.dim {
-                let verb = if op == Op::Add { "added" } else { "subtracted" };
+                let verb = if adds { "added" } else { "subtracted" };
                 return Err(other(format!(
                     "{} and {} can't be {verb}",
                     unit_text(left.dim),
                     unit_text(right.dim)
                 )));
             }
-            (if op == Op::Add { a + b } else { a - b }, left.dim)
+            (if adds { a + b } else { a - b }, left.dim)
         }
         Op::Mul | Op::EachMul => (a * b, left.dim.times(right.dim).ok_or_else(too_large)?),
         Op::Div | Op::EachDiv if b == zero => return Err(other("division by zero")),
