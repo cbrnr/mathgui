@@ -334,6 +334,18 @@ fn says_why_and_where_text_does_not_parse() {
         ("f()", "an argument is missing", ")"),
         ("()", "the parentheses are empty", ")"),
         ("2 $ 3", "$ has no meaning here", "$"),
+        (
+            "x := 1,5",
+            "decimal places follow a point, not a comma: 1.5",
+            ",",
+        ),
+        (
+            "2*(1,25 + x)",
+            "decimal places follow a point, not a comma: 1.25",
+            ",",
+        ),
+        ("1, 5", ", has no meaning here", ","),
+        ("x,5", ", has no meaning here", ","),
         ("f(1 2)", "a , or ) is missing", "2"),
         ("1e999", "the number is too large", "1e999"),
     ];

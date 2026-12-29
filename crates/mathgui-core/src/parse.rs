@@ -747,8 +747,33 @@ impl Parser {
             Token::Number(_) | Token::Imaginary(_) | Token::Name(_) | Token::Open => {
                 Err(self.error(format!("an operator is missing before {}", self.peek())))
             }
-            token => Err(self.error(format!("{token} has no meaning here"))),
+            token => Err(self
+                .decimal_comma()
+                .unwrap_or_else(|| self.error(format!("{token} has no meaning here")))),
         }
+    }
+
+    /// The error for a comma that comes next, typed in a number instead of a point: `1,5`.
+    fn decimal_comma(&self) -> Option<ParseError> {
+        let before = self.at.checked_sub(1)?;
+        let [whole, comma, places] = self.tokens.get(before..=self.at + 1)? else {
+            return None;
+        };
+        let (
+            (Token::Number(_), whole),
+            (Token::Comma, comma),
+            (Token::Number(_) | Token::Imaginary(_), places),
+        ) = (whole, comma, places)
+        else {
+            return None;
+        };
+        let number = whole.end == comma.start && comma.end == places.start;
+        number.then(|| {
+            let (whole, places) = (&self.text[whole.clone()], &self.text[places.clone()]);
+            self.error(format!(
+                "decimal places follow a point, not a comma: {whole}.{places}"
+            ))
+        })
     }
 
     /// A point of a plot: a pair, or what an expression gives.
@@ -1900,7 +1925,9 @@ impl Parser {
                 Ok(())
             }
             Token::End => Err(self.error("a ) is missing")),
-            token => Err(self.error(format!("a ) is missing before {token}"))),
+            token => Err(self
+                .decimal_comma()
+                .unwrap_or_else(|| self.error(format!("a ) is missing before {token}")))),
         }
     }
 }
