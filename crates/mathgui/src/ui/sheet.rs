@@ -237,6 +237,9 @@ pub struct Sheet {
     /// Where the worksheet is on screen: a press outside it (on the toolbar, the palette,
     /// the menus) leaves the keyboard with the text field that has it.
     area: Rect,
+    /// What is wrong with the formula edited and the frame around it on the screen, to be
+    /// shown once all regions are drawn.
+    message: Option<(Rect, String)>,
     /// Whether a menu was open when the worksheet was last shown.
     popup: bool,
     /// How far the worksheet was scrolled when last shown.
@@ -303,6 +306,7 @@ impl Sheet {
             clicked: None,
             ended: Vec::new(),
             area: Rect::NOTHING,
+            message: None,
             popup: false,
             scrolled: Vec2::ZERO,
             to_top: false,
@@ -1150,6 +1154,9 @@ impl Sheet {
             self.mark_off_page(ui, &colors);
             self.draw_dragged(ui.painter(), &colors);
             // Over the regions, wherever they are.
+            if let Some((edited, message)) = self.message.take() {
+                show_message(ui, edited, message, colors.error);
+            }
             self.plot_panel(ui, keys, &colors);
             // The pages, and their count in headers and footers, go by where the regions were.
             let counted = self.last_drawn() == last || self.state.worksheet.headers.is_empty();
@@ -1692,13 +1699,7 @@ impl Sheet {
         match &shown {
             Shown::Error(message) => {
                 if focused {
-                    ui.painter().text(
-                        pos2(rect.left(), outer.bottom() + 2.0 * zoom),
-                        egui::Align2::LEFT_TOP,
-                        message,
-                        FontId::proportional(12.0 * zoom),
-                        colors.error,
-                    );
+                    self.message = Some((outer, message.clone()));
                 } else if response.hovered() || handle.hovered() {
                     egui::Tooltip::always_open(
                         ctx.clone(),
@@ -1970,13 +1971,7 @@ impl Sheet {
         let inks = self.inks(&shown, colors);
         self.formula_edited(ui, id, &body, at, &laid, &inks, colors.active);
         if let Shown::Error(message) = &shown {
-            ui.painter().text(
-                pos2(rect.left(), outer.bottom() + 2.0 * zoom),
-                egui::Align2::LEFT_TOP,
-                message,
-                FontId::proportional(12.0 * zoom),
-                colors.error,
-            );
+            self.message = Some((outer, message.clone()));
         }
         self.drawn.push(self.drawn_at(index, rect, rect));
         if handle.clicked() {
@@ -2817,6 +2812,44 @@ fn baseline(ui: &Ui, font: &FontId) -> f32 {
 /// `at` on the grid.
 fn snap(at: Pos2) -> Pos2 {
     pos2((at.x / GRID).round() * GRID, (at.y / GRID).round() * GRID)
+}
+
+/// Shows what is wrong with the formula in the frame `edited` below it, or above it where the
+/// window has no room below, on a background of its own, as it may lie over other regions. As
+/// large at any zoom, as tooltips are.
+fn show_message(ui: &Ui, edited: Rect, message: String, color: Color32) {
+    const GAP: f32 = 4.0;
+    const WIDTH: f32 = 360.0;
+    let window = ui.clip_rect().shrink(GAP);
+    let padding = vec2(8.0, 5.0);
+    let wrap = WIDTH.min(window.width() - 2.0 * padding.x).max(0.0);
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let text = ui.painter().layout(message, font, color, wrap);
+    let size = text.size() + 2.0 * padding;
+    let below = edited.bottom() + GAP;
+    let above = edited.top() - GAP - size.y;
+    let top = if below + size.y > window.bottom() && above >= window.top() {
+        above
+    } else {
+        below
+    };
+    let left = edited
+        .left()
+        .min(window.right() - size.x)
+        .max(window.left());
+    let rect = Rect::from_min_size(pos2(left, top), size);
+    let visuals = ui.visuals();
+    let corners = visuals.menu_corner_radius;
+    ui.painter()
+        .add(visuals.popup_shadow.as_shape(rect, corners));
+    ui.painter().rect(
+        rect,
+        corners,
+        visuals.window_fill,
+        visuals.window_stroke,
+        StrokeKind::Inside,
+    );
+    ui.painter().galley(rect.min + padding, text, color);
 }
 
 /// The worksheet's colors: paper, its edge, the text, errors, links and the

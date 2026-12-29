@@ -1330,6 +1330,64 @@ fn the_palette_scrolls_in_a_low_window() {
 }
 
 #[test]
+fn an_error_shows_over_the_regions_around_the_formula_edited() {
+    for mode in [FormulaMode::Graphical, FormulaMode::Text] {
+        let mut harness = window_in(mode);
+        type_formulas(&mut harness, &["x := 3 m + 4 s", "y := h_max*2", "z := 1"]);
+        press(&mut harness, Key::Escape);
+        // Where the message is, and what is drawn after its background.
+        let message = |harness: &Harness<'_, App>| {
+            let mut shapes = shapes(harness);
+            // In the order they are drawn.
+            shapes.reverse();
+            let at = shapes.iter().position(|shape| {
+                matches!(shape, egui::Shape::Text(text) if text.galley.text().contains("can't be added"))
+            });
+            let at = at.expect("the message");
+            let egui::Shape::Rect(back) = shapes[at - 1] else {
+                panic!("no background");
+            };
+            assert_eq!(back.fill.a(), 255);
+            let rect = back.rect;
+            let over = shapes[at + 1..]
+                .iter()
+                .filter(|shape| !matches!(shape, egui::Shape::Noop))
+                .any(|shape| shape.visual_bounding_rect().intersects(rect));
+            assert!(!over, "something is drawn over it");
+            rect
+        };
+        let first = harness.state().sheet().region_rect(0).expect("drawn");
+        click(&mut harness, first.center());
+        calculate(&mut harness);
+        harness.run_steps(2);
+        let rect = message(&harness);
+        let next = harness.state().sheet().region_rect(1).expect("drawn");
+        assert!(
+            rect.top() >= first.bottom() && rect.intersects(next),
+            "{rect}"
+        );
+        if let Some(dir) = std::env::var_os("MATHGUI_SCREENSHOTS") {
+            let dir = std::path::PathBuf::from(dir);
+            harness.ctx.set_theme(match mode {
+                FormulaMode::Graphical => egui::Theme::Light,
+                FormulaMode::Text => egui::Theme::Dark,
+            });
+            harness.run_steps(3);
+            let picture = harness.render().expect("a picture");
+            picture
+                .save(dir.join(format!("error-{mode:?}.png")))
+                .expect("written");
+        }
+        // Without room below, it is above.
+        harness.set_size(vec2(700.0, first.bottom() + 12.0));
+        harness.run_steps(4);
+        let rect = message(&harness);
+        let edited = harness.state().sheet().region_rect(0).expect("drawn");
+        assert!(rect.bottom() <= edited.top(), "{rect} {edited}");
+    }
+}
+
+#[test]
 fn a_page_larger_than_the_window_goes_on_to_its_edges() {
     let mut harness = window();
     harness.set_size(vec2(700.0, 480.0));
