@@ -271,3 +271,29 @@ proptest! {
         }
     }
 }
+
+#[test]
+fn a_plot_of_the_largest_and_smallest_numbers_is_drawn_in_its_frame() {
+    for formula in [
+        "(1, 1e249)",
+        "(-1e249, 1e-249)",
+        "([-1e249; 1e249], [1e249; -1e249])",
+        "0 -> (1e249, 1e-249)",
+        "1e249*t for t in 0..1",
+    ] {
+        for look in ["", "\nequal on", "\norigin on"] {
+            let laid = plot(&format!("curve {formula}{look}"));
+            let frame = laid.frame;
+            let drawn = points(&laid, Ink::Curve(1)).concat();
+            assert!(!drawn.is_empty(), "{formula}{look}");
+            // A point or an arrowhead may reach over the frame by its own size.
+            for [x, y] in drawn {
+                let inside = x >= frame.left - 8.0
+                    && x <= frame.right + 8.0
+                    && y >= frame.top - 8.0
+                    && y <= frame.bottom + 8.0;
+                assert!(inside, "{formula}{look}: {x}, {y} in {frame:?}");
+            }
+        }
+    }
+}

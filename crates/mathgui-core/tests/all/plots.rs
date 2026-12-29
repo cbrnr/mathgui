@@ -287,6 +287,72 @@ fn a_logarithmic_axis_has_powers_of_ten() {
 }
 
 #[test]
+fn axes_have_limits_and_ticks_however_large_or_small_the_values() {
+    let numbers = [
+        "1.7e308", "-1.7e308", "1e300", "1e249", "-1e249", "1", "0", "1e-249", "1e-300", "5e-324",
+    ];
+    for a in numbers {
+        for b in numbers {
+            for formula in [
+                format!("({a}, {b})"),
+                format!("([{a}; {b}], [{b}; {a}])"),
+                format!("({a}, {b}) -> ({b}, {a})"),
+                format!("t for t in {a}..{b}"),
+                format!("{a}*t + {b} for t in 0..1"),
+            ] {
+                for log in [false, true] {
+                    for limits in [false, true] {
+                        let traced = traced_as(&[], &[&formula], |plot| {
+                            (plot.x.log, plot.y.log) = (log, log);
+                            if limits {
+                                plot.y.from = Some(a.into());
+                                plot.x.to = Some(b.into());
+                            }
+                        });
+                        for scale in [&traced.x, &traced.y] {
+                            let shown =
+                                format!("{formula} log: {log}, limits: {limits}: {scale:?}");
+                            assert!(scale.from < scale.to, "{shown}");
+                            assert!((scale.to - scale.from).is_finite(), "{shown}");
+                            let (ticks, _) = scale.ticks();
+                            assert!((1..50).contains(&ticks.len()), "{shown}");
+                            for tick in ticks {
+                                let place = scale.place_shown(tick.at);
+                                assert!((-1e-6..=1.0 + 1e-6).contains(&place), "{shown} {tick:?}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn what_is_too_large_or_too_small_to_draw_is_said() {
+    let large = "its values are too large to draw";
+    assert_eq!(error(&[], "(1, 1.7e308)"), large);
+    assert_eq!(error(&[], "(0, 0) -> (1, -1e300)"), large);
+    assert_eq!(
+        error(&[], "t for t in 0..1e300"),
+        "the range is too large to draw"
+    );
+    // Beside others it is left out, as what has no value.
+    let some = traced(&["([1; 2; 3], [1; 1e300; 3])"]);
+    assert_eq!(
+        trace(&some, 0).drawing,
+        Drawing::Points(vec![[1.0, 1.0], [3.0, 3.0]])
+    );
+    // Next to nothing is 0, but a logarithmic axis has no 0.
+    let small = traced(&["(1, 1e-300)"]);
+    assert_eq!(trace(&small, 0).drawing, Drawing::Points(vec![[1.0, 0.0]]));
+    let log = traced_as(&[], &["(1, 1e-300)"], |plot| plot.y.log = true);
+    assert_eq!(log.errors(), ["its values are too small to draw"]);
+    let limit = traced_as(&[], &["(1, 2)"], |plot| plot.y.to = Some("1e300".into()));
+    assert_eq!(limit.errors(), ["y to: the limit is too large to draw"]);
+}
+
+#[test]
 fn a_plot_sees_only_what_is_above_it() {
     let text = "# mathgui 1\n@plot 0,10 100x100\ncurve a*x for x in 0..1\n@math 0,20\na := 2\n";
     let worksheet = Worksheet::read(text).expect("a worksheet");

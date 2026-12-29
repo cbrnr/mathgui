@@ -66,7 +66,9 @@ impl Scale {
     /// Where `number`, in the axis's unit, is on it.
     pub fn place_shown(&self, number: f64) -> f64 {
         if self.log {
-            (number / self.from).log10() / (self.to / self.from).log10()
+            // Not of quotients, which may be larger than any number.
+            let from = self.from.log10();
+            (number.log10() - from) / (self.to.log10() - from)
         } else {
             (number - self.from) / (self.to - self.from)
         }

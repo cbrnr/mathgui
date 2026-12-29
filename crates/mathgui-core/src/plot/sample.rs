@@ -132,9 +132,10 @@ impl Page {
         })
     }
 
-    /// Whether `at` can be on the axes: logarithmic ones have only what is above 0.
-    fn holds(&self, at: [f64; 2]) -> bool {
-        (0..2).all(|k| !self.log[k] || at[k] > 0.0)
+    /// `at` as the axes can show it, or why they can't.
+    fn drawable(&self, at: [f64; 2]) -> Result<[f64; 2], String> {
+        let on = |k: usize| drawable(at[k], self.log[k], "its values are");
+        Ok([on(0)?, on(1)?])
     }
 }
 
@@ -285,8 +286,7 @@ fn limit(
     let value = scope.value(&expr, &[]).map_err(explain)?;
     match value {
         Value::Scalar(scalar) => match real(scalar) {
-            Some(number) if log && number <= 0.0 => Err(NOT_ABOVE_0.into()),
-            Some(number) => Ok(quantity(number, scalar.dim)),
+            Some(number) => Ok(quantity(drawable(number, log, "the limit is")?, scalar.dim)),
             None => Err(format!(
                 "a limit is a real number, not {}",
                 format(&scalar.into(), None)
@@ -372,6 +372,26 @@ fn quantity(number: f64, dim: Dim) -> Scalar {
     }
 }
 
+/// The largest number drawn, and 1 over the smallest: far enough from the largest there is for
+/// an axis to go on beyond it, and to show it in another unit.
+const LARGEST: f64 = 1e250;
+
+/// `number` as an axis can show it, next to nothing as 0, or why it can't. `what` begins the
+/// message.
+fn drawable(number: f64, log: bool, what: &str) -> Result<f64, String> {
+    if log && number <= 0.0 {
+        Err(NOT_ABOVE_0.into())
+    } else if number.abs() > LARGEST {
+        Err(format!("{what} too large to draw"))
+    } else if number.abs() >= 1.0 / LARGEST {
+        Ok(number)
+    } else if log {
+        Err(format!("{what} too small to draw"))
+    } else {
+        Ok(0.0)
+    }
+}
+
 const NOT_ABOVE_0: &str = "a logarithmic axis has only numbers above 0";
 
 fn other(message: impl Into<String>) -> EvalError {
@@ -415,7 +435,7 @@ fn found(scope: &Scope, graph: &Graph, page: &Page) -> Result<Found, EvalError> 
         let t = |part: f64| match part {
             0.0 => from,
             1.0 => to,
-            _ if log => from * (to / from).powf(part),
+            _ if log => from.powf(1.0 - part) * to.powf(part),
             _ => from + (to - from) * part,
         };
         let mut sample = |part: f64| values.take(at(quantity(t(part), dim)));
@@ -456,6 +476,11 @@ fn ends(scope: &Scope, from: &Expr, to: &Expr, log: bool) -> Result<(f64, f64, D
             "the x axis is logarithmic, so the range has to begin above 0",
         ));
     }
+    let end = |number| drawable(number, log, "the range is").map_err(other);
+    let (from, to) = (end(from)?, end(to)?);
+    if from >= to {
+        return Err(other("the range is too small to draw"));
+    }
     Ok((from, to, dim))
 }
 
@@ -466,8 +491,8 @@ struct Values<'a> {
     /// The first error of the evaluation.
     error: Option<EvalError>,
     complex: bool,
-    /// Whether a point wasn't above 0 on a logarithmic axis.
-    low: bool,
+    /// Why the axes can't show the first point they can't.
+    outside: Option<String>,
 }
 
 impl<'a> Values<'a> {
@@ -477,7 +502,7 @@ impl<'a> Values<'a> {
             dims: [Shared::default(); 2],
             error: None,
             complex: false,
-            low: false,
+            outside: None,
         }
     }
 
@@ -507,11 +532,13 @@ impl<'a> Values<'a> {
         for (shared, value) in self.dims.iter_mut().zip(point) {
             shared.takes(value)?;
         }
-        if !self.page.holds([x, y]) {
-            self.low = true;
-            return Ok(None);
+        match self.page.drawable([x, y]) {
+            Ok(point) => Ok(Some(point)),
+            Err(why) => {
+                self.outside.get_or_insert(why);
+                Ok(None)
+            }
         }
-        Ok(Some([x, y]))
     }
 
     /// Why there is no point at all.
@@ -521,8 +548,8 @@ impl<'a> Values<'a> {
                 "its values are complex: draw abs(z), arg(z), or Re(z), or the points (Re(z), Im(z))",
             );
         }
-        if self.low {
-            return other(NOT_ABOVE_0);
+        if let Some(why) = &self.outside {
+            return other(why);
         }
         let error = self.error.clone();
         error.unwrap_or_else(|| other("there is nothing to draw"))
@@ -615,10 +642,7 @@ fn arrows(scope: &Scope, ends: &[Point], graph: &Graph, page: &Page) -> Result<F
                 dims[k].takes(parts[k])?;
                 point[k] = parts[k].number.re;
             }
-            if !page.holds(point) {
-                return Err(other(NOT_ABOVE_0));
-            }
-            points.push(point);
+            points.push(page.drawable(point).map_err(other)?);
         }
         arrows.extend(points.windows(2).map(|pair| [pair[0], pair[1]]));
         Ok(())
