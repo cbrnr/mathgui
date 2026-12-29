@@ -2229,6 +2229,7 @@ dependencies = [
  "rfd",
  "usvg 0.47.0",
  "windows-sys 0.61.2",
+ "winit",
  "winresource",
  "zbus",
  "zip",

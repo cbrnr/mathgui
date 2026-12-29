@@ -2,6 +2,7 @@
 //! the file the worksheet is kept in.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use anyhow::Result;
 use eframe::egui::{self, Event, Ui};
@@ -15,6 +16,7 @@ use crate::app_mode::AppMode;
 use crate::document::{self, ExportFormat, FileDialogs, SystemDialogs};
 use crate::keymap::{Keymap, Platform};
 use crate::native_menu::NativeMenu;
+use crate::opened::Inbox;
 use crate::recent::RecentFiles;
 use crate::recovery::{self, Found, Recovery};
 use crate::settings::{Settings, Theme};
@@ -159,6 +161,9 @@ pub struct App {
     importing: Option<Worksheet>,
     /// What waits for the answer to whether the changes should be saved first.
     question: Option<Pending>,
+    /// Files the system hands over (Finder on macOS), once
+    /// [`receive_opened`](Self::receive_opened) says where they arrive.
+    opened: Option<Arc<Inbox>>,
     /// A message shown until it is dismissed.
     notice: Option<String>,
     /// Whether the tour was shown, in this run or an earlier one.
@@ -221,6 +226,7 @@ impl App {
             exporting: None,
             importing: None,
             question: None,
+            opened: None,
             notice: None,
             tour_shown: false,
             closing: false,
@@ -405,14 +411,44 @@ impl App {
 
     /// Shows what the window starts with: the worksheet in the file at `path`, or without
     /// one the tour, if `storage` tells it was never shown. Without a storage to keep that
-    /// it was, the page is empty. The Recent Files menu gets the files `storage` keeps.
+    /// it was, the page is empty. A file the system handed over already takes the tour's
+    /// place. The Recent Files menu gets the files `storage` keeps.
     pub fn open_first(&mut self, path: Option<&Path>, storage: Option<&dyn eframe::Storage>) {
         self.tour_shown = storage.is_none_or(|s| s.get_string(TOUR_SHOWN_KEY).is_some());
         self.recent = RecentFiles::load(storage);
         match path {
             Some(path) => self.open(path),
-            None if !self.tour_shown => self.open_tour(),
+            None if !self.tour_shown && !self.has_opened() => self.open_tour(),
             None => {}
+        }
+    }
+
+    /// Opens the files the system hands over through `inbox` (see [`crate::opened`]) from now
+    /// on, as Open does.
+    pub fn receive_opened(&mut self, ctx: &egui::Context, inbox: Arc<Inbox>) {
+        inbox.wake(ctx);
+        self.opened = Some(inbox);
+    }
+
+    /// Whether a file the system handed over waits to be opened.
+    fn has_opened(&self) -> bool {
+        self.opened.as_ref().is_some_and(|inbox| !inbox.is_empty())
+    }
+
+    /// Opens a file the system handed over (the first, if several, as the window shows one
+    /// worksheet). While a question or notice is shown, it waits. The file already shown
+    /// stays as it is, with its unsaved changes.
+    fn take_opened(&mut self, ctx: &egui::Context) {
+        if self.dialog_open() {
+            return;
+        }
+        let path = self.opened.as_ref().map(|inbox| inbox.take());
+        let Some(path) = path.and_then(|paths| paths.into_iter().next()) else {
+            return;
+        };
+        let shown = self.path.as_deref();
+        if !shown.is_some_and(|shown| document::is_same_file(shown, &path)) {
+            self.after_saving(ctx, Pending::Open(path));
         }
     }
 
@@ -823,6 +859,7 @@ impl App {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.question = Some(Pending::Close);
         }
+        self.take_opened(&ctx);
         self.update_title(&ctx);
 
         let mut actions = self
@@ -1308,6 +1345,8 @@ pub fn run(path: Option<PathBuf>) -> Result<()> {
         ..Default::default()
     };
     avoid_vulkan_on_windows(&mut options.wgpu_options.wgpu_setup);
+    let inbox = Arc::new(Inbox::new());
+    let receiving = inbox.clone();
     let creator: eframe::AppCreator<'static> = Box::new(move |cc| {
         let options = Options {
             settings: Settings::load(cc.storage),
@@ -1327,13 +1366,58 @@ pub fn run(path: Option<PathBuf>) -> Result<()> {
             app.set_chrome(chrome);
         }
         app.start(&cc.egui_ctx);
+        // Before the first worksheet is chosen: files the app was started for are there.
+        app.receive_opened(&cc.egui_ctx, receiving);
         app.open_first(path.as_deref(), cc.storage);
         if let Some(directory) = eframe::storage_dir(APP_ID) {
             app.recover_from(&directory.join("recovery"));
         }
         Ok(Box::new(app))
     });
+    run_window(options, creator, inbox)
+}
+
+/// Runs the window on eframe's own event loop: Windows and Linux hand over files only as
+/// arguments.
+#[cfg(not(target_os = "macos"))]
+fn run_window(
+    options: eframe::NativeOptions,
+    creator: eframe::AppCreator<'static>,
+    _inbox: Arc<Inbox>,
+) -> Result<()> {
     eframe::run_native(APP_NAME, options, creator)
+        .map_err(|e| anyhow::anyhow!("cannot open a window: {e}"))
+}
+
+/// Runs the window on an event loop built here, so that winit's app delegate can receive
+/// the files Finder hands over (into `inbox`) before the app has launched: those it was
+/// started for arrive before then.
+#[cfg(target_os = "macos")]
+fn run_window(
+    options: eframe::NativeOptions,
+    creator: eframe::AppCreator<'static>,
+    inbox: Arc<Inbox>,
+) -> Result<()> {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::NSApplication;
+
+    let event_loop = winit::event_loop::EventLoop::<eframe::UserEvent>::with_user_event()
+        .build()
+        .map_err(|e| anyhow::anyhow!("cannot open a window: {e}"))?;
+    crate::opened::receive_on(inbox);
+    let mtm = MainThreadMarker::new()
+        .ok_or_else(|| anyhow::anyhow!("the window must be opened on the main thread"))?;
+    // Winit's delegate, which it set while building the event loop.
+    match NSApplication::sharedApplication(mtm).delegate() {
+        Some(delegate) => {
+            let delegate: &objc2::runtime::AnyObject = delegate.as_ref();
+            crate::opened::add_open_urls(delegate.class());
+        }
+        None => eprintln!("mathgui: no app delegate, files from Finder can't be opened"),
+    }
+    let mut app = eframe::create_native(APP_NAME, options, creator, &event_loop);
+    event_loop
+        .run_app(&mut app)
         .map_err(|e| anyhow::anyhow!("cannot open a window: {e}"))
 }
 

@@ -115,6 +115,11 @@ pub fn is_mcdx(path: &Path) -> bool {
         .is_some_and(|e| e.eq_ignore_ascii_case(IMPORT_EXTENSION))
 }
 
+/// Whether `a` and `b` are the same file, however their paths are written; not if one is gone.
+pub fn is_same_file(a: &Path, b: &Path) -> bool {
+    matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
+}
+
 /// Reads the worksheet in the file at `path`.
 pub fn read(path: &Path) -> Result<Worksheet> {
     let text =

@@ -716,7 +716,7 @@ fn only_the_first_start_shows_the_tour() {
 }
 
 /// A worksheet file at `path` with one formula.
-fn worksheet_file(path: &std::path::Path, formula: &str) {
+pub fn worksheet_file(path: &std::path::Path, formula: &str) {
     let sheet = Worksheet {
         regions: vec![math(72.0, 72.0, formula)],
         ..Worksheet::default()
@@ -2534,7 +2534,7 @@ fn command_and_the_mouse_wheel_zoom_about_the_pointer() {
 
 /// Storage in memory, as eframe keeps settings between runs.
 #[derive(Default)]
-struct Memory(std::collections::HashMap<String, String>);
+pub struct Memory(std::collections::HashMap<String, String>);
 
 impl eframe::Storage for Memory {
     fn get_string(&self, key: &str) -> Option<String> {

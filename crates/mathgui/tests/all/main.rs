@@ -6,6 +6,7 @@ mod built_ins;
 mod cli;
 mod headers;
 mod icon;
+mod opened;
 mod pages;
 mod plots;
 mod recovery;
