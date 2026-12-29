@@ -111,6 +111,7 @@ fn a_unit_follows_its_number_over_a_fraction_bar() {
     assert_eq!(typeset("1 kg*m/(s^2*A)"), "1{kg*m/s^{2}*A}");
     assert_eq!(typeset("2 s^-1"), "2s^{-1}");
     assert_eq!(typeset("1.5e9 Hz"), "1.5×10^{9}Hz");
+    assert_eq!(typeset("4*10^-3 m"), "4*10^{-3}m");
     assert_eq!(typeset("4i Ω"), "4iΩ");
     assert_eq!(typeset("(3 + 4i) Ω"), "(3+4i)Ω");
     assert_eq!(typeset("(0 °C)*(in) °C"), "(0°C)*(in)°C");

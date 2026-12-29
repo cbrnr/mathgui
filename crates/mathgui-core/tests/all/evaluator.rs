@@ -158,7 +158,7 @@ proptest! {
             let mut worksheet = worksheet(&formulas);
             // Its regions' order in the file is not that on the page.
             worksheet.regions.reverse();
-            worksheet.regions.push(Region { rounding: None, x: 0.0, y: 0.0, content: Content::Math(String::new()) });
+            worksheet.regions.push(Region { rounding: None, powers: None, x: 0.0, y: 0.0, content: Content::Math(String::new()) });
             let results = evaluator.evaluate(&worksheet, &Arc::default());
             prop_assert_eq!(results, Some(worksheet.evaluate()), "{:?}", formulas);
         }

@@ -55,8 +55,12 @@ impl Display for Expr {
                 f.write_str(text)?;
                 // `2^-1` reads well; `a - -b` and `a*-b` don't.
                 let power = matches!(op, Op::Pow | Op::EachPow);
-                // `2^((a + b)[1])`: parentheses right after `^` are the exponent.
-                if power && starts_with_indexed_group(right) {
+                // `2^((a + b)[1])`: parentheses right after `^` are the exponent. And
+                // `4*10^(3 m)`: without them, the unit is that of the whole.
+                let over = matches!(op, Op::Div | Op::EachDiv);
+                if power && (starts_with_indexed_group(right) || is_signed_quantity(right))
+                    || over && starts_scaled(right)
+                {
                     return write!(f, "({right})");
                 }
                 operand_of(f, right, right_min, power && !negated_polar(right))
@@ -67,7 +71,9 @@ impl Display for Expr {
                     Expr::Number(_) | Expr::Imaginary(_) | Expr::Matrix(_) | Expr::Loops(..) => {
                         write!(f, "{number}")?;
                     }
-                    _ if polar_quantity(number, unit) => write!(f, "{number}")?,
+                    _ if polar_quantity(number, unit) || is_scaled(number) => {
+                        write!(f, "{number}")?;
+                    }
                     _ => write!(f, "({number})")?,
                 }
                 if unit.factors != [("\u{B0}".to_owned(), 1)] {
@@ -337,7 +343,9 @@ fn bare_angle(angle: &Expr) -> bool {
     match inner {
         // A matrix takes its unit whole: `[1; 2] rad*s`.
         Expr::Quantity(number, unit) => {
-            units::is_angle(unit) && !matches!(**number, Expr::Matrix(_) | Expr::Loops(..))
+            units::is_angle(unit)
+                && !matches!(**number, Expr::Matrix(_) | Expr::Loops(..))
+                && !is_scaled(number)
         }
         Expr::Number(_)
         | Expr::Imaginary(_)
@@ -346,6 +354,44 @@ fn bare_angle(angle: &Expr) -> bool {
         | Expr::CallEach(..)
         | Expr::Binary(Op::Pow | Op::EachPow, ..) => true,
         _ => false,
+    }
+}
+
+/// Whether `number` is one times a power of ten, both written out, which takes a unit
+/// without parentheses: `4*10^-3 m`.
+pub(crate) fn is_scaled(number: &Expr) -> bool {
+    let Expr::Binary(Op::Mul, value, ten) = number else {
+        return false;
+    };
+    let Expr::Binary(Op::Pow, ten, power) = &**ten else {
+        return false;
+    };
+    let power = match &**power {
+        Expr::Neg(power) => power,
+        power => power,
+    };
+    matches!(**value, Expr::Number(_))
+        && matches!(**ten, Expr::Number(10.0))
+        && matches!(*power, Expr::Number(n) if n.fract() == 0.0)
+}
+
+/// Whether `expr` begins with a quantity whose number [`is_scaled`], which a `/` before it
+/// would split.
+pub(crate) fn starts_scaled(expr: &Expr) -> bool {
+    match expr {
+        Expr::Quantity(number, unit) => {
+            is_scaled(number) || polar_quantity(number, unit) && starts_scaled(number)
+        }
+        Expr::Binary(Op::Polar, magnitude, _) => starts_scaled(magnitude),
+        _ => false,
+    }
+}
+
+/// Whether `expr` is a quantity, perhaps negated.
+fn is_signed_quantity(expr: &Expr) -> bool {
+    match expr {
+        Expr::Neg(inner) => is_signed_quantity(inner),
+        expr => matches!(expr, Expr::Quantity(..)),
     }
 }
 

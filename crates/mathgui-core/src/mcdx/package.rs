@@ -200,6 +200,7 @@ impl Reader<'_> {
     fn add(&mut self, (x, y): (f32, f32), content: Content) {
         self.regions.push(Region {
             rounding: None,
+            powers: None,
             x,
             y,
             content,

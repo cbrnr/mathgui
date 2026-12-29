@@ -10,7 +10,8 @@
 //!   The unit goes on through `*` and `/` followed by a unit's name or by parentheses
 //!   holding only units, and through whole powers: `9.81 m/s^2`, `1 kg/(m*s)`. So
 //!   `(5 m)/s` divides by a variable `s`. A number is never multiplied without `*`: `2x`
-//!   is an error. In a function's body, a parameter named like a unit after a number is
+//!   is an error. A number times a power of ten is one number to its unit: `4*10^-3 m` is
+//!   `4e-3 m`. In a function's body, a parameter named like a unit after a number is
 //!   an error too, as it reads either way.
 //! - `r∠φ` is the complex number of magnitude `r` and angle `φ`, in radians unless it has a
 //!   unit (`5∠30°`); `@` and `\angle` are read as `∠`. It binds tighter than `*`, `/` and
@@ -973,8 +974,14 @@ impl Parser {
         let value = match token {
             Token::Number(value) => {
                 let start = self.span().start;
-                self.next();
-                self.quantity(Expr::Number(value), start)?
+                let scaled = self.scaled_quantity(value, start)?;
+                match scaled {
+                    Some(quantity) => quantity,
+                    None => {
+                        self.next();
+                        self.quantity(Expr::Number(value), start)?
+                    }
+                }
             }
             Token::Imaginary(value) => {
                 let start = self.span().start;
@@ -1544,6 +1551,63 @@ impl Parser {
             Some(unit) => Expr::quantity(number, unit),
             None => number,
         })
+    }
+
+    /// The quantity that starts with the number `value`, next at `start`, if that is
+    /// multiplied by a power of ten and a unit follows: `4*10^-3 m`, as `4e-3 m`. After a
+    /// `/`, `^` or `∠` it is none, which would take only the number before the `*`.
+    fn scaled_quantity(&mut self, value: f64, start: usize) -> Result<Option<Expr>, ParseError> {
+        let before = self.tokens[..self.at]
+            .iter()
+            .rev()
+            .map(|(token, _)| token)
+            .find(|token| !matches!(token, Token::Minus | Token::Plus));
+        if let Some(
+            Token::Slash | Token::EachSlash | Token::Caret | Token::EachCaret | Token::Angle,
+        ) = before
+        {
+            return Ok(None);
+        }
+        let mut ahead = self.tokens[self.at + 1..].iter().map(|(token, _)| token);
+        let mut taken = 1;
+        let mut next = || {
+            taken += 1;
+            ahead.next()
+        };
+        if next() != Some(&Token::Star)
+            || next() != Some(&Token::Number(10.0))
+            || next() != Some(&Token::Caret)
+        {
+            return Ok(None);
+        }
+        let mut token = next();
+        let open = token == Some(&Token::Open);
+        if open {
+            token = next();
+        }
+        let minus = token == Some(&Token::Minus);
+        if minus {
+            token = next();
+        }
+        let power = match token {
+            Some(&Token::Number(power)) if power.fract() == 0.0 => Expr::Number(power),
+            _ => return Ok(None),
+        };
+        if open && next() != Some(&Token::Close) {
+            return Ok(None);
+        }
+        let (at, last_end) = (self.at, self.last_end);
+        for _ in 0..taken {
+            self.next();
+        }
+        let power = if minus { -power } else { power };
+        let ten = Expr::binary(Op::Pow, Expr::Number(10.0), power);
+        let number = Expr::binary(Op::Mul, Expr::Number(value), ten);
+        let unit = self.quantity_unit(start)?;
+        if unit.is_none() {
+            (self.at, self.last_end) = (at, last_end);
+        }
+        Ok(unit.map(|unit| Expr::quantity(number, unit)))
     }
 
     /// The unit after the number that starts at `start`, if one follows: a name (which must

@@ -145,6 +145,10 @@ fn the_units_in_text_are_known() {
     assert_eq!(units("5∠0.5 V"), ["V"]);
     assert_eq!(units("5∠0.5 rad*V"), ["rad"]);
     assert_eq!(units("Z = ∠ kΩ"), ["kΩ"]);
+    // After a power of ten, but not one that belongs to something else.
+    assert_eq!(units("4*10^-3 m/s + 1.5e2*10^(3) V"), ["m/s", "V"]);
+    assert_eq!(units("x2*10^3 m"), Vec::<String>::new());
+    assert_eq!(units("1/4*10^3 m"), Vec::<String>::new());
     // A name is no unit.
     assert_eq!(units("m := h*s"), Vec::<String>::new());
 }

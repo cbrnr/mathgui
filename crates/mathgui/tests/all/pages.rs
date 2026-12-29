@@ -9,7 +9,7 @@ use mathgui::app::App;
 use mathgui::pdf::{Piece, write};
 use mathgui::ui::sheet::Shown;
 use mathgui_core::headers::{Edge, Side, Slot};
-use mathgui_core::look::Rounding;
+use mathgui_core::look::{Powers, Rounding};
 use mathgui_core::pages::{Margins, PageSize};
 use mathgui_core::typeset::ImaginaryUnit;
 use mathgui_core::worksheet::{Content, Format, Picture, Region, Worksheet};
@@ -182,6 +182,7 @@ fn a_page_is_added_once_the_last_one_is_full() {
         let sheet = Worksheet {
             regions: vec![Region {
                 rounding: None,
+                powers: None,
                 x: 72.0,
                 y,
                 content,
@@ -290,7 +291,9 @@ fn results_are_shown_as_the_worksheet_format_says() {
     };
     press_label(&mut harness, "SI Prefixes");
     assert_eq!(shown(&mut harness), value("12500.1 N"));
-    press_label(&mut harness, "Engineering Notation");
+    press_label(&mut harness, "Scientific");
+    assert_eq!(shown(&mut harness), value("1.25001e4 N"));
+    press_label(&mut harness, "Engineering");
     assert_eq!(shown(&mut harness), value("12.5001e3 N"));
     press_label(&mut harness, "Decimal Places");
     assert_eq!(shown(&mut harness), value("12.50e3 N"));
@@ -444,6 +447,7 @@ fn the_tour_exports_as_a_page_of_pdf_for_each_of_its_own() {
 fn pictures_are_exported() {
     let picture = |y: f32, format, data: Vec<u8>| Region {
         rounding: None,
+        powers: None,
         x: 72.0,
         y,
         content: Content::Picture(Picture {
@@ -620,6 +624,57 @@ fn single_results_are_rounded_on_their_own() {
     assert_eq!(shown(&harness), ["3", "3"]);
 }
 
+#[test]
+fn single_results_have_powers_of_ten_on_their_own() {
+    let formulas = [
+        (72.0, 72.0, "3910 ="),
+        (72.0, 120.0, "0.0235 ="),
+        (72.0, 168.0, "a := 1"),
+    ];
+    let mut harness = window_with(&formulas);
+    calculate(&mut harness);
+    let shown = |harness: &Harness<'_, App>| {
+        [0, 1].map(|index| match harness.state().sheet().shown(index) {
+            Shown::Value(value) => value,
+            other => format!("{other:?}"),
+        })
+    };
+    let scientific = Action::PowersOfTen(Some(Powers::Scientific));
+    // Without a formula chosen, nothing happens.
+    perform(&mut harness, scientific);
+    assert_eq!(shown(&harness), ["3910", "0.0235"]);
+    let at = edge(&harness, 0);
+    click(&mut harness, at);
+    assert_eq!(harness.state().sheet().powers_chosen(), [None]);
+    // From the Edit menu's submenu.
+    let edit = harness.get_by_label("Edit").rect().center();
+    click(&mut harness, edit);
+    for label in ["Powers of Ten", "Scientific"] {
+        let item = harness.get_by_label_contains(label).rect().center();
+        click(&mut harness, item);
+        harness.run_steps(4);
+    }
+    assert_eq!(shown(&harness), ["3.91e3", "0.0235"]);
+    assert_eq!(
+        harness.state().sheet().powers_chosen(),
+        [Some(Powers::Scientific)]
+    );
+    // Beside its decimals, which are reset on their own.
+    perform(&mut harness, Action::FewerDecimals);
+    assert_eq!(shown(&harness), ["3.9e3", "0.0235"]);
+    perform(&mut harness, Action::ResetDecimals);
+    assert_eq!(shown(&harness), ["3.91e3", "0.0235"]);
+    // All those selected that show a result.
+    perform(&mut harness, Action::SelectAll);
+    perform(&mut harness, scientific);
+    assert_eq!(shown(&harness), ["3.91e3", "2.35e-2"]);
+    assert_eq!(regions(&harness)[2].powers, None);
+    perform(&mut harness, Action::PowersOfTen(None));
+    assert_eq!(shown(&harness), ["3910", "0.0235"]);
+    press_command(&mut harness, command(), Key::Z);
+    assert_eq!(shown(&harness), ["3.91e3", "2.35e-2"]);
+}
+
 /// Pictures of the Worksheet Format and Settings windows, light and dark, into the directory
 /// `MATHGUI_SCREENSHOTS`; skipped without it.
 #[test]
@@ -638,6 +693,14 @@ fn screenshots_of_the_format() {
         let picture = harness.render().expect("a picture");
         picture
             .save(dir.join(format!("round-{name}.png")))
+            .expect("written");
+        let powers = harness.get_by_label_contains("Powers of Ten");
+        let powers = powers.rect().center();
+        click(&mut harness, powers);
+        harness.run_steps(4);
+        let picture = harness.render().expect("a picture");
+        picture
+            .save(dir.join(format!("powers-{name}.png")))
             .expect("written");
         for (window, action) in [
             ("format", Action::WorksheetFormat),

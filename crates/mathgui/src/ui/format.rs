@@ -3,7 +3,7 @@
 
 use eframe::egui::{self, Ui};
 
-use mathgui_core::look::{Rounding, WorksheetFormat};
+use mathgui_core::look::{Powers, ResultFormat, Rounding, WorksheetFormat};
 use mathgui_core::pages::{Margins, PageSize};
 use mathgui_core::typeset::ImaginaryUnit;
 
@@ -66,11 +66,8 @@ pub(super) fn rows(ui: &mut Ui, format: &mut WorksheetFormat) {
             hint(ui, "Calculations always use the full value.");
 
             ui.label("Powers of Ten");
-            focus::control(ui, Ring::Checkbox, |ui| {
-                ui.checkbox(&mut results.engineering, "Engineering Notation")
-            });
-            ui.end_row();
-            hint(ui, "In steps of three: 12.5\u{D7}10\u{B3}.");
+            radios(ui, &mut results.powers, &Powers::ALL, |p| p.label().into());
+            hint(ui, &examples(results.powers));
 
             ui.label("Units");
             ui.horizontal(|ui| {
@@ -82,7 +79,13 @@ pub(super) fn rows(ui: &mut Ui, format: &mut WorksheetFormat) {
                 });
             });
             ui.end_row();
-            hint(ui, "Prefixes show 12.5 kN, not 12500 N.");
+            hint(
+                ui,
+                match results.powers {
+                    Powers::Scientific => "Scientific powers of ten take the place of prefixes.",
+                    _ => "Prefixes show 12.5 kN, not 12500 N.",
+                },
+            );
 
             ui.label("Imaginary Unit");
             radios(ui, &mut look.imaginary, &ImaginaryUnit::ALL, |u| {
@@ -90,6 +93,36 @@ pub(super) fn rows(ui: &mut Ui, format: &mut WorksheetFormat) {
             });
             hint(ui, "Typing either works.");
         });
+}
+
+/// A few numbers with powers of ten as `powers` says.
+fn examples(powers: Powers) -> String {
+    let format = ResultFormat {
+        powers,
+        ..ResultFormat::default()
+    };
+    [3910.0, 0.0235, 25e9]
+        .map(|number| superscript(&format.real(number)))
+        .join("\u{2003}")
+}
+
+/// `number` with its exponent as a power of ten, in characters alone: `2.5\u{B7}10\u{B9}\u{2070}` for
+/// `2.5e10`.
+fn superscript(number: &str) -> String {
+    let Some((number, exponent)) = number.split_once('e') else {
+        return number.to_owned();
+    };
+    let raised = exponent.chars().map(|c| match c {
+        '-' => '\u{207B}',
+        '1' => '\u{B9}',
+        '2' => '\u{B2}',
+        '3' => '\u{B3}',
+        digit => digit
+            .to_digit(10)
+            .and_then(|d| char::from_u32(0x2070 + d))
+            .unwrap_or(digit),
+    });
+    format!("{number}\u{B7}10{}", raised.collect::<String>())
 }
 
 /// A radio button for each of `all`, called what `label` says, in the row's second column.

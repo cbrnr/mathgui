@@ -2,6 +2,7 @@
 
 use mathgui_core::arrange::Arrangement;
 use mathgui_core::headers::{Edge, Field};
+use mathgui_core::look::Powers;
 
 use crate::keymap::Platform;
 
@@ -94,6 +95,8 @@ pub enum Action {
     MoreDecimals,
     /// Rounds them as the worksheet's format says again.
     ResetDecimals,
+    /// Writes those results with powers of ten as this says, or as the worksheet's format does.
+    PowersOfTen(Option<Powers>),
     /// Aligns or distributes the regions selected.
     Arrange(Arrangement),
     /// Switches how the plot edited, or those selected, are drawn.
@@ -180,6 +183,8 @@ impl Action {
             Action::FewerDecimals => "Fewer Decimals",
             Action::MoreDecimals => "More Decimals",
             Action::ResetDecimals => "Reset Decimals",
+            Action::PowersOfTen(None) => "As in the Worksheet",
+            Action::PowersOfTen(Some(powers)) => powers.label(),
             Action::Arrange(how) => match how {
                 Arrangement::Left => "Align Left",
                 Arrangement::Center => "Align Center",
@@ -211,6 +216,7 @@ impl Action {
                 | Action::EditAsText
                 | Action::TogglePalette
                 | Action::ToggleGrid
+                | Action::PowersOfTen(_)
                 | Action::TogglePlot(_)
         )
     }

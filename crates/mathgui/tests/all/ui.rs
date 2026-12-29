@@ -16,7 +16,7 @@ use mathgui::recent::RecentFiles;
 use mathgui::settings::{FormulaMode, Settings};
 use mathgui::ui::Overlay;
 use mathgui::ui::sheet::Shown;
-use mathgui_core::look::{Look, ResultFormat, Rounding, WorksheetFormat};
+use mathgui_core::look::{Look, Powers, ResultFormat, Rounding, WorksheetFormat};
 use mathgui_core::pages::{Margins, PageSize};
 use mathgui_core::rows::{Caret, Step};
 use mathgui_core::worksheet::{Content, Format, Picture, Region, Worksheet};
@@ -133,6 +133,7 @@ pub fn regions(harness: &Harness<'_, App>) -> Vec<Region> {
 pub fn math(x: f32, y: f32, text: &str) -> Region {
     Region {
         rounding: None,
+        powers: None,
         x,
         y,
         content: Content::Math(text.into()),
@@ -228,6 +229,7 @@ fn a_quote_starts_a_text_region() {
         regions(&harness),
         [Region {
             rounding: None,
+            powers: None,
             x: 200.0,
             y: 400.0,
             content: Content::Text("Notes\nmore".into())
@@ -2131,7 +2133,7 @@ fn settings_are_kept_between_runs() {
             look: Look {
                 results: ResultFormat {
                     rounding: Rounding::Decimals(3),
-                    engineering: true,
+                    powers: Powers::Engineering,
                     prefixes: false,
                 },
                 imaginary: mathgui_core::typeset::ImaginaryUnit::J,
@@ -2224,6 +2226,7 @@ fn a_region_out_of_sight_is_drawn_once_scrolled_to_with_its_newest_result() {
     let mut harness = window();
     let region = |y: f32, text: &str| Region {
         rounding: None,
+        powers: None,
         x: 72.0,
         y,
         content: Content::Math(text.into()),

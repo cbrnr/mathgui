@@ -9,7 +9,7 @@ use eframe::egui::{
 
 use crate::action::Action;
 use crate::keymap::Platform;
-use crate::menu::{ContextMenu, Item, RECENT_FILES, SystemItem, menu_bar, offered};
+use crate::menu::{ContextMenu, Item, RECENT_FILES, SystemItem, leaves, menu_bar, offered};
 use crate::shortcuts::overview;
 use crate::ui::{Overlay, OverlayWindow, theme, window_title};
 
@@ -124,7 +124,13 @@ fn menu_items(
                 ui.separator();
             }
             Item::Submenu { title, items } => {
-                ui.menu_button(*title, |ui| menu_items(ui, items, platform, state, clicked));
+                let enabled = leaves(items).into_iter().any(|item| match item {
+                    Item::Action { action, .. } => state.enabled(*action),
+                    _ => false,
+                });
+                ui.add_enabled_ui(enabled, |ui| {
+                    ui.menu_button(*title, |ui| menu_items(ui, items, platform, state, clicked));
+                });
             }
             Item::RecentFiles => {
                 let recent = state.recent();

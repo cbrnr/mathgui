@@ -40,11 +40,57 @@ impl Default for Look {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ResultFormat {
     pub rounding: Rounding,
-    /// Whether powers of ten go in steps of three: 12.5×10³.
-    pub engineering: bool,
+    pub powers: Powers,
     /// Whether a result without a unit asked for takes an SI prefix that suits it: 12.5 kN,
-    /// not 12500 N.
+    /// not 12500 N. With [`Powers::Scientific`] none does.
     pub prefixes: bool,
+}
+
+/// When results are written with a power of ten. 10⁰ is always left out.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Powers {
+    /// Only very large and very small numbers: 3910, 2.5·10¹⁰.
+    #[default]
+    Automatic,
+    /// All, with one digit before the point: 3.91·10³.
+    Scientific,
+    /// In steps of three, as the SI prefixes: 23.5·10⁻³.
+    Engineering,
+    /// None: 25000000000. From 10²¹ up and below 10⁻²¹ there is one all the same, as nobody
+    /// counts that many zeros.
+    Never,
+}
+
+impl Powers {
+    pub const ALL: [Powers; 4] = [
+        Powers::Automatic,
+        Powers::Scientific,
+        Powers::Engineering,
+        Powers::Never,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Powers::Automatic => "Automatic",
+            Powers::Scientific => "Scientific",
+            Powers::Engineering => "Engineering",
+            Powers::Never => "Never",
+        }
+    }
+
+    /// How files and settings name it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Powers::Automatic => "automatic",
+            Powers::Scientific => "scientific",
+            Powers::Engineering => "engineering",
+            Powers::Never => "plain",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Powers> {
+        Powers::ALL.into_iter().find(|p| p.name() == name)
+    }
 }
 
 /// What results are rounded to.
@@ -101,9 +147,11 @@ impl ResultFormat {
         };
         for word in words {
             match word {
-                "engineering" => format.engineering = true,
                 "prefixes" => format.prefixes = true,
-                _ => return Err(format!("{word} has no meaning here")),
+                _ => {
+                    format.powers = Powers::from_name(word)
+                        .ok_or_else(|| format!("{word} has no meaning here"))?;
+                }
             }
         }
         Ok(format)
@@ -114,8 +162,8 @@ impl ResultFormat {
 impl fmt::Display for ResultFormat {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}", self.rounding)?;
-        if self.engineering {
-            f.write_str(" engineering")?;
+        if self.powers != Powers::default() {
+            write!(f, " {}", self.powers.name())?;
         }
         if self.prefixes {
             f.write_str(" prefixes")?;

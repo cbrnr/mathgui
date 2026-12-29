@@ -5,6 +5,7 @@ use eframe::egui::Key;
 
 use mathgui_core::arrange::Arrangement;
 use mathgui_core::headers::{Edge, Field};
+use mathgui_core::look::Powers;
 
 use crate::action::{Action, PlotOption};
 use crate::keymap::{Chord, Keymap, Platform};
@@ -197,6 +198,7 @@ pub fn offered(items: Vec<Item>, enabled: impl Fn(Action) -> bool) -> Vec<Item> 
     let offers = |group: &&[Item]| {
         leaves(group).into_iter().any(|item| match item {
             Item::Action { action, .. } => enabled(*action),
+            Item::Separator => false,
             _ => true,
         })
     };
@@ -212,14 +214,20 @@ fn plot_items(platform: Platform) -> Vec<Item> {
         .collect()
 }
 
-/// The items for how a single result is rounded.
-fn decimal_items(platform: Platform) -> [Item; 3] {
-    [
-        Action::FewerDecimals,
-        Action::MoreDecimals,
-        Action::ResetDecimals,
+/// The items for how a single result is written: its decimals and its powers of ten.
+fn result_items(platform: Platform) -> Vec<Item> {
+    let powers = Powers::ALL.map(|powers| action(platform, Action::PowersOfTen(Some(powers))));
+    let mut submenu = vec![action(platform, Action::PowersOfTen(None)), Item::Separator];
+    submenu.extend(powers);
+    vec![
+        action(platform, Action::FewerDecimals),
+        action(platform, Action::MoreDecimals),
+        action(platform, Action::ResetDecimals),
+        Item::Submenu {
+            title: "Powers of Ten",
+            items: submenu,
+        },
     ]
-    .map(|act| action(platform, act))
 }
 
 fn region_items(platform: Platform) -> Vec<Item> {
@@ -229,7 +237,7 @@ fn region_items(platform: Platform) -> Vec<Item> {
         action(platform, Action::Duplicate),
         Item::Separator,
     ];
-    items.extend(decimal_items(platform));
+    items.extend(result_items(platform));
     items.push(Item::Separator);
     items.extend(arrange_items(platform));
     items
@@ -307,7 +315,7 @@ pub fn menu_bar(platform: Platform) -> Vec<Menu> {
             Item::Separator,
         ]
         .into_iter()
-        .chain(decimal_items(platform))
+        .chain(result_items(platform))
         .collect(),
     });
     // The menu bar first, as it is the topmost; macOS's is always there.

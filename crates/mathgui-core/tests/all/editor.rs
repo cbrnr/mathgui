@@ -122,6 +122,18 @@ fn scripts_are_left_by_an_operator_typed_at_their_end() {
 }
 
 #[test]
+fn a_unit_typed_after_a_power_of_ten_is_the_whole_numbers() {
+    let mut editor = typed("4*10^-3");
+    editor.right(false);
+    editor.type_text("m");
+    assert_eq!(shown(&editor), "4*10^{-3}m|");
+    assert_eq!(Ok(meaning(&editor)), parse("4*10^-3 m"));
+    // A division takes the unit alone, as after any number.
+    editor.type_text("/s");
+    assert_eq!(Ok(meaning(&editor)), parse("4*10^-3 m/s"));
+}
+
+#[test]
 fn an_at_sign_is_the_angle_sign() {
     assert_eq!(shown(&typed("5@30°")), "5∠30°|");
     assert_eq!(shown(&typed("5\\angle30°")), "5∠30°|");

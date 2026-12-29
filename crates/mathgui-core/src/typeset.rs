@@ -1,8 +1,8 @@
 //! Formulas as they are typeset: statements and results turned into the editing tree
 //! ([`Row`]) that the layout draws. `/` becomes a fraction, `^` a superscript, `sqrt(x)` a
 //! radical, the part of a name after `_` a subscript, and a number from 10⁶ up or below
-//! 10⁻⁴ a power of ten, as results show them (`1.5e9` is 1.5×10⁹, with a cross, unlike the
-//! dot of a product). A unit follows its number (`5m`; the layout sets it apart and
+//! 10⁻⁴ a power of ten, as results show them (`1.5e9` is 1.5×10⁹, with a cross,
+//! which tells the tree that it is one number; it is drawn as a product's dot). A unit follows its number (`5m`; the layout sets it apart and
 //! upright), the units with powers below 0 under a fraction bar. Parentheses go only where
 //! the tree needs them, fewer than in text mode, as a fraction and a superscript already
 //! group their parts. A matrix has its elements in rows and columns, `.*` is ⊙, `./` is ⊘,
@@ -15,7 +15,7 @@ use crate::ast::{
 };
 use crate::commands::{ANGLE, ARROW, EACH_OVER, EACH_TIMES, ELEMENT_OF, RANGE, TRANSPOSE};
 use crate::parse::{parse, parse_expr, parse_graph, parse_unit};
-use crate::print::{condition_tightness, polar_quantity, takes_index};
+use crate::print::{condition_tightness, is_scaled, polar_quantity, starts_scaled, takes_index};
 use crate::rows::{CaseRows, Node, OTHERWISE, Row};
 use crate::units;
 
@@ -378,7 +378,9 @@ fn push_expr(out: &mut Vec<Node>, expr: &Expr, imaginary: ImaginaryUnit) {
             // A unit but an angle's would be read as the whole number's.
             let bare = match inner {
                 Expr::Quantity(number, unit) => {
-                    units::is_angle(unit) && !matches!(**number, Expr::Matrix(_) | Expr::Loops(..))
+                    units::is_angle(unit)
+                        && !matches!(**number, Expr::Matrix(_) | Expr::Loops(..))
+                        && !is_scaled(number)
                 }
                 Expr::Neg(_) => false,
                 inner => tightness(inner) >= QUANTITY,
@@ -407,14 +409,20 @@ fn push_expr(out: &mut Vec<Node>, expr: &Expr, imaginary: ImaginaryUnit) {
                 push_operand(out, left, left_min, NEG >= left_min, imaginary);
             }
             out.push(Node::Char(sign));
-            push_operand(out, right, right_min, false, imaginary);
+            if *op == Op::EachDiv && starts_scaled(right) {
+                out.push(Node::Paren(self::expr(right, imaginary)));
+            } else {
+                push_operand(out, right, right_min, false, imaginary);
+            }
         }
         Expr::Quantity(number, unit) => {
             match &**number {
                 Expr::Number(_) | Expr::Imaginary(_) | Expr::Matrix(_) | Expr::Loops(..) => {
                     push_expr(out, number, imaginary);
                 }
-                inner if polar_quantity(inner, unit) => push_expr(out, inner, imaginary),
+                inner if polar_quantity(inner, unit) || is_scaled(inner) => {
+                    push_expr(out, inner, imaginary);
+                }
                 inner => out.push(Node::Paren(self::expr(inner, imaginary))),
             }
             push_unit(out, unit);

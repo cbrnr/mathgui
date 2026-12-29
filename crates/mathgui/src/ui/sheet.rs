@@ -49,7 +49,7 @@ use eframe::egui::{
 };
 use mathgui_core::editor::Editor;
 use mathgui_core::history::History;
-use mathgui_core::look::{Look, ResultFormat, Rounding};
+use mathgui_core::look::{Look, Powers, ResultFormat, Rounding};
 use mathgui_core::mcdx::Measured;
 use mathgui_core::pages::MARGIN_Y;
 use mathgui_core::parse::{parse, parse_graph};
@@ -391,6 +391,7 @@ impl Sheet {
         self.change(None, |state| {
             state.worksheet.regions.push(Region {
                 rounding: None,
+                powers: None,
                 x: at.x,
                 y: at.y,
                 content: Content::Picture(picture),
@@ -999,6 +1000,36 @@ impl Sheet {
     pub fn reset_decimals(&mut self) {
         let chosen: Vec<usize> = self.formulas_chosen().collect();
         self.round(&chosen, None);
+    }
+
+    /// The powers of ten that the formulas chosen have of their own, `None` for the
+    /// worksheet's, each once; empty where none shows a result nor has its own.
+    pub fn powers_chosen(&self) -> Vec<Option<Powers>> {
+        let regions = &self.state.worksheet.regions;
+        let mut powers: Vec<_> = self
+            .formulas_chosen()
+            .map(|index| regions[index].powers)
+            .collect();
+        if powers.iter().all(Option::is_none) && self.results_chosen().next().is_none() {
+            return Vec::new();
+        }
+        powers.sort();
+        powers.dedup();
+        powers
+    }
+
+    /// Writes the results chosen with powers of ten as `powers` says, or as the worksheet's
+    /// are.
+    pub fn set_powers(&mut self, powers: Option<Powers>) {
+        let chosen: Vec<usize> = match powers {
+            Some(_) => self.results_chosen().collect(),
+            None => self.formulas_chosen().collect(),
+        };
+        self.change(None, |state| {
+            for index in chosen {
+                state.worksheet.regions[index].powers = powers;
+            }
+        });
     }
 
     fn round(&mut self, regions: &[usize], rounding: Option<Rounding>) {
@@ -2277,6 +2308,7 @@ impl Sheet {
         self.change(Some(group), |state| {
             state.worksheet.regions.push(Region {
                 rounding: None,
+                powers: None,
                 x: point.x,
                 y: point.y,
                 content,

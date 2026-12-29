@@ -30,6 +30,7 @@ fn traced_as(definitions: &[&str], curves: &[&str], change: impl Fn(&mut Plot)) 
         .enumerate()
         .map(|(i, text)| Region {
             rounding: None,
+            powers: None,
             x: 0.0,
             y: i as f32,
             content: Content::Math((*text).into()),
@@ -37,6 +38,7 @@ fn traced_as(definitions: &[&str], curves: &[&str], change: impl Fn(&mut Plot)) 
         .collect();
     regions.push(Region {
         rounding: None,
+        powers: None,
         x: 0.0,
         y: 1000.0,
         content: Content::Plot(Box::new(plot)),
@@ -493,7 +495,7 @@ proptest! {
         ];
         plot.y = Axis { from: Some(limit.clone()), name: Some(name.clone()), log, ..Axis::default() };
         (plot.equal, plot.grid, plot.origin) = (equal, grid, origin);
-        let region = Region { rounding: None, x: 8.0, y: 16.0, content: Content::Plot(Box::new(plot)) };
+        let region = Region { rounding: None, powers: None, x: 8.0, y: 16.0, content: Content::Plot(Box::new(plot)) };
         let worksheet = Worksheet { regions: vec![region], ..Worksheet::default() };
         prop_assert_eq!(Worksheet::read(&worksheet.write()), Ok(worksheet));
     }

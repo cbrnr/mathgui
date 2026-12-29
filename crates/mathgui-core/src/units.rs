@@ -10,7 +10,7 @@
 use std::f64::consts::PI;
 
 use crate::ast::Unit;
-use crate::commands::{ANGLE, TRANSPOSE};
+use crate::commands::{ANGLE, EACH_OVER, TRANSPOSE};
 use crate::rows::{Node, Row};
 
 /// The powers of the seven SI base units a quantity has: m, kg, s, A, K, mol and cd.
@@ -390,6 +390,77 @@ pub fn unit_roles(row: &Row) -> Vec<Option<Role>> {
     unit_roles_in(row, false)
 }
 
+/// Whether `nodes` end with a 10 whose `power` belongs to a number: after a cross, or after a
+/// number and a product's sign, where the parser reads `4*10^-3 m` as one quantity.
+fn ends_scaled(nodes: &[Node], power: &Row) -> bool {
+    let before = |end: usize| -> Option<char> {
+        match nodes.get(end.checked_sub(1)?)? {
+            Node::Char(c) => Some(*c),
+            _ => None,
+        }
+    };
+    let spaces = |mut end: usize| {
+        while before(end) == Some(' ') {
+            end -= 1;
+        }
+        end
+    };
+    let digits = |mut end: usize| {
+        while before(end).is_some_and(|c| c.is_ascii_digit()) {
+            end -= 1;
+        }
+        end
+    };
+    let mut end = spaces(nodes.len());
+    if before(end) != Some('0') || before(end - 1) != Some('1') {
+        return false;
+    }
+    end = spaces(end - 2);
+    match before(end) {
+        Some('\u{D7}') => return true,
+        Some('*' | '\u{B7}' | '\u{22C5}') => end = spaces(end - 1),
+        _ => return false,
+    }
+    let whole = power.nodes.iter().enumerate().all(|(i, node)| match node {
+        Node::Char('-' | '\u{2212}') => i == 0 && power.len() > 1,
+        Node::Char(c) => c.is_ascii_digit(),
+        _ => false,
+    });
+    if !whole || power.is_empty() {
+        return false;
+    }
+    // The number before the sign: digits, a point, an exponent.
+    let number = |end: usize| {
+        let mut start = digits(end);
+        if before(start) == Some('.') && before(start - 1) != Some('.') {
+            start = digits(start - 1);
+        }
+        start
+    };
+    let mut start = number(end);
+    if start == end {
+        return false;
+    }
+    let sign = usize::from(matches!(before(start), Some('+' | '-')));
+    if matches!(before(start - sign), Some('e' | 'E')) {
+        let mantissa = start - sign - 1;
+        if number(mantissa) < mantissa {
+            start = number(mantissa);
+        }
+    }
+    if before(start).is_some_and(|c| c.is_alphanumeric() || c == '_') {
+        return false;
+    }
+    start = spaces(start);
+    while matches!(before(start), Some('-' | '\u{2212}' | '+')) {
+        start = spaces(start - 1);
+    }
+    !matches!(
+        before(start),
+        Some('/' | '\u{F7}' | '^' | ANGLE | EACH_OVER)
+    )
+}
+
 /// As [`unit_roles`], in a row that is a case's condition where `condition` says so: there
 /// `=` compares, and what follows is a value (`x = m`), not the unit one is shown in.
 pub fn unit_roles_in(row: &Row, condition: bool) -> Vec<Option<Role>> {
@@ -567,13 +638,8 @@ pub fn unit_roles_in(row: &Row, condition: bool) -> Vec<Option<Role>> {
                     role = Some(Role::Number);
                 }
             }
-            // A power of ten, 1.5×10⁹.
-            Node::Sup(_) => {
-                after_number = i >= 3
-                    && char_at(i - 1) == Some('0')
-                    && char_at(i - 2) == Some('1')
-                    && char_at(i - 3) == Some('\u{D7}');
-            }
+            // A power of ten, 1.5×10⁹, or 1.5·10⁹ as typed.
+            Node::Sup(power) => after_number = ends_scaled(&nodes[..i], power),
             Node::Paren(_) | Node::Matrix(_) => after_number = true,
             _ => after_number = false,
         }

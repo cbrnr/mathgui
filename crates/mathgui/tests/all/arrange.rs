@@ -357,6 +357,7 @@ fn a_right_click_opens_the_menu_of_the_regions_selected() {
     assert!(harness.query_by_label_contains("Duplicate").is_some());
     assert!(harness.query_by_label("Align Left").is_none());
     assert!(harness.query_by_label("Reset Decimals").is_none());
+    assert!(harness.query_by_label_contains("Powers of Ten").is_none());
     press(&mut harness, Key::Escape);
     assert!(harness.query_by_label_contains("Duplicate").is_none());
     assert_eq!(selected(&harness), [2]);

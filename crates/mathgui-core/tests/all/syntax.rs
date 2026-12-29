@@ -145,6 +145,26 @@ fn a_unit_follows_parentheses_too() {
 }
 
 #[test]
+fn a_number_times_a_power_of_ten_has_one_unit() {
+    let scaled = |power: Expr| Expr::binary(Op::Mul, n(4.0), pow(n(10.0), power));
+    let length = Expr::quantity(scaled(-n(3.0)), unit("m"));
+    for text in ["4*10^-3 m", "4*10^(-3) m", "4·10^−3 m", "(4*10^-3) m"] {
+        assert_eq!(expr(text), length, "{text}");
+        assert_eq!(canonical(text), "4*10^-3 m");
+    }
+    assert_eq!(canonical("-2*4*10^3 m/s^2 + 1"), "-2*4*10^3 m/s^2 + 1");
+    // As typed without a unit, and where it is one of the exponent.
+    assert_eq!(expr("4*10^3"), scaled(n(3.0)));
+    assert_eq!(canonical("4*10^(3 m)"), "4*10^(3 m)");
+    // What a division takes is said by parentheses.
+    assert_eq!(canonical("1/(4*10^3 m)"), "1/(4*10^3 m)");
+    // A step is no unit, and a name is none either.
+    assert_eq!(canonical("0..4*10^3 step 10"), "0..4*10^3 step 10");
+    let (message, _) = error("4*10^3 x");
+    assert_eq!(message, "x is no unit; to multiply, write 4*10^3*x");
+}
+
+#[test]
 fn shows_values_in_a_unit_after_equals() {
     assert_eq!(
         parse("v = km/h"),
@@ -532,6 +552,16 @@ pub fn exprs() -> impl Strategy<Value = Expr> {
         number.clone(),
         names().prop_map(Expr::name),
         (number, units()).prop_map(|(number, unit)| Expr::quantity(number, unit)),
+        // A power of ten, with a unit after it and without: `4*10^-3 m`.
+        (numbers(), -12i32..12, prop::option::of(units())).prop_map(|(value, power, unit)| {
+            let size = n(f64::from(power.abs()));
+            let ten = pow(n(10.0), if power < 0 { -size } else { size });
+            let number = Expr::binary(Op::Mul, n(value), ten);
+            match unit {
+                Some(unit) => Expr::quantity(number, unit),
+                None => number,
+            }
+        }),
     ];
     leaf.prop_recursive(5, 48, 3, |inner| {
         let op = prop::sample::select(vec![

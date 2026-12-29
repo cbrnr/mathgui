@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use mathgui_core::headers::{Edge, Side, Slot};
-use mathgui_core::look::{Look, ResultFormat, Rounding};
+use mathgui_core::look::{Look, Powers, ResultFormat, Rounding};
 use mathgui_core::pages::{Margins, PageSize};
 use mathgui_core::typeset::ImaginaryUnit;
 use mathgui_core::worksheet::{Content, FileError, Format, Picture, Region, Worksheet};
@@ -24,18 +24,21 @@ fn reads_regions_and_writes_them_back() {
         [
             Region {
                 rounding: None,
+                powers: None,
                 x: 72.0,
                 y: 72.0,
                 content: Content::Math("f(x) := x^2 + 1".into())
             },
             Region {
                 rounding: None,
+                powers: None,
                 x: 300.0,
                 y: 72.5,
                 content: Content::Text("Notes\n\n@ here".into())
             },
             Region {
                 rounding: None,
+                powers: None,
                 x: 72.0,
                 y: 120.0,
                 content: Content::Math(String::new())
@@ -176,6 +179,7 @@ fn a_picture_keeps_its_bytes_in_lines_of_base64() {
     let worksheet = Worksheet {
         regions: vec![Region {
             rounding: None,
+            powers: None,
             x: 72.0,
             y: 120.0,
             content: Content::Picture(Picture {
@@ -262,6 +266,27 @@ fn a_formula_can_round_its_result_as_no_other() {
     }
 }
 
+#[test]
+fn a_formula_can_have_powers_of_ten_as_no_other() {
+    let text = "# mathgui 1\n@results 6 digits scientific\n@math 0,0 automatic\n3910 =\n\
+                @math 0,40 2 decimals engineering\n39100 =\n@math 0,80 plain\n25e9 =\n\
+                @math 0,120\n[3910, 5] =\n";
+    let worksheet = read(text).expect("a worksheet");
+    assert_eq!(worksheet.write(), text);
+    let report = worksheet.report();
+    let results: Vec<&str> = report
+        .lines()
+        .filter_map(|l| l.split(" = ").nth(1))
+        .collect();
+    assert_eq!(results, ["3910", "39.10e3", "25000000000", "[3.91e3, 5]"]);
+    for line in ["scientific x", "scientific 2 digits", "2 digits x", "never"] {
+        assert!(
+            read(&format!("# mathgui 1\n@math 0,0 {line}\n1 =\n")).is_err(),
+            "{line}"
+        );
+    }
+}
+
 /// Regions as the app makes them: a formula without spaces around it, a text without
 /// empty lines at its end.
 fn regions() -> impl Strategy<Value = Region> {
@@ -285,12 +310,17 @@ fn regions() -> impl Strategy<Value = Region> {
                 data: Arc::from(data),
             })),
     ];
-    (place, content, prop::option::of(roundings())).prop_map(|((x, y), content, rounding)| Region {
-        x,
-        y,
+    let own = (prop::option::of(roundings()), prop::option::of(powers()));
+    (place, content, own).prop_map(|((x, y), content, (rounding, powers))| {
         // Only formulas have one.
-        rounding: rounding.filter(|_| matches!(content, Content::Math(_))),
-        content,
+        let math = matches!(content, Content::Math(_));
+        Region {
+            x,
+            y,
+            rounding: rounding.filter(|_| math),
+            powers: powers.filter(|_| math),
+            content,
+        }
     })
 }
 
@@ -301,13 +331,17 @@ fn roundings() -> impl Strategy<Value = Rounding> {
     ]
 }
 
+fn powers() -> impl Strategy<Value = Powers> {
+    prop::sample::select(&Powers::ALL)
+}
+
 fn looks() -> impl Strategy<Value = Look> {
     let imaginary = prop::sample::select(&ImaginaryUnit::ALL);
-    (roundings(), any::<[bool; 3]>(), imaginary).prop_map(
-        |(rounding, [engineering, prefixes, muted_units], imaginary)| Look {
+    (roundings(), powers(), any::<[bool; 2]>(), imaginary).prop_map(
+        |(rounding, powers, [prefixes, muted_units], imaginary)| Look {
             results: ResultFormat {
                 rounding,
-                engineering,
+                powers,
                 prefixes,
             },
             imaginary,

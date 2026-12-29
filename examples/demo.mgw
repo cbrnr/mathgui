@@ -224,7 +224,7 @@ Then space us evenly.
 @text 72,2600
 File → Export as PDF… writes the pages as you see them.
 File → Worksheet Format… has the page size,
-the margins, and how results are rounded.
+the margins, and how results are written.
 
 Insert → Page Break starts a new page at the caret.
 Backspace at the top of that page removes it.

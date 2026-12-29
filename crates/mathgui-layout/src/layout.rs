@@ -296,7 +296,7 @@ enum Class {
 }
 
 /// The character shown for `c`, and its class: letters in math italic where `italic`, `-`
-/// as a minus sign, `*` as a centered dot.
+/// as a minus sign, `*` and the cross of a power of ten as a centered dot.
 fn shown(c: char, italic: bool) -> (char, Class) {
     let offset = |base: u32, from: char| char::from_u32(base + (c as u32 - from as u32));
     let (shown, class) = match c {
@@ -305,10 +305,8 @@ fn shown(c: char, italic: bool) -> (char, Class) {
         'a'..='z' if italic => (offset(0x1D44E, 'a'), Class::Ordinary),
         'A'..='Z' if italic => (offset(0x1D434, 'A'), Class::Ordinary),
         '-' | '\u{2212}' => (Some('\u{2212}'), Class::Binary),
-        '*' | '\u{B7}' | '\u{22C5}' => (Some('\u{22C5}'), Class::Binary),
-        '+' | '/' | '\u{D7}' | '\u{F7}' | EACH_TIMES | EACH_OVER | RANGE => {
-            (Some(c), Class::Binary)
-        }
+        '*' | '\u{B7}' | '\u{D7}' | '\u{22C5}' => (Some('\u{22C5}'), Class::Binary),
+        '+' | '/' | '\u{F7}' | EACH_TIMES | EACH_OVER | RANGE => (Some(c), Class::Binary),
         '=' | '<' | '>' | '\u{2264}' | '\u{2265}' | '\u{2260}' | '\u{2254}' | ELEMENT_OF
         | ARROW => (Some(c), Class::Relation),
         ',' | ';' => (Some(c), Class::Punctuation),

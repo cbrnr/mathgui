@@ -5,7 +5,7 @@ use num_complex::Complex64;
 
 use crate::ast::{Form, Unit};
 use crate::commands::ANGLE;
-use crate::look::{ResultFormat, Rounding};
+use crate::look::{Powers, ResultFormat, Rounding};
 use crate::matrix::Matrix;
 use crate::units::{self, Dim};
 
@@ -153,10 +153,11 @@ impl ResultFormat {
     /// The unit `value`, of `dim`, is shown in when none is asked for:
     /// [`units::default_unit`], or, with prefixes, that with the one that puts the largest
     /// element, as it is rounded, between 1 and 1000. A matrix whose smallest element would
-    /// be below 0.001 then, and a value beyond the prefixes, have none.
+    /// be below 0.001 then, and a value beyond the prefixes, have none, nor has any in
+    /// scientific notation, whose power of ten says the same.
     fn own_unit(&self, value: &Value, dim: Dim) -> Option<Unit> {
         let plain = units::default_unit(dim)?;
-        if !self.prefixes {
+        if !self.prefixes || self.powers == Powers::Scientific {
             return Some(plain);
         }
         let sizes = || value.elements().iter().map(|e| e.number.norm());
@@ -199,7 +200,7 @@ impl ResultFormat {
     pub fn polar(&self, number: Complex64) -> String {
         let number = denoised(number);
         let angle = ResultFormat {
-            engineering: false,
+            powers: Powers::Automatic,
             ..*self
         };
         format!(
@@ -212,22 +213,28 @@ impl ResultFormat {
     /// `value` rounded: to significant digits, zeros at the end dropped, with an exponent
     /// from 10⁶ up (or where it has more digits than are shown) and below 10⁻⁴ (`1.5e9`); or
     /// to decimal places, all of them shown, with an exponent from 10⁹ up, and to as many
-    /// significant digits and one where nothing would be left of it. In engineering notation
-    /// it is a number from 1 to 1000 and an exponent of whole threes (`12.5e3`).
+    /// significant digits and one where nothing would be left of it. That is with
+    /// [`Powers::Automatic`]; the others have an exponent whenever it isn't 0 (`1.25e4`), or
+    /// one of whole threes after a number from 1 to 1000 (`12.5e3`), or none.
     pub fn real(&self, value: f64) -> String {
         match self.rounding {
             Rounding::Digits(_) if value == 0.0 => "0".into(),
             Rounding::Decimals(places) if value == 0.0 => fixed(0.0, places.into()),
-            _ if self.engineering => self.engineering(value),
-            Rounding::Digits(digits) => significant(value, digits.into()),
+            _ if self.powers == Powers::Engineering => self.engineering(value),
+            _ if self.powers == Powers::Scientific => self.scientific(value),
+            Rounding::Digits(digits) => significant(value, digits.into(), self.written_out()),
             Rounding::Decimals(places) => {
                 let decimals = usize::from(places);
-                if value.abs() >= 1e9 {
+                let most = match self.written_out() {
+                    true => 10f64.powi(WRITTEN_OUT),
+                    false => 1e9,
+                };
+                if value.abs() >= most {
                     return format!("{value:.decimals$e}");
                 }
                 let text = fixed(value, decimals);
                 if text.parse() == Ok(0.0) {
-                    significant(value, decimals + 1)
+                    significant(value, decimals + 1, self.written_out())
                 } else {
                     text
                 }
@@ -260,7 +267,9 @@ impl ResultFormat {
                 let end = sign + digits(&after[sign..], false);
                 let exponent = after[..end].parse().unwrap_or(0);
                 let without = places - exponent;
-                let keeps = self.engineering || exponent >= 9 || without > PLACES_WRITTEN_OUT;
+                let keeps = self.powers != Powers::Automatic
+                    || exponent >= 9
+                    || without > PLACES_WRITTEN_OUT;
                 if !keeps {
                     places = without;
                 }
@@ -269,6 +278,30 @@ impl ResultFormat {
             most = most.max(places);
         }
         most.min(Rounding::MOST.into()) as u8
+    }
+
+    /// Whether numbers have no exponent but the largest and smallest.
+    fn written_out(&self) -> bool {
+        self.powers == Powers::Never
+    }
+
+    /// `value`, which isn't 0, with one digit before the point.
+    fn scientific(&self, value: f64) -> String {
+        let text = match self.rounding {
+            Rounding::Digits(digits) => format!("{value:.*e}", usize::from(digits.max(1)) - 1),
+            Rounding::Decimals(places) => format!("{value:.*e}", usize::from(places)),
+        };
+        let Some((mantissa, exponent)) = text.split_once('e') else {
+            return text;
+        };
+        let mantissa = match self.rounding {
+            Rounding::Digits(_) => trim_zeros(mantissa),
+            Rounding::Decimals(_) => mantissa,
+        };
+        match exponent {
+            "0" => mantissa.to_owned(),
+            exponent => format!("{mantissa}e{exponent}"),
+        }
     }
 
     /// `value`, which isn't 0, in engineering notation.
@@ -378,8 +411,8 @@ fn fixed(value: f64, decimals: usize) -> String {
 }
 
 /// `value`, which isn't 0, with at most `digits` significant digits (see
-/// [`ResultFormat::real`]).
-fn significant(value: f64, digits: usize) -> String {
+/// [`ResultFormat::real`]), without an exponent as far as [`WRITTEN_OUT`] if `written_out`.
+fn significant(value: f64, digits: usize, written_out: bool) -> String {
     let digits = digits.max(1);
     // The exponent after rounding: 999999.7 is 1e6.
     let scientific = format!("{value:.*e}", digits - 1);
@@ -387,7 +420,11 @@ fn significant(value: f64, digits: usize) -> String {
         return scientific;
     };
     let digits = digits as i32;
-    if (-4..digits.max(PLAIN)).contains(&exponent) {
+    let plain = match written_out {
+        true => -WRITTEN_OUT..WRITTEN_OUT,
+        false => -4..digits.max(PLAIN),
+    };
+    if plain.contains(&exponent) {
         let decimals = (digits - 1 - exponent).max(0) as usize;
         // Rounded before: of 3 digits, 12345 is 12300.
         let rounded = scientific.parse().unwrap_or(value);
@@ -400,6 +437,10 @@ fn significant(value: f64, digits: usize) -> String {
 
 /// How many digits a whole number has at most without an exponent, if fewer are significant.
 const PLAIN: i32 = 6;
+
+/// The power of ten from which on numbers have an exponent even with [`Powers::Never`], and
+/// below whose inverse they do.
+const WRITTEN_OUT: i32 = 21;
 
 /// A small number with more decimal places than this keeps its exponent (see
 /// [`ResultFormat::decimals`]).

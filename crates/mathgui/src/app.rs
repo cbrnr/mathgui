@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use anyhow::Result;
 use eframe::egui::{self, Event, Ui};
 use eframe::egui_wgpu::{WgpuSetup, wgpu::Backends};
+use mathgui_core::look::Powers;
 use mathgui_core::mcdx;
 use mathgui_core::worksheet::Worksheet;
 
@@ -610,6 +611,7 @@ impl App {
             menu_button: self.menu_button.is_some(),
             decimals: [false, true].map(|more| self.sheet.can_step_decimals(more)),
             rounded: self.sheet.can_reset_decimals(),
+            powers: self.sheet.powers_chosen(),
             plot: PlotOption::ALL.map(|option| self.sheet.plot_option(option)),
         }
     }
@@ -887,6 +889,7 @@ impl App {
             Action::FewerDecimals => self.sheet.step_decimals(false),
             Action::MoreDecimals => self.sheet.step_decimals(true),
             Action::ResetDecimals => self.sheet.reset_decimals(),
+            Action::PowersOfTen(powers) => self.sheet.set_powers(powers),
             Action::Arrange(how) => self.sheet.arrange(how),
             Action::TogglePlot(option) => self.sheet.toggle_plot(option),
             Action::InsertPlot => self.sheet.insert_plot(ctx),
@@ -1014,6 +1017,8 @@ struct AppMenuState {
     /// rounding of its own.
     decimals: [bool; 2],
     rounded: bool,
+    /// The powers of ten of the results chosen (see [`Sheet::powers_chosen`]).
+    powers: Vec<Option<Powers>>,
     /// Whether the plots that [`Action::TogglePlot`] acts on have each [`PlotOption`];
     /// `None` for one that can't be chosen.
     plot: [Option<bool>; PlotOption::ALL.len()],
@@ -1041,6 +1046,7 @@ impl MenuState for AppMenuState {
             Action::FewerDecimals => !self.overlay && self.decimals[0],
             Action::MoreDecimals => !self.overlay && self.decimals[1],
             Action::ResetDecimals => !self.overlay && self.rounded,
+            Action::PowersOfTen(_) => !self.overlay && !self.powers.is_empty(),
             Action::TogglePlot(option) => !self.overlay && self.plot[option as usize].is_some(),
             Action::ZoomIn => self.zoom < ZOOMS[ZOOMS.len() - 1] - 1e-3,
             Action::ZoomOut => self.zoom > ZOOMS[0] + 1e-3,
@@ -1059,6 +1065,7 @@ impl MenuState for AppMenuState {
             Action::EditAsText => Some(self.text_mode == Some(true)),
             Action::TogglePalette => Some(self.palette),
             Action::ToggleGrid => Some(self.grid),
+            Action::PowersOfTen(powers) => Some(self.powers == [powers]),
             Action::TogglePlot(option) => Some(self.plot[option as usize] == Some(true)),
             _ => None,
         }
