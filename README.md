@@ -25,6 +25,16 @@ The first start opens a tour of what MathGUI can do; Help → Interactive Tour b
 
 MathGUI is in early development.
 
+## Installation
+
+There is no release yet. The packages are ready for it:
+
+- **macOS** (Apple silicon, macOS 11 or later): open `MathGUI-<version>-macos-arm64.dmg` and drag MathGUI to Applications. The app is signed and notarized.
+- **Windows** (64-bit Windows 10 or 11): run `MathGUI-<version>-windows-x86_64.exe`. It installs MathGUI for the current user, without administrator rights, unless you choose otherwise. The installer isn't signed yet, so SmartScreen may warn about it: click More info, then Run anyway.
+- **Linux** (x86_64 or arm64, glibc 2.35 or later): extract `mathgui-<version>-linux-<x86_64|arm64>.tar.gz` and run `./install.sh` in it. It installs MathGUI for the current user, without root; `./install.sh --uninstall` removes it again.
+
+Each makes MathGUI the app that worksheets (`.mgw`) belong to.
+
 ## Building
 
 MathGUI needs a recent stable Rust (see `rust-version` in `Cargo.toml`).

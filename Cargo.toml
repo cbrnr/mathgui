@@ -42,9 +42,9 @@ krilla-svg = "0.8.1"
 usvg = "0.47"
 # macOS only, already pulled in by objc2-app-kit.
 objc2 = "0.6.5"
-# macOS only, already pulled in by eframe; names the process for the app menu and reads
-# what a double click on the title bar does.
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSGeometry", "NSProcessInfo", "NSString", "NSUserDefaults"] }
+# macOS only, already pulled in by eframe; names the process for the app menu, reads
+# what a double click on the title bar does and tells an app bundle from a bare binary.
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSBundle", "NSGeometry", "NSProcessInfo", "NSString", "NSUserDefaults"] }
 # macOS only, already pulled in by winit; lets the menus take the theme setting, reads the
 # accent color and unifies the title bar with the window.
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "objc2-core-foundation", "objc2-quartz-core", "NSAppearance", "NSApplication", "NSButton", "NSColor", "NSColorSpace", "NSControl", "NSGraphicsContext", "NSResponder", "NSToolbar", "NSView", "NSWindow"] }
@@ -61,6 +61,8 @@ skrifa = { version = "0.49", default-features = false, features = ["std", "autoh
 thiserror = "2"
 # Linux only, already pulled in by eframe; reads the System theme from the desktop portal.
 zbus = "5"
+# The icon and version information as resources in mathgui.exe.
+winresource = "0.1"
 # Windows only, already pulled in by muda; lets the menus follow the theme, the System theme
 # the default app mode, and the command line print to the terminal it was started from.
 windows-sys = { version = "0.61", features = [

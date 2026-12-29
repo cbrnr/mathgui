@@ -10,6 +10,7 @@ Milestones: M0 (skeleton and spike), M1 (core language), M2 (worksheet in text m
 crates/mathgui-core    no GUI: AST, parser, printer, units, values, evaluator, built-ins, worksheet (math, text, picture and plot regions), its pages with header and footer, and file format, undo history, the import of `.mcdx` files; the formula editing tree (rows) and caret; the structural editor; statements typeset as rows; the Markdown subset
 crates/mathgui-layout  no GUI: TeX-style layout of the editing tree with the math font's MATH table, of text regions and of plots; embeds STIX Two Math and Text
 crates/mathgui         eframe/egui app; everything lives in its lib, `main.rs` only dispatches the parsed command
+packaging              macOS bundle and disk image, Windows installer (Inno Setup), Linux desktop files and install script
 ```
 
 ## Design
@@ -66,6 +67,8 @@ crates/mathgui         eframe/egui app; everything lives in its lib, `main.rs` o
 - Unsaved changes are kept in a copy (`recovery::Recovery`, in the directory of eframe's storage, a file per window with a lock beside it), written on a thread of its own three seconds after the first change not kept, and removed once they are saved, undone, or let go. The next start asks about copies whose lock is free (`App::recover_from`, `recovery::left_behind`); restoring one goes on with its file. What replaces the worksheet needs nothing for it: `App::keep_copy` goes by `App::modified` each frame. Only `app::run` turns it on, so tests don't touch the user's directory.
 - File dialogs go through `document::FileDialogs`, so tests answer them (`open`, `save`, `import`, `export`, `picture`).
 - File → Import… reads a MathCAD `.mcdx` file (`mathgui_core::mcdx`, no GUI; `App::open` does so too for a path with that extension) into a new, unsaved worksheet. It translates formulas into the AST and prints them, so each must read back (`written`); what isn't supported leaves a text region that says so and is counted for the notice. Regions come with the file's places; once the results are computed, `App::finish_import` measures them (`Sheet::measure`) and `mcdx::place` puts them on the grid without overlaps, in the file's order; those the file has beside the page, where MathGUI keeps nothing, go into lines below their row. Pictures in other formats (bitmaps) become PNG through the app (`picture::png_of`). The language and the design don't follow the file: the import translates into them. Tests make their own small files.
+- `.github/workflows/binaries.yml` builds a package per platform and checks it (installs, looks, uninstalls); macOS's is signed and notarized with the repository's secrets, and fails without them. `.mgw` is MathGUI's own type: `application/x-mathgui-worksheet` on Linux, `io.github.cbrnr.mathgui.worksheet` on macOS, `MathGUI.Worksheet` on Windows. What the app keeps on disk (settings, copies of unsaved worksheets) stays when it is uninstalled, unless Windows' uninstaller is told otherwise.
+- The icon is `crates/mathgui/assets/mathgui.svg`; `scripts/icons.py` makes every other icon file from it. In an app bundle the window sets none, so that the bundle's own stays (`app::window_icon`).
 - On Windows wgpu draws with Direct 3D 12, not Vulkan, its own first choice (`app::avoid_vulkan_on_windows`): with some drivers Vulkan freezes the window for seconds at the start and at every resize. `WGPU_BACKEND` overrides it.
 
 ## Conventions
@@ -90,5 +93,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo run -p mathgui --release
 MATHGUI_BLESS=1 cargo test -p mathgui-core --test all golden          # rewrite the golden .out files; review the diff
 cargo run -p mathgui -- eval FILE.mgw
+python3 scripts/icons.py                                               # all icon files from mathgui.svg (needs rsvg-convert)
+gh workflow run binaries.yml                                           # the packages as artifacts
 MATHGUI_SCREENSHOTS=DIR cargo test -p mathgui --test all screenshots   # light and dark screenshots of the window into DIR
 ```

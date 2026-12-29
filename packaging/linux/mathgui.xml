@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- MathGUI's worksheets as a file type for file managers, by extension and first line. They
+     are text, so text editors are offered for them too. -->
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-mathgui-worksheet">
+    <comment>MathGUI worksheet</comment>
+    <sub-class-of type="text/plain"/>
+    <icon name="mathgui"/>
+    <glob pattern="*.mgw"/>
+    <magic priority="60">
+      <match type="string" offset="0" value="# mathgui "/>
+    </magic>
+  </mime-type>
+</mime-info>

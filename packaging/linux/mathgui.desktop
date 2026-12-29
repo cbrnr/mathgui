@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=MathGUI
+GenericName=Worksheet Calculator
+Comment=Calculate with formulas, units, and plots on a page
+Exec=mathgui %f
+Icon=mathgui
+Terminal=false
+Categories=Education;Math;
+Keywords=calculator;math;formula;equation;units;plot;engineering;worksheet;
+MimeType=application/x-mathgui-worksheet;
+StartupWMClass=mathgui

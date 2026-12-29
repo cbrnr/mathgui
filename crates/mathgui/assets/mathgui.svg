@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-48 -48 1120 1120">
+<!-- MathGUI's icon: a root over an empty placeholder. Each group is a layer on a 1024 grid,
+     back to front; scripts/icons.py makes every other icon file from it. -->
+<g id="tile">
+<defs><linearGradient id="tile-fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3D8BFF"/><stop offset="1" stop-color="#1257D6"/></linearGradient></defs>
+<rect x="0" y="0" width="1024" height="1024" rx="230" fill="url(#tile-fill)"/>
+</g>
+<g id="placeholder">
+<rect x="560" y="428" width="244" height="308" rx="40" fill="#A9CDFF"/>
+</g>
+<g id="root">
+<path d="M 172 566 L 262 520 L 394 770 L 510 292 L 852 292" fill="none" stroke="#FFFFFF" stroke-width="76" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+</svg>

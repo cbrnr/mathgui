@@ -42,6 +42,35 @@ const APP_ID: &str = "mathgui";
 /// The smallest the window gets, in points.
 const MIN_WINDOW_SIZE: [f32; 2] = [640.0, 480.0];
 
+/// The app's icon, for the window: the title bar's and the taskbar's on Windows and X11.
+/// Wayland takes it from the desktop entry; macOS gets [`window_icon`]'s.
+pub fn icon() -> egui::IconData {
+    embedded_icon(include_bytes!("../assets/png/mathgui-256.png"))
+}
+
+/// An icon of the app's own; empty, which shows none, if its file were broken (a test checks
+/// that it isn't).
+fn embedded_icon(png: &[u8]) -> egui::IconData {
+    eframe::icon_data::from_png_bytes(png).unwrap_or_default()
+}
+
+/// The icon eframe gives the window, and on macOS the Dock while MathGUI runs. In an app
+/// bundle that is none, so that the bundle's own stays, which adapts to light, dark, tinted
+/// and clear mode. A bare binary gets one with the margins the Dock expects.
+#[cfg(target_os = "macos")]
+fn window_icon() -> egui::IconData {
+    let bundle = objc2_foundation::NSBundle::mainBundle();
+    if bundle.bundleIdentifier().is_some() {
+        return egui::IconData::default();
+    }
+    embedded_icon(include_bytes!("../assets/png/mathgui-macos-256.png"))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn window_icon() -> egui::IconData {
+    icon()
+}
+
 /// How the window shows its menus, and the settings it starts with.
 #[derive(Clone, Debug)]
 pub struct Options {
@@ -1269,6 +1298,7 @@ pub fn run(path: Option<PathBuf>) -> Result<()> {
         viewport: egui::ViewportBuilder::default()
             .with_title(APP_NAME)
             .with_app_id(APP_ID)
+            .with_icon(window_icon())
             .with_inner_size([1100.0, 800.0])
             .with_min_inner_size(MIN_WINDOW_SIZE)
             // macOS: the title bar unified with the header bar egui draws.

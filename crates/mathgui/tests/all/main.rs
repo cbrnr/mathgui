@@ -5,6 +5,7 @@ mod arrange;
 mod built_ins;
 mod cli;
 mod headers;
+mod icon;
 mod pages;
 mod plots;
 mod recovery;
