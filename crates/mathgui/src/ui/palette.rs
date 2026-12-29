@@ -245,15 +245,21 @@ pub fn panel(ui: &mut Ui, font: &MathFont, target: Target) -> Option<Insert> {
         .resizable(false)
         .show(ui, |ui| {
             let mut clicked = None;
-            ui.add_space(8.0);
-            ui.label(RichText::new("Structures").strong());
-            group(ui, font, &structures(), target, &mut clicked);
-            ui.add_space(8.0);
-            ui.label(RichText::new("Greek").strong());
-            group(ui, font, &greek(), target, &mut clicked);
-            ui.add_space(8.0);
-            ui.label(RichText::new("Units").strong());
-            group(ui, font, &units(), target, &mut clicked);
+            // A low window has no room for all.
+            egui::ScrollArea::vertical()
+                .auto_shrink(false)
+                .show(ui, |ui| {
+                    ui.add_space(8.0);
+                    ui.label(RichText::new("Structures").strong());
+                    group(ui, font, &structures(), target, &mut clicked);
+                    ui.add_space(8.0);
+                    ui.label(RichText::new("Greek").strong());
+                    group(ui, font, &greek(), target, &mut clicked);
+                    ui.add_space(8.0);
+                    ui.label(RichText::new("Units").strong());
+                    group(ui, font, &units(), target, &mut clicked);
+                    ui.add_space(8.0);
+                });
             clicked
         })
         .inner

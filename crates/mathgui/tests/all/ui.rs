@@ -1299,6 +1299,37 @@ fn the_palette_types_into_the_formula() {
 }
 
 #[test]
+fn the_palette_scrolls_in_a_low_window() {
+    let mut harness = window_with_palette(FormulaMode::Graphical);
+    harness.set_size(vec2(700.0, 480.0));
+    harness.run_steps(2);
+    click_page(&mut harness, pos2(72.0, 72.0));
+    type_text(&mut harness, "5 ");
+    assert!(harness.get_by_label("Ohm").rect().top() > 480.0);
+    let over = harness.get_by_label("Square Root").rect().center();
+    harness.hover_at(over);
+    harness.event(Event::MouseWheel {
+        source: egui::MouseWheelSource::Unknown,
+        unit: egui::MouseWheelUnit::Point,
+        delta: vec2(0.0, -2000.0),
+        phase: egui::TouchPhase::Move,
+        modifiers: Modifiers::NONE,
+    });
+    harness.run_steps(10);
+    let ohm = harness.get_by_label("Ohm").rect();
+    assert!(ohm.bottom() < 480.0, "{ohm}");
+    // The formula edited keeps the keyboard.
+    click_button(&mut harness, "Ohm");
+    press(&mut harness, Key::Enter);
+    assert_eq!(regions(&harness), [math(72.0, 72.0, "5 Ω")]);
+    if let Some(dir) = std::env::var_os("MATHGUI_SCREENSHOTS") {
+        let picture = harness.render().expect("a picture");
+        let path = std::path::PathBuf::from(dir).join("palette-scrolled.png");
+        picture.save(path).expect("written");
+    }
+}
+
+#[test]
 fn a_piecewise_definition_is_typed_as_text_with_its_spaces() {
     let mut harness = window_in(FormulaMode::Text);
     click_page(&mut harness, pos2(72.0, 72.0));
