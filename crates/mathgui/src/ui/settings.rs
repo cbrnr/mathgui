@@ -23,7 +23,8 @@ pub fn settings_window(ctx: &egui::Context, open: &mut bool, settings: &mut Sett
             egui::Grid::new("settings")
                 .num_columns(2)
                 .min_col_width(LABELS)
-                .spacing([GAP, 6.0])
+                .spacing([GAP, ROWS])
+                .min_row_height(0.0)
                 .show(ui, |ui| {
                     ui.label("Theme");
                     ui.horizontal(|ui| {
@@ -34,7 +35,8 @@ pub fn settings_window(ctx: &egui::Context, open: &mut bool, settings: &mut Sett
                         }
                     });
                     ui.end_row();
-                    hint(ui, "System follows the system setting.");
+                    hint(ui, "System uses the appearance set for your computer.");
+                    next_setting(ui);
                     ui.label("New Formulas");
                     ui.horizontal(|ui| {
                         for mode in FormulaMode::ALL {
@@ -47,12 +49,15 @@ pub fn settings_window(ctx: &egui::Context, open: &mut bool, settings: &mut Sett
                     let switch = Keymap::chord(Action::ToggleTextMode)
                         .map(|c| c.display(Platform::current()))
                         .unwrap_or_default();
-                    hint(ui, &format!("{switch} switches the formula edited."));
+                    hint(
+                        ui,
+                        &format!("Press {switch} to switch while you edit a formula."),
+                    );
                 });
             ui.add_space(14.0);
             heading(ui, "New Worksheets");
             format::rows(ui, &mut settings.format);
-            ui.add_space(6.0);
+            ui.add_space(SETTINGS);
             if ui.add(PushButton::new("Restore Defaults")).clicked() {
                 // What the View menu and the palette set stays as it is.
                 *settings = Settings {
@@ -69,6 +74,20 @@ pub fn settings_window(ctx: &egui::Context, open: &mut bool, settings: &mut Sett
 
 /// The label columns' least width, so that all begin their values at one place.
 pub(super) const LABELS: f32 = 100.0;
+
+/// Space between a setting's own rows, such as its hint's.
+pub(super) const ROWS: f32 = 2.0;
+
+/// Space before the next setting, more than between the rows of one, so that a hint is seen
+/// to belong to what is above it.
+const SETTINGS: f32 = 12.0;
+
+/// Leaves the space between two settings of a grid with [`ROWS`] between its rows.
+pub(super) fn next_setting(ui: &mut Ui) {
+    // A row of its own, with a space before and after it.
+    ui.allocate_space(egui::vec2(0.0, SETTINGS - 2.0 * ROWS));
+    ui.end_row();
+}
 
 /// Space between the label and value columns.
 pub(super) const GAP: f32 = 12.0;

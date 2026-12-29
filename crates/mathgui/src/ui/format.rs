@@ -8,7 +8,7 @@ use mathgui_core::pages::{Margins, PageSize};
 use mathgui_core::typeset::ImaginaryUnit;
 
 use crate::ui::focus::{self, Ring};
-use crate::ui::settings::{GAP, LABELS, WIDTH, hint};
+use crate::ui::settings::{GAP, LABELS, ROWS, WIDTH, hint, next_setting};
 use crate::ui::{Overlay, OverlayWindow, window_title};
 
 /// The most significant digits and decimal places to choose from.
@@ -36,16 +36,19 @@ pub(super) fn rows(ui: &mut Ui, format: &mut WorksheetFormat) {
     egui::Grid::new("format")
         .num_columns(2)
         .min_col_width(LABELS)
-        .spacing([GAP, 6.0])
+        .spacing([GAP, ROWS])
+        .min_row_height(0.0)
         .show(ui, |ui| {
             let look = &mut format.look;
             ui.label("Page Size");
             radios(ui, &mut format.page_size, &PageSize::ALL, |s| {
                 s.label().into()
             });
+            next_setting(ui);
             ui.label("Margins");
             radios(ui, &mut format.margins, &Margins::ALL, |m| m.label().into());
 
+            next_setting(ui);
             let results = &mut look.results;
             ui.label("Round Results To");
             ui.horizontal(|ui| {
@@ -61,14 +64,19 @@ pub(super) fn rows(ui: &mut Ui, format: &mut WorksheetFormat) {
             });
             ui.end_row();
             ui.label("");
-            how_many(ui, &mut results.rounding);
+            ui.vertical(|ui| {
+                ui.add_space(2.0);
+                how_many(ui, &mut results.rounding);
+            });
             ui.end_row();
             hint(ui, "Calculations always use the full value.");
 
+            next_setting(ui);
             ui.label("Powers of Ten");
             radios(ui, &mut results.powers, &Powers::ALL, |p| p.label().into());
             hint(ui, &examples(results.powers));
 
+            next_setting(ui);
             ui.label("Units");
             ui.horizontal(|ui| {
                 focus::control(ui, Ring::Checkbox, |ui| {
@@ -83,15 +91,16 @@ pub(super) fn rows(ui: &mut Ui, format: &mut WorksheetFormat) {
                 ui,
                 match results.powers {
                     Powers::Scientific => "Scientific powers of ten take the place of prefixes.",
-                    _ => "Prefixes show 12.5 kN, not 12500 N.",
+                    _ => "With prefixes, 12500 N is shown as 12.5 kN.",
                 },
             );
 
+            next_setting(ui);
             ui.label("Imaginary Unit");
             radios(ui, &mut look.imaginary, &ImaginaryUnit::ALL, |u| {
                 u.letter().to_string()
             });
-            hint(ui, "Typing either works.");
+            hint(ui, "You can type either letter in formulas.");
         });
 }
 

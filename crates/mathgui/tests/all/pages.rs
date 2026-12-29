@@ -733,3 +733,23 @@ fn screenshots_of_the_format() {
         }
     }
 }
+
+#[test]
+fn a_hint_is_nearer_to_its_setting_than_to_the_next() {
+    let mut harness = window();
+    perform(&mut harness, Action::Settings);
+    harness.run_steps(6);
+    for (setting, hint, next) in [
+        ("System", "System uses", "Graphical"),
+        ("Automatic", "3910", "SI Prefixes"),
+        ("SI Prefixes", "With prefixes", "Imaginary Unit"),
+    ] {
+        let hint = harness.get_by_label_contains(hint).rect();
+        let above = hint.top() - harness.get_by_label(setting).rect().bottom();
+        let below = harness.get_by_label(next).rect().top() - hint.bottom();
+        assert!(
+            above >= 0.0 && below > 2.0 * above,
+            "{setting}: {above}, {below}"
+        );
+    }
+}
