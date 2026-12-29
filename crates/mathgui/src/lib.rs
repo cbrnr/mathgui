@@ -8,6 +8,7 @@ pub mod app;
 pub mod app_mode;
 pub mod calc;
 pub mod cli;
+mod dead_keys;
 pub mod document;
 mod export_fonts;
 pub mod keymap;

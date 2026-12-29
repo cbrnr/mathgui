@@ -68,6 +68,7 @@ use mathgui_layout::{
 };
 
 use crate::calc::Calculator;
+use crate::dead_keys;
 use crate::menu::ContextMenu;
 use crate::settings::FormulaMode;
 use crate::ui::fonts::face_family;
@@ -505,6 +506,12 @@ impl Sheet {
             _ => now,
         };
         self.caret = Some((place, since));
+        // Where the system shows what it offers while text is composed.
+        ui.output_mut(|o| {
+            if let Some(ime) = &mut o.ime {
+                ime.cursor_rect = rect;
+            }
+        });
         paint_text_cursor(ui, ui.painter(), rect, now - since);
     }
 
@@ -1219,7 +1226,11 @@ impl Sheet {
         if keys {
             self.plot_keys(ui.ctx());
         }
-        if keys && !ui.ctx().text_edit_focused() {
+        let own_keys = keys && !ui.ctx().text_edit_focused();
+        if own_keys || (keys && self.text_mode() == Some(true)) {
+            dead_keys::type_circumflex(ui.ctx(), own_keys);
+        }
+        if own_keys {
             if self.editor.is_some() {
                 self.editor_keys(ui.ctx());
             } else {
@@ -1228,6 +1239,9 @@ impl Sheet {
                 if !self.selection_keys(ui.ctx()) {
                     self.point_keys(ui.ctx());
                 }
+            }
+            if self.editor.is_some() || self.point.is_some() || self.marquee.is_some() {
+                dead_keys::accept(ui.ctx(), self.area);
             }
         }
         self.pages = self.count_pages();

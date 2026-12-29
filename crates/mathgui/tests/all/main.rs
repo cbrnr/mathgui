@@ -4,6 +4,7 @@ mod aids;
 mod arrange;
 mod built_ins;
 mod cli;
+mod dead_keys;
 mod headers;
 mod icon;
 mod opened;
