@@ -1411,6 +1411,7 @@ fn an_error_shows_over_the_regions_around_the_formula_edited() {
         let mut harness = window_in(mode);
         type_formulas(&mut harness, &["x := 3 m + 4 s", "y := h_max*2", "z := 1"]);
         press(&mut harness, Key::Escape);
+        calculate(&mut harness);
         // Where the message is, and the color of its text.
         let message = |harness: &Harness<'_, App>| {
             let label = harness.get_by_label_contains("can't be added");
