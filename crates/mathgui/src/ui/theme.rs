@@ -181,6 +181,10 @@ pub fn desk_fill(visuals: &Visuals) -> Color32 {
     }
 }
 
+/// How long the pointer rests on something before its tooltip shows, in seconds (egui's is
+/// 0.5): long enough that none flashes up as the pointer passes.
+const TOOLTIP_DELAY: f32 = 0.2;
+
 /// Sets the light and the dark look on `ctx`, the selection in `accent` (the system's, or
 /// [`DEFAULT_ACCENT`]).
 pub fn apply(ctx: &egui::Context, accent: Option<Color32>) {
@@ -188,6 +192,7 @@ pub fn apply(ctx: &egui::Context, accent: Option<Color32>) {
     ctx.all_styles_mut(|style| {
         style.spacing.window_margin = WINDOW_MARGIN;
         style.spacing.scroll = scroll_bars();
+        style.interaction.tooltip_delay = TOOLTIP_DELAY;
     });
     ctx.set_visuals_of(egui::Theme::Light, light(accent));
     ctx.set_visuals_of(egui::Theme::Dark, dark(accent));
