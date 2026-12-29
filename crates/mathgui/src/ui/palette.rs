@@ -1,7 +1,7 @@
 //! The palette beside the worksheet: buttons that put structures and symbols into what has
 //! the keyboard. In a formula edited graphically they are typed as keys; in one edited as
 //! text they insert text mode's syntax (`sqrt()`, the caret between its parentheses); at the
-//! insertion point they start a formula. Symbols are Greek letters and the units' symbols
+//! insertion point they start a formula. Symbols are the predefined constants, Greek letters and the units' symbols
 //! that keyboards lack (`°C`, `Ω`). A text region takes only the symbols: structures
 //! mean something only in formulas. Buttons that can't act are disabled. Their labels are
 //! formulas laid out as the worksheet's are, each centered across its button by its ink;
@@ -11,7 +11,8 @@
 use std::collections::BTreeSet;
 
 use eframe::egui::{self, Align2, Color32, CornerRadius, Rect, Sense, Ui, Vec2, pos2, vec2};
-use mathgui_core::commands::{ANGLE, EACH_TIMES, INTEGRAL, RANGE, TRANSPOSE};
+use mathgui_core::commands::{ANGLE, EACH_TIMES, INTEGRAL, RANGE, TRANSPOSE, letter_name};
+use mathgui_core::reference::CONSTANTS;
 use mathgui_core::rows::{Node, Row};
 use mathgui_core::typeset::DEFINE;
 use mathgui_layout::{Formula, Item, MathFont, layout};
@@ -37,9 +38,9 @@ pub enum Target {
 /// inserted into one edited as text or a text region, the caret `back` characters before
 /// its end. A structure goes only into formulas.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Insert {
-    pub keys: &'static str,
-    pub text: &'static str,
+pub struct Insert<'a> {
+    pub keys: &'a str,
+    pub text: &'a str,
     pub back: usize,
     pub structure: bool,
 }
@@ -49,8 +50,10 @@ pub struct Insert {
 struct Entry {
     label: Row,
     size: f32,
-    insert: Insert,
+    insert: Insert<'static>,
     name: Option<&'static str>,
+    /// What its tooltip shows in place of the name.
+    tip: Option<String>,
 }
 
 impl Entry {
@@ -87,6 +90,7 @@ fn entry(
             structure: true,
         },
         name: Some(name),
+        tip: None,
     }
 }
 
@@ -203,8 +207,8 @@ fn operators() -> Vec<Entry> {
 }
 
 const GREEK: &[&str] = &[
-    "α", "β", "γ", "δ", "ε", "ζ", "η", "θ", "κ", "λ", "μ", "ν", "ξ", "π", "ρ", "σ", "τ", "φ", "χ",
-    "ψ", "ω", "Γ", "Δ", "Θ", "Λ", "Ξ", "Π", "Σ", "Φ", "Ψ", "Ω",
+    "α", "β", "γ", "δ", "ε", "ζ", "η", "θ", "κ", "λ", "μ", "ν", "ξ", "ρ", "σ", "τ", "φ", "χ", "ψ",
+    "ω", "Γ", "Δ", "Θ", "Λ", "Ξ", "Π", "Σ", "Φ", "Ψ", "Ω",
 ];
 
 fn greek() -> Vec<Entry> {
@@ -220,8 +224,42 @@ fn greek() -> Vec<Entry> {
                 structure: false,
             },
             name: None,
+            tip: None,
         })
         .collect()
+}
+
+/// The predefined constants, `π` apart from the Greek letters: its name is taken.
+fn constants() -> Vec<Entry> {
+    CONSTANTS
+        .iter()
+        .map(|constant| {
+            // Only `π` has a command.
+            let letter = constant.name.chars().next();
+            let command = letter.and_then(letter_name);
+            let typed = command.map_or(String::new(), |name| format!("\n\\{name}"));
+            Entry {
+                label: Row::chars(constant.name),
+                size: 17.0,
+                insert: Insert {
+                    keys: constant.name,
+                    text: constant.name,
+                    back: 0,
+                    structure: false,
+                },
+                name: None,
+                tip: Some(format!("{} ({}){typed}", constant.about, constant.value)),
+            }
+        })
+        .collect()
+}
+
+/// What the button of the structure that text mode writes as a call of `name` puts in: of
+/// `sqrt`, `integral`; `None` where there is none.
+pub fn structure(name: &str) -> Option<Insert<'static>> {
+    let call = |text: &str| text.strip_prefix(name).is_some_and(|r| r.starts_with('('));
+    let mut inserts = structures().into_iter().map(|entry| entry.insert);
+    inserts.find(|insert| call(insert.text))
 }
 
 /// Units' symbols that keyboards lack, with their names.
@@ -245,6 +283,7 @@ fn units() -> Vec<Entry> {
                 structure: false,
             },
             name: Some(name),
+            tip: None,
         })
         .collect()
 }
@@ -254,15 +293,17 @@ fn units() -> Vec<Entry> {
 pub enum Group {
     Structures,
     Operators,
+    Constants,
     Greek,
     Units,
 }
 
 impl Group {
     /// All, from the top down.
-    pub const ALL: [Group; 4] = [
+    pub const ALL: [Group; 5] = [
         Group::Structures,
         Group::Operators,
+        Group::Constants,
         Group::Greek,
         Group::Units,
     ];
@@ -271,6 +312,7 @@ impl Group {
         match self {
             Group::Structures => "Structures",
             Group::Operators => "Operators",
+            Group::Constants => "Constants",
             Group::Greek => "Greek",
             Group::Units => "Units",
         }
@@ -289,6 +331,7 @@ impl Group {
         match self {
             Group::Structures => structures(),
             Group::Operators => operators(),
+            Group::Constants => constants(),
             Group::Greek => greek(),
             Group::Units => units(),
         }
@@ -299,7 +342,7 @@ impl Group {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Clicked {
     /// A button, which puts this in.
-    Insert(Insert),
+    Insert(Insert<'static>),
     /// A group's title, which folds it away or shows it again.
     Title(Group),
 }
@@ -399,7 +442,12 @@ fn title(ui: &mut Ui, group: Group, open: bool) -> egui::Response {
 const LABEL: f32 = 8.0;
 
 /// Buttons in rows of [`COLUMNS`]: what one clicked puts in.
-fn buttons(ui: &mut Ui, font: &MathFont, entries: &[Entry], target: Target) -> Option<Insert> {
+fn buttons(
+    ui: &mut Ui,
+    font: &MathFont,
+    entries: &[Entry],
+    target: Target,
+) -> Option<Insert<'static>> {
     let labels: Vec<(Formula, Rect)> = entries
         .iter()
         .map(|entry| {
@@ -459,9 +507,10 @@ fn button(
     let command = entry.name.is_none().then(|| {
         let mut chars = name.chars();
         let letter = chars.next().filter(|_| chars.next().is_none())?;
-        mathgui_core::commands::letter_name(letter).map(|n| format!("\\{n}"))
+        letter_name(letter).map(|n| format!("\\{n}"))
     });
-    let tip = match (entry.name.map(str::to_owned).or(command.flatten()), why) {
+    let named = entry.tip.clone().or(entry.name.map(str::to_owned));
+    let tip = match (named.or(command.flatten()), why) {
         (Some(name), Some(why)) => Some(format!("{name}\n{why}")),
         (Some(name), None) => Some(name),
         (None, why) => why.map(str::to_owned),

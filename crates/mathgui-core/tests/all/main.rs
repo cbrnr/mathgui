@@ -16,6 +16,7 @@ mod parts;
 mod piecewise;
 mod plots;
 mod ranges;
+mod reference;
 mod rows;
 mod space;
 mod sums;

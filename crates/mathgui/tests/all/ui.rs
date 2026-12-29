@@ -1311,7 +1311,7 @@ fn the_palettes_groups_fold_away() {
     let top = |harness: &Harness<'_, App>| harness.get_by_label("Ohm").rect().top();
     let before = top(&harness);
     click_button(&mut harness, "Collapse Greek");
-    assert!(harness.query_by_label("π").is_none());
+    assert!(harness.query_by_label("α").is_none());
     assert!(top(&harness) < before - 200.0);
     // The formula edited keeps the keyboard.
     click_button(&mut harness, "Ohm");
@@ -1320,7 +1320,7 @@ fn the_palettes_groups_fold_away() {
     // The settings keep it.
     assert_eq!(harness.state().settings().folded, [Group::Greek].into());
     click_button(&mut harness, "Expand Greek");
-    assert!(harness.query_by_label("π").is_some());
+    assert!(harness.query_by_label("α").is_some());
     assert_eq!(top(&harness), before);
 }
 

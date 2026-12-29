@@ -56,6 +56,7 @@ use mathgui_core::parse::{parse, parse_graph};
 use mathgui_core::parts::{self, Levels};
 use mathgui_core::plot::{COLORS, Field};
 use mathgui_core::print::tidy;
+use mathgui_core::reference::Physical;
 use mathgui_core::rows::{Caret, Node, Row};
 use mathgui_core::typeset::ImaginaryUnit;
 use mathgui_core::worksheet::{Content, Outcome, Picture, Region, Worksheet};
@@ -213,6 +214,8 @@ pub struct Sheet {
     group: u64,
     /// The region Return ended this frame, for the insertion point to go below it.
     returned: Option<u64>,
+    /// Whether a window over the worksheet has the keyboard.
+    away: bool,
     /// The regions being dragged.
     dragging: Option<Dragging>,
     /// The selections widened through in the formula edited as text.
@@ -302,6 +305,7 @@ impl Sheet {
             title: String::new(),
             group: 0,
             returned: None,
+            away: false,
             dragging: None,
             levels: Levels::default(),
             pages_at: Pos2::ZERO,
@@ -703,7 +707,7 @@ impl Sheet {
     /// graphically, its text into the one edited as text or a text region (not a
     /// structure), in place of the selection; at the insertion point, a formula started
     /// with it.
-    pub fn palette(&mut self, ctx: &egui::Context, insert: Insert) {
+    pub fn palette(&mut self, ctx: &egui::Context, insert: Insert<'_>) {
         if let Some(editor) = &mut self.editor {
             editor.type_text(insert.keys);
             self.store_editor();
@@ -727,10 +731,85 @@ impl Sheet {
         }
     }
 
+    /// Whether [`Sheet::define`] has a place for a definition: the insertion point, or above a
+    /// formula edited, but not a plot's.
+    pub fn can_define(&self) -> bool {
+        let formula =
+            |i: usize| matches!(self.state.worksheet.regions[i].content, Content::Math(_));
+        self.point.is_some() || self.editing().is_some_and(formula)
+    }
+
+    /// Defines `constant` on the page: at the insertion point, which goes on below, or, for a
+    /// formula edited, on a line of its own above it, unless it is defined so before, and puts
+    /// its name into the formula.
+    pub fn define(&mut self, ctx: &egui::Context, constant: &Physical) {
+        let definition = constant.definition();
+        let region = |x: f32, y: f32| Region {
+            rounding: None,
+            powers: None,
+            x,
+            y,
+            content: Content::Math(definition.clone()),
+        };
+        if !self.can_define() {
+            return;
+        }
+        let new = self.new_id();
+        if let Some(point) = self.point {
+            self.clear_selection();
+            self.change(None, |state| {
+                state.worksheet.regions.push(region(point.x, point.y));
+                state.ids.push(new);
+            });
+            self.point = None;
+            // Below it, once it is drawn.
+            self.returned = Some(new);
+            return;
+        }
+        let Some((id, group)) = self.editing else {
+            return;
+        };
+        let Some(index) = self.index(id) else {
+            return;
+        };
+        let edited = &self.state.worksheet.regions[index];
+        let (x, y) = (edited.x, edited.y);
+        let defined = self.state.worksheet.regions.iter().any(|r| {
+            (r.y, r.x) < (y, x) && matches!(&r.content, Content::Math(text) if *text == definition)
+        });
+        if !defined {
+            self.change(Some(group), |state| {
+                state.worksheet.move_below(y, LINE, None);
+                state.worksheet.regions.push(region(x, y));
+                state.ids.push(new);
+            });
+        }
+        let name = constant.name;
+        if let Some(editor) = &mut self.editor {
+            // As a whole: typed, its subscript would keep the caret.
+            editor.insert_row(typeset::formula(name, ImaginaryUnit::default()));
+            self.store_editor();
+        } else {
+            let insert = Insert {
+                keys: name,
+                text: name,
+                back: 0,
+                structure: false,
+            };
+            self.insert_text(ctx, id, group, insert);
+        }
+    }
+
+    /// Tells whether a window over the worksheet has the keyboard: what is edited stays so
+    /// meanwhile, for the window to insert into it.
+    pub fn set_away(&mut self, away: bool) {
+        self.away = away;
+    }
+
     /// Inserts `insert`'s text into the text field of region `id` at its caret, in place of
     /// its selection, as part of the typing of `group`; the caret after it, `back`
     /// characters before its end. `=` goes at the formula's end.
-    fn insert_text(&mut self, ctx: &egui::Context, id: u64, group: u64, insert: Insert) {
+    fn insert_text(&mut self, ctx: &egui::Context, id: u64, group: u64, insert: Insert<'_>) {
         let Some(index) = self.index(id) else {
             return;
         };
@@ -1655,7 +1734,7 @@ impl Sheet {
                 .flatten()
         });
         let popup = self.popup || egui::Popup::is_any_open(ctx);
-        pressed.is_some_and(|p| popup || !self.area.contains(p))
+        !self.away && pressed.is_some_and(|p| popup || !self.area.contains(p))
     }
 
     /// Region `index` as its text, editable, an error below it, and the edge around it to
@@ -1777,7 +1856,8 @@ impl Sheet {
         if handle.hovered() || handle.dragged() {
             ctx.set_cursor_icon(CursorIcon::Move);
         }
-        let outline = if focused {
+        let away = self.away && self.editing.is_some_and(|(i, _)| i == id);
+        let outline = if focused || away {
             Some(colors.active)
         } else if handle.hovered() || response.hovered() {
             Some(colors.hover)
@@ -1834,9 +1914,9 @@ impl Sheet {
         self.drag(&handle, id);
         // Its editing ends when the text field loses the keyboard, and when the keyboard
         // went elsewhere between frames, which the field doesn't report.
-        let gone = !focused && self.editing.is_some_and(|(i, _)| i == id);
+        let gone = !focused && !away && self.editing.is_some_and(|(i, _)| i == id);
         // egui still reports the focus lost a frame after it came back.
-        let lost = response.lost_focus() && !kept && !response.has_focus();
+        let lost = response.lost_focus() && !kept && !away && !response.has_focus();
         if !lost && !gone {
             return None;
         }

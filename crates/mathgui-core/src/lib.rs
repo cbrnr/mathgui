@@ -25,6 +25,7 @@ pub mod parse;
 pub mod parts;
 pub mod plot;
 pub mod print;
+pub mod reference;
 pub mod rows;
 pub mod space;
 pub mod typeset;

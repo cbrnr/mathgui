@@ -1,8 +1,10 @@
 //! Pieces of the window: the header bar on macOS and its toolbar buttons, the worksheet,
 //! the question about unsaved changes and notices, the light and dark looks, push buttons,
-//! the egui-drawn menus and windows, the Settings window, and which of the windows is in
+//! the egui-drawn menus and windows, the Settings window, the window that lists what the
+//! language has built in, and which of the windows is in
 //! front.
 
+pub mod built_ins;
 pub mod dialogs;
 pub mod focus;
 pub mod fonts;
@@ -186,14 +188,17 @@ pub enum Overlay {
     /// Worksheet Format.
     Format,
     Shortcuts,
+    /// Constants, Functions and Units.
+    BuiltIns,
     About,
 }
 
 impl Overlay {
-    pub const ALL: [Overlay; 4] = [
+    pub const ALL: [Overlay; 5] = [
         Overlay::Settings,
         Overlay::Format,
         Overlay::Shortcuts,
+        Overlay::BuiltIns,
         Overlay::About,
     ];
 

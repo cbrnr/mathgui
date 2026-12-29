@@ -468,7 +468,7 @@ impl Sheet {
         if kept && !response.has_focus() {
             ctx.memory_mut(|m| m.request_focus(id));
         }
-        if !kept && !response.has_focus() {
+        if !kept && !self.away && !response.has_focus() {
             self.end_header(&ctx);
         }
     }

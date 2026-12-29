@@ -44,6 +44,8 @@ pub enum Action {
     Quit,
     Settings,
     Shortcuts,
+    /// Opens the window that lists the constants, functions, units and prefixes.
+    BuiltIns,
     /// Puts the tour of MathGUI in place of the worksheet shown, as one without a file.
     Tour,
     /// An About window; macOS uses the system's About panel instead.
@@ -154,6 +156,7 @@ impl Action {
             Action::Quit => "Quit",
             Action::Settings => "Settings…",
             Action::Shortcuts => "Keyboard Shortcuts",
+            Action::BuiltIns => "Constants, Functions and Units",
             Action::Tour => "Interactive Tour",
             Action::About => "About MathGUI",
             Action::ZoomIn => "Zoom In",

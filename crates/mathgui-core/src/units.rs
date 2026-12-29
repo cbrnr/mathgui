@@ -12,6 +12,7 @@ use std::f64::consts::PI;
 use crate::ast::Unit;
 use crate::commands::{ANGLE, EACH_OVER, TRANSPOSE};
 use crate::rows::{Node, Row};
+use crate::value::format_real;
 
 /// The powers of the seven SI base units a quantity has: m, kg, s, A, K, mol and cd.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -239,6 +240,9 @@ const PREFIXES: &[(&str, f64)] = &[
     ("q", 1e-30),
 ];
 
+/// The names [`temperature`] knows.
+const TEMPERATURES: [&str; 4] = ["\u{B0}C", "\u{B0}F", "degC", "degF"];
+
 /// °C and °F, also written `degC` and `degF`: temperatures, with an offset.
 fn temperature(name: &str) -> Option<Scale> {
     let (factor, offset) = match name {
@@ -272,6 +276,53 @@ pub fn lookup(name: &str) -> Option<Scale> {
         let named = UNITS.iter().find(|u| u.name == rest && u.prefixed)?;
         Some(unit(factor * named.factor, named.dim))
     })
+}
+
+/// The units' names, all of them, and whether each takes a prefix.
+pub fn names() -> impl Iterator<Item = (&'static str, bool)> {
+    let units = UNITS.iter().map(|u| (u.name, u.prefixed));
+    units.chain(TEMPERATURES.map(|name| (name, false)))
+}
+
+/// The prefixes and their factors.
+pub fn prefixes() -> impl Iterator<Item = (&'static str, f64)> {
+    PREFIXES.iter().copied()
+}
+
+/// The prefix and the unit that `name` is made of: `k` and `Pa` for `kPa`; `None` where it
+/// is a unit itself, or none.
+pub fn split(name: &str) -> Option<(&'static str, &'static str)> {
+    if names().any(|(unit, _)| unit == name) {
+        return None;
+    }
+    PREFIXES.iter().find_map(|&(prefix, _)| {
+        let rest = name.strip_prefix(prefix)?;
+        let named = UNITS.iter().find(|u| u.name == rest && u.prefixed)?;
+        Some((prefix, named.name))
+    })
+}
+
+/// What one of the unit `name` is in SI units: `0.0254 m` for `in`, `1 kg*m/s^2` for `N`;
+/// `None` where that says nothing (a base unit, the radian) and for a temperature with an
+/// offset.
+pub fn in_si(name: &str) -> Option<String> {
+    let Scale {
+        factor,
+        dim,
+        offset,
+    } = lookup(name)?;
+    if offset != 0.0 || factor == 1.0 && (dim.is_none() || BASE.contains(&name)) {
+        return None;
+    }
+    let number = format_real(factor);
+    // A unit that is one of the SI's itself is shown in the base units.
+    let unit = if factor == 1.0 {
+        base_unit(dim)
+    } else {
+        default_unit(dim).unwrap_or_else(|| base_unit(dim))
+    };
+    let space = if unit.factors.is_empty() { "" } else { " " };
+    Some(format!("{number}{space}{unit}"))
 }
 
 /// Whether `name` is a unit.
@@ -329,12 +380,17 @@ pub fn default_unit(dim: Dim) -> Option<Unit> {
     {
         return Some(Unit::named(name));
     }
+    Some(base_unit(dim))
+}
+
+/// `dim` as a unit of the SI base units.
+fn base_unit(dim: Dim) -> Unit {
     let factors = SHOWN_ORDER
         .iter()
         .filter(|&&i| dim.0[i] != 0)
         .map(|&i| (BASE[i].to_owned(), dim.0[i]))
         .collect();
-    Some(Unit::new(factors))
+    Unit::new(factors)
 }
 
 /// The prefixes results are shown with, smallest first: those in steps of a thousand that are

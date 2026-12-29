@@ -18,6 +18,7 @@ use crate::native_menu::NativeMenu;
 use crate::recent::RecentFiles;
 use crate::settings::{Settings, Theme};
 use crate::ui::Overlay;
+use crate::ui::built_ins::{BuiltIns, Chosen, built_ins_window};
 use crate::ui::dialogs::{Answer, notice, unsaved_question};
 use crate::ui::focus::Windows;
 use crate::ui::fonts::apply_fonts;
@@ -122,6 +123,7 @@ pub struct App {
     /// it (Windows).
     menu_button: Option<egui::Rect>,
     shortcuts_open: bool,
+    built_ins: BuiltIns,
     about_open: bool,
     settings_open: bool,
     format_open: bool,
@@ -174,6 +176,7 @@ impl App {
             chrome: None,
             menu_button: None,
             shortcuts_open: false,
+            built_ins: BuiltIns::default(),
             about_open: false,
             settings_open: false,
             format_open: false,
@@ -624,6 +627,7 @@ impl App {
                 Overlay::Settings => self.settings_open,
                 Overlay::Format => self.format_open,
                 Overlay::Shortcuts => self.shortcuts_open,
+                Overlay::BuiltIns => self.built_ins.open,
                 Overlay::About => self.about_open,
             })
             .collect()
@@ -647,6 +651,7 @@ impl App {
             Overlay::Settings => &mut self.settings_open,
             Overlay::Format => &mut self.format_open,
             Overlay::Shortcuts => &mut self.shortcuts_open,
+            Overlay::BuiltIns => &mut self.built_ins.open,
             Overlay::About => &mut self.about_open,
         }
     }
@@ -725,6 +730,29 @@ impl App {
             self.perform(&ctx, action);
         }
         shortcuts_window(&ctx, &mut self.shortcuts_open, platform);
+        let target = (self.sheet.palette_target(), self.sheet.can_define());
+        let math = &self.sheet.fonts().math;
+        if let Some(chosen) = built_ins_window(&ctx, &mut self.built_ins, math, target) {
+            // The keyboard goes back to the worksheet, to type on.
+            self.windows.activate(None);
+            match chosen {
+                Chosen::Insert {
+                    keys,
+                    text,
+                    back,
+                    structure,
+                } => {
+                    let insert = palette::Insert {
+                        keys: &keys,
+                        text: &text,
+                        back,
+                        structure,
+                    };
+                    self.sheet.palette(&ctx, insert);
+                }
+                Chosen::Define(constant) => self.sheet.define(&ctx, constant),
+            }
+        }
         about_window(&ctx, &mut self.about_open);
         let mut settings = self.options.settings.clone();
         if settings_window(&ctx, &mut self.settings_open, &mut settings) {
@@ -771,6 +799,7 @@ impl App {
             }
             None => {}
         }
+        self.sheet.set_away(self.windows.active().is_some());
         self.sheet.set_mode(self.options.settings.formula_mode);
         self.sheet.set_title(&self.worksheet_title());
         self.sheet.set_grid(self.options.settings.grid);
@@ -857,6 +886,10 @@ impl App {
             Action::EditHeader(edge) => self.sheet.edit_header(ctx, edge),
             Action::InsertField(field) => self.sheet.insert_field(ctx, field),
             Action::Shortcuts => self.shortcuts_open = !self.shortcuts_open,
+            Action::BuiltIns => {
+                self.built_ins.show();
+                self.bring_to_front(ctx, Overlay::BuiltIns);
+            }
             Action::Tour => self.after_saving(ctx, Pending::Tour),
             Action::About => {
                 self.about_open = true;

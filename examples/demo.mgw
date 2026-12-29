@@ -83,6 +83,8 @@ x_2 := (-p - sqrt(p^2 - 4*q))/2 =
 - `sinh` `cosh` `tanh` `exp` `ln` `log` `sqrt`
 - `abs` `min` `max` `mod` `floor` `ceil` `round`
 - `Re` `Im` `arg`, and the constants $π$ and $e$
+
+Help → Constants, Functions and Units lists all.
 @math 456,896
 log(1000) =
 @math 616,896

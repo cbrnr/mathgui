@@ -122,6 +122,10 @@ impl Windows {
         self.began = after;
         let pressing = matches!(pressed, Some(Some(_)));
         if after != before {
+            // What it had before its last change may be gone from the page.
+            if before.is_none() && ctx.memory(|m| m.focused()).is_none() {
+                self.focus.remove(&None);
+            }
             // After a press, once its click is over (below).
             self.hand_focus(ctx, after, !pressing);
         }
@@ -129,7 +133,9 @@ impl Windows {
         let clicking = ctx
             .input(|i| i.pointer.any_down() || i.pointer.any_pressed() || i.pointer.any_released());
         if after != before && pressing {
-            self.restore = self.focus.get(&after).map(|&id| (after, id));
+            // Not to the worksheet, where a press says what is edited next.
+            let had = self.focus.get(&after).filter(|_| after.is_some());
+            self.restore = had.map(|&id| (after, id));
         } else if !clicking && let Some((window, id)) = self.restore.take() {
             // Unless the press gave the focus to a control of its own (a text field).
             if window == after && ctx.memory(|m| m.focused()).is_none() {
