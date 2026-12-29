@@ -15,6 +15,7 @@
 //! An evaluation can be canceled from another thread ([`Scope::until`]): what repeats itself
 //! looks out for that.
 
+mod check;
 mod continuous;
 
 use std::collections::HashMap;
@@ -74,6 +75,9 @@ pub enum Reason {
     /// A function uses a name defined only after the function.
     #[error("{function} uses {name}, which is defined below {function}")]
     DefinedBelow { function: String, name: String },
+    /// A function calls itself, which it can't: it isn't defined above its own definition.
+    #[error("{0} can't use itself: a function sees only what is defined above it")]
+    UsesItself(String),
     /// The evaluation was canceled ([`Scope::until`]).
     #[error("the evaluation was canceled")]
     Canceled,
@@ -172,7 +176,8 @@ impl Scope {
 
     /// Runs `statement` after the ones before: a definition is made (a variable's value
     /// computed), an evaluation gives its value, and so does a definition that shows it.
-    /// A variable whose value fails is still defined, so that what uses it says so.
+    /// A variable whose value fails is still defined, so that what uses it says so; so is a
+    /// function whose body has a name that can't be found, or isn't what it is used as.
     pub fn run(&mut self, statement: &Statement) -> Result<Option<Value>, EvalError> {
         self.run_placed(statement, None)
     }
@@ -218,11 +223,12 @@ impl Scope {
             } => {
                 let definition = Definition::Function {
                     params: params.clone(),
-                    // What fails in it is marked where it is called.
+                    // What fails only for some values is marked where it is called.
                     body: body.clone().without_places(),
                 };
+                let checked = self.check_function(name, params, body);
                 self.define(name, definition);
-                Ok(None)
+                checked.map(|()| None)
             }
             Statement::Evaluate(expr, form) => {
                 let value = self.eval(expr, top)?;
@@ -269,6 +275,7 @@ impl Scope {
     /// Why `name` can't be found in `context`.
     fn missing(&self, name: &str, context: Context) -> EvalError {
         let reason = match context.function {
+            Some(function) if function == name => Reason::UsesItself(name.to_owned()),
             Some(function) if self.by_name.contains_key(name) => Reason::DefinedBelow {
                 function: function.to_owned(),
                 name: name.to_owned(),
@@ -538,7 +545,28 @@ impl Scope {
         args: &[Expr],
         context: Context,
     ) -> Result<(Callable<'_>, Vec<Value>), EvalError> {
-        let not_function = || other(format!("{name} is not a function"));
+        let callable = self.callable(name, args.len(), context)?;
+        let values = args
+            .iter()
+            .map(|arg| self.eval(arg, context))
+            .collect::<Result<_, _>>()?;
+        Ok((callable, values))
+    }
+
+    /// The function `name`, if it takes `count` arguments.
+    fn callable(
+        &self,
+        name: &str,
+        count: usize,
+        context: Context,
+    ) -> Result<Callable<'_>, EvalError> {
+        // A number before parentheses is often meant as a factor.
+        let not_function = || match count {
+            1 => other(format!(
+                "{name} is not a function: write {name}*(…) to multiply"
+            )),
+            _ => other(format!("{name} is not a function")),
+        };
         if context.params.iter().any(|(p, _)| *p == name) {
             return Err(not_function());
         }
@@ -559,18 +587,14 @@ impl Scope {
             Callable::Defined { params, .. } => Arity::Exactly(params.len()),
             Callable::Builtin(function) => function.arity(),
         };
-        if !arity.allows(args.len()) {
+        if !arity.allows(count) {
             return Err(other(format!(
                 "{name} takes {}, not {}",
                 arity.describe(),
-                args.len()
+                count
             )));
         }
-        let values = args
-            .iter()
-            .map(|arg| self.eval(arg, context))
-            .collect::<Result<_, _>>()?;
-        Ok((callable, values))
+        Ok(callable)
     }
 
     /// What the function `name` gives for `values`.

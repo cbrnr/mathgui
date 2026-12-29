@@ -92,7 +92,7 @@ fn functions_see_what_is_defined_above_them() {
             "18",
             "ok",
             "3",
-            "ok",
+            "error: later is not defined",
             "ok",
             "error: h uses later, which is defined below h"
         ]
@@ -164,7 +164,7 @@ fn says_why_a_value_fails() {
         ("sin(1, 2)", "sin takes 1 argument, not 2"),
         ("log(1, 2, 3)", "log takes 1 or 2 arguments, not 3"),
         ("sin", "sin is a function: write sin(…)"),
-        ("e(2)", "e is not a function"),
+        ("e(2)", "e is not a function: write e*(…) to multiply"),
         ("mod(1, 0)", "mod by 0 is undefined"),
         ("nowhere(1)", "nowhere is not defined"),
     ];
@@ -177,10 +177,67 @@ fn says_why_a_value_fails() {
             "ok",
             "error: f is a function: write f(…)",
             "error: f takes 1 argument, not 2",
-            "ok",
-            "error: f is not a function"
+            "error: f is not a function: write f*(…) to multiply",
+            "error: f is not a function: write f*(…) to multiply"
         ]
     );
+}
+
+#[test]
+fn a_function_is_checked_as_it_is_defined() {
+    let above = ["a := 2", "g(x) := x^2", "bad := 1/0"];
+    let defined = |definition: &str| run(&[&above[..], &[definition]].concat()).remove(3);
+    for (definition, message) in [
+        (
+            "f(x) := x(2/2)",
+            "x is not a function: write x*(…) to multiply",
+        ),
+        (
+            "f(x) := a(x)",
+            "a is not a function: write a*(…) to multiply",
+        ),
+        ("f(x) := x + y", "y is not defined"),
+        ("f(x) := h(x)", "h is not defined"),
+        ("f(x) := g + x", "g is a function: write g(…)"),
+        ("f(x) := g(x, 1)", "g takes 1 argument, not 2"),
+        ("f(x) := {0 if x < 0; y otherwise}", "y is not defined"),
+        ("f(x) := {0 if x < y; x otherwise}", "y is not defined"),
+        ("f(n) := sum(k for k in 1..n) + k", "k is not defined"),
+        ("f(n) := [k for k in 1..k]", "k is not defined"),
+        ("f(x) := derivative(x^2, t)", "t is not defined"),
+        (
+            "f(n) := {1 if n < 2; n*f(n - 1) otherwise}",
+            "f can't use itself: a function sees only what is defined above it",
+        ),
+    ] {
+        assert_eq!(
+            defined(definition),
+            format!("error: {message}"),
+            "{definition}"
+        );
+    }
+    for definition in [
+        "f(x) := a*g(x) + sin(x) + \\pi",
+        "f(n) := sum(k^2 for k in 1..n)",
+        "f(n) := [i*j for i in 1..n for j in 1..n]",
+        "f(b) := integral(t^2 for t in 0..b)",
+        "f(x) := derivative(g(x), x)",
+        "f(v) := g.(v)[1]",
+        // What depends on the values, only a call tells.
+        "f(x) := x + 1 m + 1 s",
+        "f(x) := bad*x",
+        // The function of this name above it.
+        "g(x) := g(x) + 1",
+    ] {
+        assert_eq!(defined(definition), "ok", "{definition}");
+    }
+}
+
+#[test]
+fn a_function_with_an_error_still_gives_what_it_can() {
+    let shown = run(&["f(x) := {x if x > 0; y otherwise}", "f(2) =", "f(-1) ="]);
+    let missing = "error: y is not defined";
+    assert_eq!(shown, [missing, "2", missing]);
 }
 
 #[test]

@@ -78,6 +78,12 @@ fn what_fails_in_a_function_is_marked_where_it_is_called() {
 }
 
 #[test]
+fn what_is_wrong_in_a_function_for_any_value_is_marked_in_it() {
+    assert_eq!(marked(&["f(x) := x(2/2)"]), pair("x", "x"));
+    assert_eq!(marked(&["f(x) := 1 + x*q"]), pair("q", "q"));
+}
+
+#[test]
 fn a_unit_the_value_is_not_in_is_marked() {
     assert_eq!(marked(&["5 m = kg"]), pair("kg", "kg"));
     assert_eq!(marked(&["x := 5 m = km/h"]), pair("km/h", "((km)/(h))"));

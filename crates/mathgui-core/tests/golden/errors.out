@@ -1,7 +1,7 @@
 y + 1 =  error: y is defined only further down
 1/0 =  error: division by zero
 x := (1 + 2  error: a ) is missing (column 12)
-f(x) := x*k
+f(x) := x*k  error: k is defined only further down
 k := 2
 f(1) =  error: f uses k, which is defined below f
 sqrt(1, 2) =  error: sqrt takes 1 argument, not 2
