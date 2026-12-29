@@ -54,10 +54,11 @@ pub fn settings_window(ctx: &egui::Context, open: &mut bool, settings: &mut Sett
             format::rows(ui, &mut settings.format);
             ui.add_space(6.0);
             if ui.add(PushButton::new("Restore Defaults")).clicked() {
-                // What the View menu sets stays as it is.
+                // What the View menu and the palette set stays as it is.
                 *settings = Settings {
                     menu_bar: settings.menu_bar,
                     palette: settings.palette,
+                    folded: std::mem::take(&mut settings.folded),
                     grid: settings.grid,
                     ..Settings::default()
                 };

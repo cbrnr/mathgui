@@ -5,9 +5,12 @@
 //! that keyboards lack (`°C`, `Ω`). A text region takes only the symbols: structures
 //! mean something only in formulas. Buttons that can't act are disabled. Their labels are
 //! formulas laid out as the worksheet's are, each centered across its button by its ink;
-//! a group's labels share one baseline, the group's ink centered up and down.
+//! a group's labels share one baseline, the group's ink centered up and down. A click on a
+//! group's title folds it away, which the settings keep.
 
-use eframe::egui::{self, Rect, RichText, Sense, StrokeKind, Ui, pos2, vec2};
+use std::collections::BTreeSet;
+
+use eframe::egui::{self, Align2, Color32, CornerRadius, Rect, Sense, Ui, Vec2, pos2, vec2};
 use mathgui_core::commands::{ANGLE, EACH_TIMES, INTEGRAL, RANGE, TRANSPOSE};
 use mathgui_core::rows::{Node, Row};
 use mathgui_core::typeset::DEFINE;
@@ -61,9 +64,15 @@ impl Entry {
     }
 }
 
-fn structures() -> Vec<Entry> {
-    let x = || Row::chars("x");
-    let entry = |nodes: Vec<Node>, keys, text, back, name| Entry {
+/// A structure's or an operator's button.
+fn entry(
+    nodes: Vec<Node>,
+    keys: &'static str,
+    text: &'static str,
+    back: usize,
+    name: &'static str,
+) -> Entry {
+    Entry {
         // A fraction smaller, to leave room around it.
         size: if matches!(nodes[..], [Node::Frac { .. }]) {
             12.0
@@ -78,7 +87,11 @@ fn structures() -> Vec<Entry> {
             structure: true,
         },
         name: Some(name),
-    };
+    }
+}
+
+fn structures() -> Vec<Entry> {
+    let x = || Row::chars("x");
     let fraction = Node::Frac {
         num: Row::chars("a"),
         den: Row::chars("b"),
@@ -123,27 +136,6 @@ fn structures() -> Vec<Entry> {
             "Transpose",
         ),
         entry(
-            vec![Node::Char(EACH_TIMES)],
-            "⊙",
-            " .* ",
-            0,
-            "Multiply Each Element (.*)",
-        ),
-        entry(
-            vec![Node::Char(RANGE)],
-            "..",
-            "..",
-            0,
-            "Range (1..n, 0..1 step 0.1), or All of a Row or Column (A[1, ..])",
-        ),
-        entry(
-            Row::chars("for").nodes,
-            " for ",
-            " for ",
-            0,
-            "Element for Each Value ([t^2 for t in 0..10])",
-        ),
-        entry(
             Row::chars("∑").nodes,
             "∑",
             "sum( for k in 1..)",
@@ -174,9 +166,35 @@ fn structures() -> Vec<Entry> {
             4,
             "Derivative (derivative(f(x), x))",
         ),
+        entry(
+            Row::chars("for").nodes,
+            " for ",
+            " for ",
+            0,
+            "Element for Each Value ([t^2 for t in 0..10])",
+        ),
+        entry(
+            vec![Node::Char(RANGE)],
+            "..",
+            "..",
+            0,
+            "Range (1..n, 0..1 step 0.1), or All of a Row or Column (A[1, ..])",
+        ),
+    ]
+}
+
+fn operators() -> Vec<Entry> {
+    vec![
         entry(vec![Node::Char(DEFINE)], ":", " := ", 0, "Define"),
         entry(vec![Node::Char('=')], "=", " =", 0, "Evaluate"),
         entry(vec![Node::Char('*')], "*", "*", 0, "Multiply"),
+        entry(
+            vec![Node::Char(EACH_TIMES)],
+            "⊙",
+            " .* ",
+            0,
+            "Multiply Each Element (.*)",
+        ),
         entry(vec![Node::Char(ANGLE)], "∠", "∠", 0, "Angle (Polar Form)"),
         entry(Row::chars("≠").nodes, "≠", " != ", 0, "Not Equal (!=)"),
         entry(Row::chars("≤").nodes, "≤", " <= ", 0, "At Most (<=)"),
@@ -231,48 +249,157 @@ fn units() -> Vec<Entry> {
         .collect()
 }
 
-/// The palette's width.
-const WIDTH: f32 = 168.0;
+/// A group of buttons, folded away or not by a click on its title.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Group {
+    Structures,
+    Operators,
+    Greek,
+    Units,
+}
 
-/// A button's size.
-const BUTTON: f32 = 32.0;
+impl Group {
+    /// All, from the top down.
+    pub const ALL: [Group; 4] = [
+        Group::Structures,
+        Group::Operators,
+        Group::Greek,
+        Group::Units,
+    ];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Group::Structures => "Structures",
+            Group::Operators => "Operators",
+            Group::Greek => "Greek",
+            Group::Units => "Units",
+        }
+    }
+
+    /// The group that settings call `name`: its title in small letters.
+    pub fn from_name(name: &str) -> Option<Group> {
+        Group::ALL.into_iter().find(|group| group.name() == name)
+    }
+
+    pub fn name(self) -> String {
+        self.title().to_lowercase()
+    }
+
+    fn entries(self) -> Vec<Entry> {
+        match self {
+            Group::Structures => structures(),
+            Group::Operators => operators(),
+            Group::Greek => greek(),
+            Group::Units => units(),
+        }
+    }
+}
+
+/// What was clicked in the palette.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Clicked {
+    /// A button, which puts this in.
+    Insert(Insert),
+    /// A group's title, which folds it away or shows it again.
+    Title(Group),
+}
+
+/// The palette's width, and the room at its left and right.
+const WIDTH: f32 = COLUMNS as f32 * BUTTON.x + 2.0 * SIDE;
+const SIDE: f32 = 8.0;
+
+/// How many buttons are in a row, each as large as [`BUTTON`].
+const COLUMNS: usize = 4;
+const BUTTON: Vec2 = vec2(38.0, 32.0);
+
+/// The height of a group's title.
+const TITLE: f32 = 28.0;
 
 /// The palette as a panel at the window's right, its labels set in `font`, its buttons
-/// enabled where they can put something into `target`: what the button clicked puts in.
-pub fn panel(ui: &mut Ui, font: &MathFont, target: Target) -> Option<Insert> {
+/// enabled where they can put something into `target`, the groups in `folded` without
+/// theirs: what was clicked.
+pub fn panel(
+    ui: &mut Ui,
+    font: &MathFont,
+    target: Target,
+    folded: &BTreeSet<Group>,
+) -> Option<Clicked> {
+    // The scroll bar is in the room at the right.
+    let margin = egui::Margin {
+        right: 0,
+        ..egui::Margin::symmetric(SIDE as i8, 0)
+    };
     egui::Panel::right("palette")
         .exact_size(WIDTH)
         .resizable(false)
+        .frame(egui::Frame::side_top_panel(ui.style()).inner_margin(margin))
         .show(ui, |ui| {
             let mut clicked = None;
             // A low window has no room for all.
             egui::ScrollArea::vertical()
                 .auto_shrink(false)
                 .show(ui, |ui| {
-                    ui.add_space(8.0);
-                    ui.label(RichText::new("Structures").strong());
-                    group(ui, font, &structures(), target, &mut clicked);
-                    ui.add_space(8.0);
-                    ui.label(RichText::new("Greek").strong());
-                    group(ui, font, &greek(), target, &mut clicked);
-                    ui.add_space(8.0);
-                    ui.label(RichText::new("Units").strong());
-                    group(ui, font, &units(), target, &mut clicked);
-                    ui.add_space(8.0);
+                    ui.spacing_mut().item_spacing = Vec2::ZERO;
+                    ui.add_space(6.0);
+                    for group in Group::ALL {
+                        let open = !folded.contains(&group);
+                        if title(ui, group, open).clicked() {
+                            clicked = Some(Clicked::Title(group));
+                        }
+                        if open {
+                            let insert = buttons(ui, font, &group.entries(), target);
+                            clicked = insert.map(Clicked::Insert).or(clicked);
+                            ui.add_space(8.0);
+                        }
+                    }
                 });
             clicked
         })
         .inner
 }
 
-/// Buttons in rows as wide as the palette; sets `clicked` to what one clicked puts in.
-fn group(
-    ui: &mut Ui,
-    font: &MathFont,
-    entries: &[Entry],
-    target: Target,
-    clicked: &mut Option<Insert>,
-) {
+/// The title of `group`, with a chevron at its right end that points down while the group is
+/// `open`.
+fn title(ui: &mut Ui, group: Group, open: bool) -> egui::Response {
+    let size = vec2(COLUMNS as f32 * BUTTON.x, TITLE);
+    // Not focusable, as the buttons.
+    let (rect, response) = ui.allocate_exact_size(size, Sense::CLICK);
+    response.widget_info(|| {
+        let does = if open { "Collapse" } else { "Expand" };
+        let label = format!("{does} {}", group.title());
+        egui::WidgetInfo::labeled(egui::Role::Button, true, label)
+    });
+    let visuals = ui.visuals();
+    let (text, sign) = if response.hovered() {
+        (visuals.strong_text_color(), visuals.strong_text_color())
+    } else {
+        (visuals.text_color(), visuals.weak_text_color())
+    };
+    ui.painter().text(
+        rect.left_center() + vec2(LABEL, 0.0),
+        Align2::LEFT_CENTER,
+        group.title(),
+        egui::TextStyle::Body.resolve(ui.style()),
+        text,
+    );
+    let c = pos2(rect.right() - BUTTON.x / 2.0, rect.center().y);
+    let points = if open {
+        [vec2(-4.0, -2.0), vec2(0.0, 2.0), vec2(4.0, -2.0)]
+    } else {
+        [vec2(-2.0, -4.0), vec2(2.0, 0.0), vec2(-2.0, 4.0)]
+    };
+    ui.painter().add(egui::Shape::line(
+        points.map(|p| c + p).to_vec(),
+        egui::Stroke::new(1.3, sign),
+    ));
+    response
+}
+
+/// Where a title begins, from the buttons' left edge: about where their labels do.
+const LABEL: f32 = 8.0;
+
+/// Buttons in rows of [`COLUMNS`]: what one clicked puts in.
+fn buttons(ui: &mut Ui, font: &MathFont, entries: &[Entry], target: Target) -> Option<Insert> {
     let labels: Vec<(Formula, Rect)> = entries
         .iter()
         .map(|entry| {
@@ -287,14 +414,18 @@ fn group(
         .fold(Rect::NOTHING, |all, (_, ink)| all.union(*ink))
         .center()
         .y;
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
-        for (entry, label) in entries.iter().zip(&labels) {
-            if button(ui, entry, label, -middle, target).clicked() {
-                *clicked = Some(entry.insert);
+    let all: Vec<_> = entries.iter().zip(&labels).collect();
+    let mut clicked = None;
+    for row in all.chunks(COLUMNS) {
+        ui.horizontal(|ui| {
+            for (entry, label) in row {
+                if button(ui, entry, label, -middle, target).clicked() {
+                    clicked = Some(entry.insert);
+                }
             }
-        }
-    });
+        });
+    }
+    clicked
 }
 
 /// A button with `entry`'s `label` (laid out, and its ink), centered across by its ink,
@@ -314,7 +445,7 @@ fn button(
     } else {
         Sense::hover()
     };
-    let (rect, mut response) = ui.allocate_exact_size(vec2(BUTTON, BUTTON), sense);
+    let (rect, mut response) = ui.allocate_exact_size(BUTTON, sense);
     let name = entry
         .name
         .map_or_else(|| entry.label.linear(), str::to_owned);
@@ -338,20 +469,25 @@ fn button(
     if let Some(tip) = tip {
         response = response.on_hover_text(tip);
     }
-    let (visuals, ink_color) = if enabled {
-        let visuals = ui.style().interact(&response);
-        (visuals, visuals.text_color())
+    // As the toolbar's: a background only under the pointer.
+    let visuals = ui.visuals();
+    let (fill, ink_color) = if !enabled {
+        (Color32::TRANSPARENT, visuals.weak_text_color())
+    } else if response.is_pointer_button_down_on() {
+        (
+            visuals.widgets.active.weak_bg_fill,
+            visuals.strong_text_color(),
+        )
+    } else if response.hovered() {
+        (
+            visuals.widgets.hovered.weak_bg_fill,
+            visuals.strong_text_color(),
+        )
     } else {
-        let visuals = &ui.style().visuals.widgets.noninteractive;
-        (visuals, ui.visuals().weak_text_color())
+        (Color32::TRANSPARENT, visuals.text_color())
     };
-    ui.painter().rect(
-        rect.expand(visuals.expansion),
-        visuals.corner_radius,
-        visuals.weak_bg_fill,
-        visuals.bg_stroke,
-        StrokeKind::Inside,
-    );
+    ui.painter()
+        .rect_filled(rect.shrink(1.0), CornerRadius::same(6), fill);
     let origin = pos2(rect.center().x - ink.center().x, rect.center().y + baseline);
     paint_items(ui.painter(), &formula.items, origin, 1.0, |_| ink_color);
     response

@@ -1,15 +1,20 @@
 //! What the user can set in the Settings window, kept between runs in eframe's storage.
 
+use std::collections::BTreeSet;
+
 use eframe::Storage;
 use eframe::egui;
 use mathgui_core::look::{Look, ResultFormat, WorksheetFormat};
 use mathgui_core::pages::{Margins, PageSize};
 use mathgui_core::typeset::ImaginaryUnit;
 
+use crate::ui::palette::Group;
+
 const THEME_KEY: &str = "mathgui.theme";
 const MENU_BAR_KEY: &str = "mathgui.menu_bar";
 const FORMULA_MODE_KEY: &str = "mathgui.formula_mode";
 const PALETTE_KEY: &str = "mathgui.palette";
+const FOLDED_KEY: &str = "mathgui.palette_folded";
 const GRID_KEY: &str = "mathgui.grid";
 const IMAGINARY_KEY: &str = "mathgui.imaginary_unit";
 const PAGE_SIZE_KEY: &str = "mathgui.page_size";
@@ -115,6 +120,8 @@ pub struct Settings {
     pub formula_mode: FormulaMode,
     /// Whether the palette is shown beside the worksheet.
     pub palette: bool,
+    /// The palette's groups that are folded away.
+    pub folded: BTreeSet<Group>,
     /// Whether the page shows the grid regions snap to.
     pub grid: bool,
     /// The pages and the look of new worksheets. Each worksheet keeps its own in its file,
@@ -129,6 +136,7 @@ impl Default for Settings {
             menu_bar: false,
             formula_mode: FormulaMode::Graphical,
             palette: true,
+            folded: BTreeSet::new(),
             grid: false,
             format: WorksheetFormat {
                 look: Look {
@@ -162,6 +170,9 @@ impl Settings {
             palette: get(PALETTE_KEY)
                 .and_then(|v| v.trim().parse().ok())
                 .unwrap_or(defaults.palette),
+            folded: get(FOLDED_KEY)
+                .map(|v| v.split_whitespace().filter_map(Group::from_name).collect())
+                .unwrap_or(defaults.folded),
             grid: get(GRID_KEY)
                 .and_then(|v| v.trim().parse().ok())
                 .unwrap_or(defaults.grid),
@@ -197,6 +208,8 @@ impl Settings {
         storage.set_string(MENU_BAR_KEY, self.menu_bar.to_string());
         storage.set_string(FORMULA_MODE_KEY, self.formula_mode.key().to_owned());
         storage.set_string(PALETTE_KEY, self.palette.to_string());
+        let folded: Vec<String> = self.folded.iter().map(|group| group.name()).collect();
+        storage.set_string(FOLDED_KEY, folded.join(" "));
         storage.set_string(GRID_KEY, self.grid.to_string());
         let WorksheetFormat {
             page_size,

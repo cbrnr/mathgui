@@ -758,10 +758,18 @@ impl App {
             && !egui::Popup::is_any_open(&ctx);
         let palette = self.options.settings.palette.then(|| {
             let target = self.sheet.palette_target();
-            palette::panel(ui, &self.sheet.fonts().math, target)
+            let folded = &self.options.settings.folded;
+            palette::panel(ui, &self.sheet.fonts().math, target, folded)
         });
-        if let Some(Some(insert)) = palette {
-            self.sheet.palette(&ctx, insert);
+        match palette.flatten() {
+            Some(palette::Clicked::Insert(insert)) => self.sheet.palette(&ctx, insert),
+            Some(palette::Clicked::Title(group)) => {
+                let folded = &mut self.options.settings.folded;
+                if !folded.remove(&group) {
+                    folded.insert(group);
+                }
+            }
+            None => {}
         }
         self.sheet.set_mode(self.options.settings.formula_mode);
         self.sheet.set_title(&self.worksheet_title());
