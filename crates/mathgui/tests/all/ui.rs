@@ -2070,7 +2070,7 @@ fn a_file_that_is_no_picture_is_not_inserted() {
     assert_eq!(regions(&harness), []);
     let notice = harness.state().notice().expect("a notice");
     assert!(
-        notice.contains("notes.txt") && notice.contains("no PNG, JPEG or SVG"),
+        notice.contains("notes.txt") && notice.contains("no PNG, JPEG, or SVG"),
         "{notice}"
     );
     let _ = std::fs::remove_dir_all(dir);

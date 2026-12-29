@@ -156,7 +156,7 @@ impl Action {
             Action::Quit => "Quit",
             Action::Settings => "Settings…",
             Action::Shortcuts => "Keyboard Shortcuts",
-            Action::BuiltIns => "Constants, Functions and Units",
+            Action::BuiltIns => "Constants, Functions, and Units",
             Action::Tour => "Interactive Tour",
             Action::About => "About MathGUI",
             Action::ZoomIn => "Zoom In",

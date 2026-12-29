@@ -292,7 +292,7 @@ impl Worksheet {
             }
             Some("@margins") => {
                 self.margins = Margins::from_name(value)
-                    .ok_or_else(|| format!("{value} are no margins (narrow, normal or wide)"))?;
+                    .ok_or_else(|| format!("{value} are no margins (narrow, normal, or wide)"))?;
             }
             Some("@imaginary") => {
                 self.look.imaginary = ImaginaryUnit::ALL
@@ -327,7 +327,7 @@ impl Worksheet {
         let side = Side::ALL
             .into_iter()
             .find(|s| s.name() == side)
-            .ok_or_else(|| format!("{side} is not a side (left, center or right)"))?;
+            .ok_or_else(|| format!("{side} is not a side (left, center, or right)"))?;
         self.set_header(Slot { edge, side }, text.trim());
         Ok(())
     }
@@ -589,7 +589,7 @@ fn header(line: &str) -> Result<(Kind, f32, f32), String> {
             let (width, height) = size("picture")?;
             let name = words.next().ok_or("a picture without its format")?;
             let format = Format::from_name(name)
-                .ok_or_else(|| format!("{name} is not a picture format (png, jpeg or svg)"))?;
+                .ok_or_else(|| format!("{name} is not a picture format (png, jpeg, or svg)"))?;
             Kind::Picture {
                 width,
                 height,

@@ -101,7 +101,7 @@ fn says_why_a_file_is_not_a_worksheet() {
         (
             "# mathgui 1\n@picture 1,2 5x5 gif\nAAAA\n",
             2,
-            "gif is not a picture format (png, jpeg or svg)",
+            "gif is not a picture format (png, jpeg, or svg)",
         ),
         (
             "# mathgui 1\n@picture 1,2 5x5 png\n",
@@ -228,7 +228,7 @@ fn the_pages_come_before_the_regions() {
     for (line, message) in [
         ("@page a3", "a3 is not a page size (a4 or letter)"),
         ("@page", " is not a page size (a4 or letter)"),
-        ("@margins 72", "72 are no margins (narrow, normal or wide)"),
+        ("@margins 72", "72 are no margins (narrow, normal, or wide)"),
         (
             "@results 0 digits",
             "0 digits is not how results are rounded (6 digits or 2 decimals)",
@@ -238,8 +238,11 @@ fn the_pages_come_before_the_regions() {
         ("@units red", "red is not how units look (muted or plain)"),
         ("@break 1", "1 is not a page after the first"),
         ("@break 2 3", "3 has no meaning here"),
-        ("@header top x", "top is not a side (left, center or right)"),
-        ("@footer", " is not a side (left, center or right)"),
+        (
+            "@header top x",
+            "top is not a side (left, center, or right)",
+        ),
+        ("@footer", " is not a side (left, center, or right)"),
     ] {
         let error = read(&format!("# mathgui 1\n{line}\n")).expect_err(line);
         assert_eq!((error.line, error.message.as_str()), (2, message));

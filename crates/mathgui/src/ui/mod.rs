@@ -188,7 +188,7 @@ pub enum Overlay {
     /// Worksheet Format.
     Format,
     Shortcuts,
-    /// Constants, Functions and Units.
+    /// Constants, Functions, and Units.
     BuiltIns,
     About,
 }

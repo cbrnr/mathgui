@@ -732,7 +732,7 @@ impl Parser {
                 Err(self.error("; belongs in a matrix, such as [1; 2], or a piecewise definition"))
             }
             Token::OpenBracket | Token::Transpose | Token::EachOpen => Err(self.error(format!(
-                "{} follows a name, a matrix or parentheses; put what is before it in some",
+                "{} follows a name, a matrix, or parentheses; put what is before it in some",
                 self.peek()
             ))),
             token @ (Token::Compare(_)

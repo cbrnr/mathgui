@@ -20,7 +20,7 @@ static SVG_FONTS: LazyLock<usvg::FontdbResolver> = LazyLock::new(usvg::FontdbRes
 /// resolution where it gives one (a pixel a point otherwise), an SVG's width and height.
 /// Why not, if it is no PNG, JPEG or SVG, or can't be read.
 pub fn read(data: Vec<u8>) -> Result<Picture, String> {
-    let format = Format::sniff(&data).ok_or("it is no PNG, JPEG or SVG picture")?;
+    let format = Format::sniff(&data).ok_or("it is no PNG, JPEG, or SVG picture")?;
     let size = natural_size(format, &data)?;
     Ok(Picture {
         width: size.x,

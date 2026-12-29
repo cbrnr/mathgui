@@ -35,7 +35,7 @@ plot
   1/(1 + ω*1 ms) for ω in 1 Hz..100000 Hz  x: 1 to 100000 Hz, y: 0.00990099 to 0.999001
   axes  x: 1 to 100000 Hz, y: 0.005 to 1
 plot
-  sqrt(x) for x in -4..-1  error: its values are complex: draw abs(z), arg(z) or Re(z), or the points (Re(z), Im(z))
+  sqrt(x) for x in -4..-1  error: its values are complex: draw abs(z), arg(z), or Re(z), or the points (Re(z), Im(z))
   w(x) for x in 0..1  error: w is defined only further down
   x^2 for x in 0..1 m  x: 0 to 1 m, y: 0 to 1 m^2
   x for x in 0..1  error: its x values are in no unit, but the plot's in m

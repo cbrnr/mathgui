@@ -518,7 +518,7 @@ impl<'a> Values<'a> {
     fn nothing(&self) -> EvalError {
         if self.complex {
             return other(
-                "its values are complex: draw abs(z), arg(z) or Re(z), or the points (Re(z), Im(z))",
+                "its values are complex: draw abs(z), arg(z), or Re(z), or the points (Re(z), Im(z))",
             );
         }
         if self.low {

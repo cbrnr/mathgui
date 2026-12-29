@@ -356,7 +356,7 @@ impl Axis {
             "log" if rest.is_empty() => self.log = true,
             _ => {
                 return Err(format!(
-                    "{text} says nothing about an axis (from, to, unit, name or log)"
+                    "{text} says nothing about an axis (from, to, unit, name, or log)"
                 ));
             }
         }

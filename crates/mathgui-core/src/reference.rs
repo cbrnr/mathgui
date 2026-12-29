@@ -303,7 +303,7 @@ pub const UNITS: &[Units] = &[
         ],
     },
     Units {
-        quantity: "Light, Radiation and Substance",
+        quantity: "Light, Radiation, and Substance",
         units: &[
             si(&["cd"], "mcd", "Candela"),
             si(&["lm"], "klm", "Lumen"),

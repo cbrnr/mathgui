@@ -68,6 +68,19 @@ impl Tab {
         }
     }
 
+    /// What is said above its sections, about all of them.
+    fn hint(self) -> Option<&'static str> {
+        match self {
+            Tab::Constants => None,
+            Tab::Functions => Some("These names are reserved, so you can't define them yourself."),
+            Tab::Units => Some(
+                "Write a unit after a number, as in 5 km. \
+                 You can still use its name for a variable.",
+            ),
+            Tab::Prefixes => Some("Write a prefix directly before a unit, as in kPa or mA."),
+        }
+    }
+
     fn sections(self) -> Vec<Section> {
         match self {
             Tab::Constants => constants(),
@@ -170,13 +183,13 @@ fn constants() -> Vec<Section> {
     vec![
         Section {
             title: "Predefined",
-            hint: Some("Always there. Their names can't be used for anything else."),
+            hint: Some("These names are reserved, so you can't use them for your own variables."),
             names: SYMBOLS,
             rows: predefined.collect(),
         },
         Section {
             title: "Physical",
-            hint: Some("Not predefined. A click adds the definition to the worksheet."),
+            hint: Some("Clicking one of these adds its definition to your worksheet."),
             names: SYMBOLS,
             rows: physical.collect(),
         },
@@ -214,7 +227,7 @@ fn functions() -> Vec<Section> {
             chosen,
         }
     };
-    let mut sections: Vec<Section> = FUNCTIONS
+    FUNCTIONS
         .iter()
         .map(|group| Section {
             title: group.title,
@@ -222,11 +235,7 @@ fn functions() -> Vec<Section> {
             names: CALLS,
             rows: group.functions.iter().map(entry).collect(),
         })
-        .collect();
-    if let Some(first) = sections.first_mut() {
-        first.hint = Some("The names of functions can't be used for anything else.");
-    }
-    sections
+        .collect()
 }
 
 fn units() -> Vec<Section> {
@@ -238,7 +247,7 @@ fn units() -> Vec<Section> {
         value: units::in_si(unit.names[0]).map_or(String::new(), |si| printed(&si)),
         chosen: Chosen::name(unit.names[0]),
     };
-    let mut sections: Vec<Section> = UNITS
+    UNITS
         .iter()
         .map(|group| Section {
             title: group.quantity,
@@ -246,11 +255,7 @@ fn units() -> Vec<Section> {
             names: SYMBOLS_AND_MORE,
             rows: group.units.iter().map(entry).collect(),
         })
-        .collect();
-    if let Some(first) = sections.first_mut() {
-        first.hint = Some("Units follow a number (5 km). Their names stay free for variables.");
-    }
-    sections
+        .collect()
 }
 
 fn prefixes() -> Vec<Section> {
@@ -264,7 +269,7 @@ fn prefixes() -> Vec<Section> {
     });
     vec![Section {
         title: "Prefixes",
-        hint: Some("Right before a unit that takes them (kPa, \u{B5}s)."),
+        hint: None,
         names: SYMBOLS,
         rows: rows.collect(),
     }]
@@ -414,11 +419,18 @@ fn contents(
                 ui.label(RichText::new("Nothing found.").weak());
             }
             ui.spacing_mut().item_spacing.y = 0.0;
+            if let Some(text) = state.tab.hint().filter(|_| !searching) {
+                ui.add(hint(text));
+                ui.add_space(12.0);
+            }
             for (i, section) in sections.iter().enumerate() {
                 if i > 0 {
                     ui.add_space(12.0);
                 }
-                ui.label(RichText::new(section.title).strong());
+                // The tab says it already where it is the only one.
+                if searching || sections.len() > 1 {
+                    ui.label(RichText::new(section.title).strong());
+                }
                 if let Some(text) = section.hint {
                     ui.add_space(2.0);
                     ui.add(hint(text));
@@ -433,10 +445,12 @@ fn contents(
         });
     ui.with_layout(egui::Layout::bottom_up(Align::Min), |ui| {
         ui.add(hint(match target.0 {
-            Target::Graphical | Target::FormulaText => "Click one to put it into the formula.",
-            Target::Text => "Click one to put it into the text; functions go in formulas.",
-            Target::Point => "Click one to put it at the insertion point.",
-            Target::None => "Click in a formula or on the page first to insert from here.",
+            Target::Graphical | Target::FormulaText => {
+                "Click an entry to insert it into the formula."
+            }
+            Target::Text => "Click a constant, unit, or prefix to insert it into the text.",
+            Target::Point => "Click an entry to insert it at the insertion point.",
+            Target::None => "To insert an entry, first click in a formula or on the page.",
         }));
     });
     chosen
