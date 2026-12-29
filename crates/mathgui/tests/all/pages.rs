@@ -334,28 +334,44 @@ fn new_regions_and_headers_begin_at_the_margins() {
 }
 
 #[test]
-fn a_frame_shows_the_margins_while_a_region_is_edited() {
-    // The frames as high as the room between the margins, from the page's left top corner.
-    let frames = |harness: &Harness<'_, App>| {
+fn marks_at_the_corners_show_the_margins_while_a_region_is_edited() {
+    // The marks' lines, from the page's left top corner.
+    let marks = |harness: &Harness<'_, App>| {
         let page = harness.state().sheet().on_screen(pos2(0.0, 0.0));
-        let frames = shapes(harness).into_iter().filter_map(|shape| match shape {
-            Shape::Rect(frame) if (frame.rect.height() - 1008.0).abs() < 0.1 => {
-                Some(frame.rect.translate(-page.to_vec2()))
+        let lines = shapes(harness).into_iter().filter_map(|shape| match shape {
+            Shape::LineSegment { points, .. }
+                if (points[0].distance(points[1]) - 12.0).abs() < 0.1 =>
+            {
+                Some(points.map(|at| at - page.to_vec2()))
             }
             _ => None,
         });
-        frames.collect::<Vec<Rect>>()
+        // Not those of the toolbar's icons, above the page.
+        lines
+            .filter(|line| line[0].y > 0.0)
+            .collect::<Vec<[Pos2; 2]>>()
     };
     let mut harness = window();
     click_page(&mut harness, pos2(72.0, 96.0));
-    assert_eq!(frames(&harness), []);
+    assert!(marks(&harness).is_empty());
     type_text(&mut harness, "x := 1");
     // Each side is on the grid.
-    let frame = Rect::from_min_max(pos2(72.0, 56.0), pos2(720.0, 1064.0));
-    assert_eq!(frames(&harness), [frame]);
+    let between = Rect::from_min_max(pos2(72.0, 56.0), pos2(720.0, 1064.0));
+    let drawn = marks(&harness);
+    assert_eq!(drawn.len(), 8);
+    for corner in [
+        between.left_top(),
+        between.right_top(),
+        between.left_bottom(),
+        between.right_bottom(),
+    ] {
+        assert_eq!(drawn.iter().filter(|line| line[0] == corner).count(), 2);
+    }
+    // They point into the margins, away from what is between them.
+    assert!(drawn.iter().all(|line| !between.contains(line[1])));
     press(&mut harness, Key::Escape);
     harness.run_steps(2);
-    assert_eq!(frames(&harness), []);
+    assert!(marks(&harness).is_empty());
 }
 
 /// Every worksheet that comes with MathGUI, its results too, stays between its margins.

@@ -139,8 +139,8 @@ impl Sheet {
     }
 
     /// Draws the pages in sight, with their grid if it is shown, and outlined while files are
-    /// dragged over them (`dropping`). While regions are dragged or scaled or one is edited, a frame
-    /// shows the margins.
+    /// dragged over them (`dropping`). While regions are dragged or scaled or one is edited, marks
+    /// at the corners show the margins.
     pub(super) fn show_pages(&self, ui: &Ui, colors: &Colors, dropping: bool) {
         let sight = ui.clip_rect();
         let in_sight = self.page_at(sight.min)..self.page_at(sight.max) + 1;
@@ -154,12 +154,8 @@ impl Sheet {
                 let (start, end) = self.state.worksheet.between_margins();
                 let (first, last) = (MARGIN_Y, self.page_size().length() - MARGIN_Y);
                 let place = |x, y| paper.min + vec2(x, y) * self.zoom;
-                ui.painter().rect_stroke(
-                    Rect::from_min_max(place(start, first), place(end, last)),
-                    0.0,
-                    Stroke::new(1.0, colors.margin),
-                    StrokeKind::Middle,
-                );
+                let between = Rect::from_min_max(place(start, first), place(end, last));
+                draw_corners(ui.painter(), between, CORNER * self.zoom, colors.margin);
             }
             if dropping {
                 ui.painter().rect_stroke(
@@ -362,4 +358,23 @@ fn draw_paper(painter: &egui::Painter, rect: Rect, colors: &Colors) {
         Stroke::new(1.0, colors.edge),
         StrokeKind::Outside,
     );
+}
+
+/// The length of the lines that mark a corner between the margins, in points at 100 %.
+const CORNER: f32 = 12.0;
+
+/// Marks the corners of `rect` with lines of `length` that go outward from them, so that none
+/// crosses what begins at its edges.
+fn draw_corners(painter: &egui::Painter, rect: Rect, length: f32, color: egui::Color32) {
+    let stroke = Stroke::new(1.0, color);
+    for (corner, out) in [
+        (rect.left_top(), vec2(-1.0, -1.0)),
+        (rect.right_top(), vec2(1.0, -1.0)),
+        (rect.left_bottom(), vec2(-1.0, 1.0)),
+        (rect.right_bottom(), vec2(1.0, 1.0)),
+    ] {
+        for along in [vec2(out.x, 0.0), vec2(0.0, out.y)] {
+            painter.line_segment([corner, corner + along * length], stroke);
+        }
+    }
 }
