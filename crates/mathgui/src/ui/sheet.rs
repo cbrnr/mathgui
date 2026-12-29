@@ -97,6 +97,9 @@ pub const ZOOMS: [f32; 11] = [0.5, 0.67, 0.75, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2
 /// The room around the pages, in points.
 const MARGIN: f32 = 32.0;
 
+/// How long a calculation goes on before the results it will replace are dimmed, in seconds.
+const DIM_AFTER: f64 = 0.15;
+
 /// The edge around a region's text where a drag moves the region, in points at 100 %.
 const EDGE: f32 = 4.0;
 
@@ -181,6 +184,10 @@ pub struct Sheet {
     state: State,
     history: History<State>,
     calculator: Calculator,
+    /// Since when the results shown are waiting to be replaced, in egui's time, and whether
+    /// that is long enough to dim them.
+    waiting: Option<f64>,
+    outdated: bool,
     /// The next region's id.
     next_id: u64,
     zoom: f32,
@@ -291,6 +298,8 @@ impl Sheet {
             },
             history: History::new(),
             calculator: Calculator::new(ctx),
+            waiting: None,
+            outdated: false,
             next_id: 0,
             zoom: 1.0,
             grid: false,
@@ -1198,6 +1207,7 @@ impl Sheet {
     /// this frame's keys are left alone.
     pub fn show(&mut self, ui: &mut Ui, keys: bool) {
         self.calculator.poll();
+        self.follow_calculation(ui.ctx());
         self.area = ui.max_rect();
         if keys && (self.editing.is_some() || self.header.is_some()) {
             self.paste_into_region(ui.ctx());
@@ -1361,6 +1371,25 @@ impl Sheet {
         });
         self.scrolled = shown.state.clamped_offset();
         self.popup = egui::Popup::is_any_open(ui.ctx());
+        // What was changed in this frame is being calculated.
+        self.follow_calculation(ui.ctx());
+    }
+
+    /// Notes since when a calculation goes on, whatever changes meanwhile, and wakes the window
+    /// when it has taken long enough to dim the results shown: most take a frame or two, and
+    /// the results would flicker with every key.
+    fn follow_calculation(&mut self, ctx: &egui::Context) {
+        if self.calculated() {
+            self.waiting = None;
+            self.outdated = false;
+            return;
+        }
+        let now = ctx.input(|i| i.time);
+        let left = DIM_AFTER - (now - *self.waiting.get_or_insert(now));
+        self.outdated = left <= 0.0;
+        if !self.outdated {
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(left));
+        }
     }
 
     /// Pans the worksheet with a drag of the middle mouse button that began on it, as CAD
@@ -1519,8 +1548,8 @@ impl Sheet {
         }
     }
 
-    /// The colors a formula showing `shown` is drawn in: its results dimmed until they are
-    /// those of the worksheet as it is, all of it red with an error. So are a plot's and those
+    /// The colors a formula showing `shown` is drawn in: its results dimmed while a
+    /// calculation that will replace them takes long, all of it red with an error. So are a plot's and those
     /// in a PDF; on the page, only the part at fault is marked ([`paint_fault`]).
     fn inks(&self, shown: &Shown, colors: &Colors) -> Inks {
         let error = matches!(shown, Shown::Error(_));
@@ -1531,10 +1560,10 @@ impl Sheet {
             ink
         };
         let dim = |c: Color32| {
-            if self.calculated() {
-                c
-            } else {
+            if self.outdated {
                 c.gamma_multiply(0.5)
+            } else {
+                c
             }
         };
         Inks {
@@ -2698,7 +2727,7 @@ struct Inks {
     ink: Color32,
     /// Units, apart from names: [`Colors::unit`] where units are muted.
     unit: Color32,
-    /// A result, dimmed while it is not the worksheet's as it is.
+    /// A result, dimmed while one that will replace it takes long to calculate.
     result: Color32,
     result_unit: Color32,
     link: Color32,

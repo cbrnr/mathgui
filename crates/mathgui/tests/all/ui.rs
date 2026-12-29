@@ -2749,3 +2749,49 @@ fn an_imported_worksheet_is_new_and_placed_and_tells_what_is_missing() {
     );
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// Whether a result is drawn dimmed: anything on the page at half the ink of formulas.
+fn dimmed(harness: &Harness<'_, App>) -> bool {
+    let ink = egui::Color32::from_gray(10).gamma_multiply(0.5);
+    shapes(harness).into_iter().any(|shape| match shape {
+        egui::Shape::Text(text) => {
+            let sections = &text.galley.job.sections;
+            text.fallback_color == ink || sections.iter().any(|s| s.format.color == ink)
+        }
+        _ => false,
+    })
+}
+
+#[test]
+fn results_dim_only_while_a_calculation_takes_long() {
+    let mut harness = window_stepping(FormulaMode::Graphical, 1.0 / 60.0);
+    harness.ctx.set_theme(egui::Theme::Light);
+    type_formulas(&mut harness, &["a := 1", "7*6 ="]);
+    calculate(&mut harness);
+    click_page(&mut harness, pos2(300.0, 72.0));
+    // Quick ones never: not in the frame of a change, nor in those after it.
+    for key in ["b", ":", "=", "2", "+", "a"] {
+        harness.event(Event::Text(key.into()));
+        for _ in 0..4 {
+            harness.step();
+            assert!(!dimmed(&harness), "{key}");
+        }
+        calculate(&mut harness);
+    }
+    press(&mut harness, Key::Enter);
+    // One of minutes does after a moment, however much is typed meanwhile.
+    type_text(
+        &mut harness,
+        "sum(sum(sin(j*k) for j in 1..20000) for k in 1..20000) =",
+    );
+    assert!(!dimmed(&harness));
+    for _ in 0..20 {
+        harness.event(Event::Text(" ".into()));
+        harness.step();
+    }
+    assert!(dimmed(&harness));
+    // It is full again once there are results.
+    press_command(&mut harness, command(), Key::Z);
+    calculate(&mut harness);
+    assert!(!dimmed(&harness));
+}
