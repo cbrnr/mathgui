@@ -9,14 +9,14 @@
 
 use eframe::egui::{
     self, Align, Align2, Context, CursorIcon, FontId, Id, Key, Modifiers, Pos2, Rect, Sense,
-    Stroke, StrokeKind, TextEdit, Ui, Vec2, pos2, vec2,
+    TextEdit, Ui, Vec2, pos2, vec2,
 };
 use mathgui_core::headers::{Edge, Field, Side, Slot, Values, filled};
 use mathgui_core::markdown::{Block, Inline};
 use mathgui_core::worksheet::Worksheet;
 use mathgui_layout::layout_text;
 
-use super::{Colors, EDGE, MARGIN, Sheet, Shown, Typeset, baseline, caret_to};
+use super::{Colors, EDGE, MARGIN, Sheet, Shown, Typeset, baseline, caret_to, draw_outline};
 
 /// The size of headers and footers at 100 %, in points.
 const SIZE: f32 = 12.0;
@@ -360,7 +360,7 @@ impl Sheet {
         if laid.is_none() && !beside {
             // No widget: a click here is still the page's.
             if pointed {
-                draw_outline(ui, around.expand(EDGE * zoom), zoom, colors.hover);
+                draw_outline(ui.painter(), around.expand(EDGE * zoom), zoom, colors.hover);
             }
             return;
         }
@@ -396,7 +396,7 @@ impl Sheet {
             });
         }
         if beside || pointed || response.hovered() {
-            draw_outline(ui, around.expand(EDGE * zoom), zoom, colors.hover);
+            draw_outline(ui.painter(), around.expand(EDGE * zoom), zoom, colors.hover);
         }
         if let (Some(text), Some((_, laid))) = (text, &laid) {
             let inks = self.inks(&Shown::Nothing, colors);
@@ -457,7 +457,7 @@ impl Sheet {
             .inner
             .response
             .response;
-        draw_outline(ui, outer, zoom, colors.active);
+        draw_outline(ui.painter(), outer, zoom, colors.active);
         if std::mem::take(&mut self.reveal_header) {
             ui.scroll_to_rect(outer.expand2(Vec2::splat(MARGIN)), None);
         }
@@ -484,10 +484,4 @@ fn plain(line: &[Inline]) -> String {
             | Inline::Link { text, .. } => text.as_str(),
         })
         .collect()
-}
-
-fn draw_outline(ui: &Ui, rect: Rect, zoom: f32, color: egui::Color32) {
-    let stroke = Stroke::new(1.0, color);
-    ui.painter()
-        .rect_stroke(rect, 2.0 * zoom, stroke, StrokeKind::Inside);
 }

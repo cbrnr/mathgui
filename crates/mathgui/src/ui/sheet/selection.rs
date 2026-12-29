@@ -17,7 +17,7 @@ use crate::menu::ContextMenu;
 
 use super::headers::slot_id;
 use super::pages::right;
-use super::{Colors, GRID, Sheet, State, align, snap};
+use super::{Colors, GRID, ROUNDED, Sheet, State, align, draw_outline, snap};
 
 /// The arrow keys, and the step of the grid each goes.
 const ARROWS: [(Key, Vec2); 4] = [
@@ -408,15 +408,11 @@ impl Sheet {
         }
     }
 
-    /// Draws that a region is selected, over `rect`, below its content.
-    pub(super) fn draw_selected(painter: &egui::Painter, rect: Rect, colors: &Colors) {
-        painter.rect(
-            rect,
-            0.0,
-            tint(colors.active),
-            egui::Stroke::new(1.0, colors.active),
-            egui::StrokeKind::Middle,
-        );
+    /// Draws that a region is selected, over it with the edge around it (`outer`), below its
+    /// content.
+    pub(super) fn draw_selected(painter: &egui::Painter, outer: Rect, zoom: f32, colors: &Colors) {
+        painter.rect_filled(outer, ROUNDED * zoom, tint(colors.active));
+        draw_outline(painter, outer, zoom, colors.active);
     }
 
     /// Draws what the region dragged is in line with.

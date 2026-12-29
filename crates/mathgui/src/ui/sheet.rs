@@ -100,6 +100,9 @@ const MARGIN: f32 = 32.0;
 /// The edge around a region's text where a drag moves the region, in points at 100 %.
 const EDGE: f32 = 4.0;
 
+/// The radius of the corners of the outline there, in points at 100 %.
+const ROUNDED: f32 = 3.0;
+
 /// The least width of a region's text, so that an empty one can be clicked, at 100 %.
 const MIN_WIDTH: f32 = 12.0;
 
@@ -1659,13 +1662,9 @@ impl Sheet {
             ctx.set_cursor_icon(CursorIcon::Move);
         }
         if self.is_selected(id) {
-            Sheet::draw_selected(ui.painter(), rect, colors);
+            Sheet::draw_selected(ui.painter(), outer, zoom, colors);
         } else if handle.hovered() || body.hovered() {
-            // Around what it holds, as that is what lines up; the edge around it is only to
-            // drag it by.
-            let stroke = Stroke::new(1.0, colors.hover);
-            ui.painter()
-                .rect_stroke(rect, 0.0, stroke, StrokeKind::Middle);
+            draw_outline(ui.painter(), outer, zoom, colors.hover);
         }
         // Glyphs may reach a little past the region.
         if ui.is_rect_visible(outer.expand(FONT_SIZE * zoom)) {
@@ -1865,12 +1864,7 @@ impl Sheet {
             None
         };
         if let Some(color) = outline {
-            ui.painter().rect_stroke(
-                outer,
-                2.0 * zoom,
-                Stroke::new(1.0, color),
-                StrokeKind::Inside,
-            );
+            draw_outline(ui.painter(), outer, zoom, color);
         }
         match &shown {
             Shown::Error(message) => {
@@ -2134,12 +2128,7 @@ impl Sheet {
         } else if handle.hovered() || handle.dragged() {
             ctx.set_cursor_icon(CursorIcon::Move);
         }
-        ui.painter().rect_stroke(
-            outer,
-            2.0 * zoom,
-            Stroke::new(1.0, colors.active),
-            StrokeKind::Inside,
-        );
+        draw_outline(ui.painter(), outer, zoom, colors.active);
         let fault = self.fault_in(index, editor.root(), &laid);
         let inks = self.inks(&Shown::Nothing, colors);
         self.formula_edited(ui, id, &body, at, &laid, &inks, colors.active);
@@ -3013,6 +3002,13 @@ fn paint_fault(painter: &egui::Painter, start: Pos2, end: f32, zoom: f32, color:
         .collect();
     let stroke = Stroke::new((1.1 * zoom).max(1.0), color);
     painter.add(egui::Shape::line(points, stroke));
+}
+
+/// The outline of a formula or text, hovered, selected, or edited, at the outside of the edge
+/// around it (`outer`), so that it leaves room around what it holds.
+fn draw_outline(painter: &egui::Painter, outer: Rect, zoom: f32, color: Color32) {
+    let stroke = Stroke::new(1.0, color);
+    painter.rect_stroke(outer, ROUNDED * zoom, stroke, StrokeKind::Inside);
 }
 
 /// The tooltip that says what is wrong with the plot around `outer`, while `response` is

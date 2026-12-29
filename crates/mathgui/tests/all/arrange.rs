@@ -12,8 +12,8 @@ use mathgui_core::arrange::Arrangement;
 use mathgui_core::worksheet::{Region, Worksheet};
 
 use crate::ui::{
-    click, click_button, click_page, command, drag, insert_picture, math, png, press,
-    press_command, regions, type_text, window, window_in, window_with_picture,
+    calculate, click, click_button, click_page, command, drag, insert_picture, math, png, press,
+    press_command, regions, type_formulas, type_text, window, window_in, window_with_picture,
 };
 
 /// A window with a formula at each of the places, none selected.
@@ -673,21 +673,66 @@ fn a_click_puts_the_insertion_point_in_line() {
 }
 
 #[test]
-fn the_box_of_a_region_selected_is_where_it_begins() {
-    let mut harness = window_with(&[(72.0, 200.0, "a := 1")]);
-    let at = edge(&harness, 0);
-    click(&mut harness, at);
-    assert_eq!(selected(&harness), [0]);
-    let accent = mathgui::ui::theme::accent(&harness.ctx);
-    let left = harness.state().sheet().on_screen(pos2(72.0, 200.0)).x;
-    let boxes: Vec<f32> = crate::ui::shapes(&harness)
-        .into_iter()
-        .filter_map(|shape| match shape {
-            Shape::Rect(shown) if shown.stroke.color == accent => Some(shown.rect.left()),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(boxes, [left]);
+fn a_region_has_one_outline_pointed_at_selected_and_edited() {
+    for mode in [FormulaMode::Graphical, FormulaMode::Text] {
+        let mut harness = window_in(mode);
+        type_formulas(&mut harness, &["[1; 2; 3] ="]);
+        press(&mut harness, Key::Escape);
+        calculate(&mut harness);
+        // Around the region, its corner's radius and its color.
+        let outline = |harness: &Harness<'_, App>| {
+            let content = harness.state().sheet().region_rect(0).expect("drawn");
+            let mut around = crate::ui::shapes(harness)
+                .into_iter()
+                .filter_map(|shape| match shape {
+                    Shape::Rect(shown) if shown.stroke.width > 0.0 => Some(shown),
+                    _ => None,
+                })
+                .filter(|shown| shown.rect.expand(1.0).contains_rect(content))
+                .filter(|shown| shown.rect.height() < content.height() + 20.0);
+            let shown = around.next().expect("an outline");
+            assert!(around.next().is_none());
+            let room = content.left() - shown.rect.left();
+            (room, shown.rect.top() < content.top(), shown.corner_radius)
+        };
+        let at = harness.state().sheet().region_rect(0).expect("drawn");
+        harness.hover_at(at.center());
+        harness.run_steps(2);
+        let pointed = outline(&harness);
+        assert!(pointed.0 > 0.0 && pointed.1, "{pointed:?}");
+        let on_edge = edge(&harness, 0);
+        click(&mut harness, on_edge);
+        assert_eq!(selected(&harness), [0]);
+        assert_eq!(outline(&harness), pointed);
+        press(&mut harness, Key::Enter);
+        assert_eq!(harness.state().sheet().editing(), Some(0));
+        assert_eq!(outline(&harness), pointed);
+    }
+}
+
+#[test]
+fn screenshots_of_outlines() {
+    let Some(dir) = std::env::var_os("MATHGUI_SCREENSHOTS") else {
+        return;
+    };
+    let dir = std::path::PathBuf::from(dir);
+    for (name, theme) in [("light", Theme::Light), ("dark", Theme::Dark)] {
+        let mut harness = window_with(&[
+            (72.0, 104.0, "A := [1, 2; 3, 4]"),
+            (72.0, 200.0, "A^(2) ="),
+            (240.0, 104.0, "b := 1/2"),
+        ]);
+        harness.ctx.set_theme(theme);
+        calculate(&mut harness);
+        let at = edge(&harness, 1);
+        click(&mut harness, at);
+        let at = harness.state().sheet().region_rect(0).expect("drawn");
+        harness.hover_at(at.center());
+        harness.run_steps(3);
+        let image = harness.render().expect("a screenshot");
+        let path = dir.join(format!("outlines-{name}.png"));
+        image.save(path).expect("written");
+    }
 }
 
 #[test]
