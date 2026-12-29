@@ -1330,6 +1330,37 @@ fn the_palette_scrolls_in_a_low_window() {
 }
 
 #[test]
+fn a_page_larger_than_the_window_goes_on_to_its_edges() {
+    let mut harness = window();
+    harness.set_size(vec2(700.0, 480.0));
+    harness.run_steps(8);
+    let edge = pos2(699.0, 479.0);
+    let output = harness.output();
+    // The page is drawn there, clipped by nothing but the window.
+    assert!(output.shapes.iter().any(|clipped| {
+        let page = matches!(&clipped.shape, egui::Shape::Rect(r) if r.rect.contains(edge)
+            && r.rect.width() > 700.0 && r.rect.height() > 800.0);
+        page && clipped.clip_rect.contains(edge)
+    }));
+    // No gradient over it.
+    let gradient = shapes(&harness)
+        .into_iter()
+        .any(|shape| matches!(shape, egui::Shape::Mesh(_)));
+    assert!(!gradient);
+    if let Some(dir) = std::env::var_os("MATHGUI_SCREENSHOTS") {
+        let dir = std::path::PathBuf::from(dir);
+        for (name, theme) in [("light", egui::Theme::Light), ("dark", egui::Theme::Dark)] {
+            harness.ctx.set_theme(theme);
+            harness.run_steps(3);
+            let picture = harness.render().expect("a picture");
+            picture
+                .save(dir.join(format!("page-edge-{name}.png")))
+                .expect("written");
+        }
+    }
+}
+
+#[test]
 fn a_scroll_bar_stays_narrow_under_the_pointer() {
     let mut harness = window();
     harness.set_size(vec2(700.0, 480.0));
@@ -1349,7 +1380,7 @@ fn a_scroll_bar_stays_narrow_under_the_pointer() {
     harness.hover_at(pos2(400.0, 300.0));
     harness.run_steps(8);
     assert_eq!(bar(&harness), 3.0);
-    harness.hover_at(pos2(687.0, 150.0));
+    harness.hover_at(pos2(695.0, 150.0));
     harness.run_steps(8);
     assert_eq!(bar(&harness), 6.0);
     if let Some(dir) = std::env::var_os("MATHGUI_SCREENSHOTS") {

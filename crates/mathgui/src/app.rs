@@ -767,7 +767,8 @@ impl App {
         self.sheet.set_title(&self.worksheet_title());
         self.sheet.set_grid(self.options.settings.grid);
         egui::CentralPanel::default()
-            .frame(egui::Frame::central_panel(ui.style()).fill(theme::desk_fill(ui.visuals())))
+            // Without a margin: the pages scroll to the window's edges.
+            .frame(egui::Frame::NONE.fill(theme::desk_fill(ui.visuals())))
             .show(ui, |ui| self.sheet.show(ui, keys));
         self.finish_import();
         self.finish_export();

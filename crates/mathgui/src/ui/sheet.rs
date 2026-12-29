@@ -94,7 +94,7 @@ const GRID_SPACING: f32 = 6.0;
 pub const ZOOMS: [f32; 11] = [0.5, 0.67, 0.75, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 3.0];
 
 /// The room around the pages, in points.
-const MARGIN: f32 = 24.0;
+const MARGIN: f32 = 32.0;
 
 /// The edge around a region's text where a drag moves the region, in points at 100 %.
 const EDGE: f32 = 4.0;
@@ -1079,6 +1079,9 @@ impl Sheet {
             scroll_to = Some(Vec2::ZERO);
         }
         let zoom = self.zoom;
+        // A page that goes on past the window's edge is cut off there: egui's fade would look
+        // like a shadow on the paper.
+        ui.spacing_mut().scroll.fade.strength = 0.0;
         let mut scroll = egui::ScrollArea::both().auto_shrink([false, false]);
         if let Some(offset) = scroll_to {
             scroll = scroll.scroll_offset(offset);
