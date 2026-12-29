@@ -177,9 +177,16 @@ impl Sheet {
         left + width > self.page_size().width()
     }
 
-    /// How many regions reach over their page's right edge.
-    pub fn off_page(&mut self) -> usize {
-        (0..self.state.worksheet.regions.len())
+    /// How many regions reach over their page's right edge, of those that begin on `page`, or of
+    /// all.
+    pub fn off_page(&mut self, page: Option<usize>) -> usize {
+        let regions = self.state.worksheet.regions.iter().enumerate();
+        let there: Vec<usize> = regions
+            .filter(|(_, r)| page.is_none_or(|page| self.state.worksheet.page_of(r.y) == page))
+            .map(|(index, _)| index)
+            .collect();
+        there
+            .into_iter()
             .filter(|&index| self.is_off_page(index))
             .count()
     }

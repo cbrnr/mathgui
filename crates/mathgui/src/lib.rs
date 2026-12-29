@@ -9,6 +9,7 @@ pub mod app_mode;
 pub mod calc;
 pub mod cli;
 pub mod document;
+mod export_fonts;
 pub mod keymap;
 pub mod menu;
 #[cfg(any(target_os = "macos", windows))]
@@ -20,5 +21,6 @@ pub mod pdf;
 pub mod recent;
 pub mod settings;
 pub mod shortcuts;
+pub mod svg;
 pub mod ui;
 pub mod window_chrome;

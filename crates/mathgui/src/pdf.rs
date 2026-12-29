@@ -2,11 +2,11 @@
 //! fonts it is laid out with, so it can be searched and copied, SVG pictures as vectors, and
 //! links to click.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
-use std::sync::{Arc, LazyLock};
 
-use eframe::egui::{Color32, FontDefinitions, FontFamily, Pos2, Rect, Vec2, pos2};
+use eframe::egui::{Color32, Pos2, Rect, Vec2, pos2};
 use krilla::action::LinkAction;
 use krilla::annotation::{LinkAnnotation, Target};
 use krilla::color::rgb;
@@ -22,10 +22,9 @@ use krilla::{Data, Document};
 use krilla_svg::{SurfaceExt as _, SvgSettings};
 use mathgui_core::pages::PageSize;
 use mathgui_core::worksheet::{Format, Picture};
-use mathgui_layout::font::{self, glyph_index};
 use mathgui_layout::{Face, Item};
-use usvg::fontdb;
 
+use crate::export_fonts::{self, SYSTEM_FONTS};
 use crate::ui::picture::image_format;
 
 /// PDF's points, 72 an inch, for one on the page, 96 an inch.
@@ -271,8 +270,7 @@ impl Run {
     }
 }
 
-/// The fonts glyphs are written in, loaded as they are needed: a face's own, then those the
-/// screen falls back to, then the system's.
+/// The fonts glyphs are written in (see [`export_fonts::find`]), loaded as they are needed.
 #[derive(Default)]
 struct PdfFonts {
     loaded: Vec<Loaded>,
@@ -296,45 +294,12 @@ impl PdfFonts {
     }
 
     fn find(&mut self, face: Face, c: char) -> Option<(usize, u32)> {
-        let own = match face {
-            Face::Math => font::STIX_TWO_MATH,
-            Face::Regular => font::STIX_TWO_TEXT,
-            Face::Italic => font::STIX_TWO_TEXT_ITALIC,
-            Face::Bold => font::STIX_TWO_TEXT_BOLD,
-            Face::BoldItalic => font::STIX_TWO_TEXT_BOLD_ITALIC,
-            Face::Mono => font::HACK,
+        let found = export_fonts::find(face, c)?;
+        let data = match found.data {
+            Cow::Borrowed(data) => data.into(),
+            Cow::Owned(data) => data.into(),
         };
-        for (name, data) in [
-            (format!("{face:?}"), own),
-            (format!("{:?}", Face::Math), font::STIX_TWO_MATH),
-        ] {
-            if let Some(glyph) = glyph_index(data, 0, c) {
-                return Some((self.load(name, data.into(), 0)?, glyph));
-            }
-        }
-        let fallbacks = &*FALLBACKS;
-        for name in fallbacks
-            .families
-            .get(&FontFamily::Proportional)
-            .into_iter()
-            .flatten()
-        {
-            if let Some(data) = fallbacks.font_data.get(name)
-                && let bytes = (*data.font).as_ref()
-                && let Some(glyph) = glyph_index(bytes, data.index, c)
-            {
-                let bytes = bytes.to_vec().into();
-                return Some((self.load(name.clone(), bytes, data.index)?, glyph));
-            }
-        }
-        let (id, glyph) = SYSTEM_FONTS.faces().find_map(|info| {
-            let glyph = |data: &[u8], index| glyph_index(data, index, c);
-            Some((info.id, SYSTEM_FONTS.with_face_data(info.id, glyph)??))
-        })?;
-        let name = format!("{id}");
-        let (bytes, index) =
-            SYSTEM_FONTS.with_face_data(id, |data, index| (data.to_vec(), index))?;
-        Some((self.load(name, bytes.into(), index)?, glyph))
+        Some((self.load(found.name, data, found.index)?, found.glyph))
     }
 
     /// The index in `loaded` of the font `name`, read from `data` if it isn't loaded yet.
@@ -347,17 +312,6 @@ impl PdfFonts {
         Some(self.loaded.len() - 1)
     }
 }
-
-/// egui's fonts, which the screen shows characters in that the text's lack.
-static FALLBACKS: LazyLock<FontDefinitions> = LazyLock::new(FontDefinitions::default);
-
-/// The system's fonts, for SVG pictures' text and characters no other font has; loaded when
-/// first needed.
-static SYSTEM_FONTS: LazyLock<Arc<fontdb::Database>> = LazyLock::new(|| {
-    let mut fonts = fontdb::Database::new();
-    fonts.load_system_fonts();
-    Arc::new(fonts)
-});
 
 /// A picture read for the PDF.
 enum Look {

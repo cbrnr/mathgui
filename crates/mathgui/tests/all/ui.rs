@@ -10,7 +10,7 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use mathgui::action::Action;
 use mathgui::app::{App, Menus, Options, Pending};
-use mathgui::document::FileDialogs;
+use mathgui::document::{ExportFormat, FileDialogs};
 use mathgui::keymap::Platform;
 use mathgui::recent::RecentFiles;
 use mathgui::settings::{FormulaMode, Settings};
@@ -560,7 +560,7 @@ impl FileDialogs for Dialogs {
         self.import.clone()
     }
 
-    fn export(&mut self, name: &str) -> Option<PathBuf> {
+    fn export(&mut self, name: &str, _: ExportFormat) -> Option<PathBuf> {
         self.export.as_ref().map(|dir| dir.join(name))
     }
 

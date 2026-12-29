@@ -16,6 +16,7 @@ test = false
 
 [dependencies]
 anyhow.workspace = true
+base64.workspace = true
 eframe.workspace = true
 image.workspace = true
 jiff.workspace = true

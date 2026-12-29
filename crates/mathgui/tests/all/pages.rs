@@ -841,3 +841,135 @@ fn a_decimal_comma_is_at_a_plots_axes_and_in_a_texts_math() {
         picture.save(path).expect("written");
     }
 }
+
+/// Exports as SVG from the window: the name suggested, and the file.
+fn export_svg(harness: &mut Harness<'_, App>, name: &str) -> (String, String) {
+    let dir = scratch(name);
+    harness.state_mut().set_dialogs(Box::new(Dialogs {
+        export: Some(dir.clone()),
+        ..Dialogs::default()
+    }));
+    perform(harness, Action::ExportSvg);
+    calculate(harness);
+    let files = std::fs::read_dir(&dir).expect("the directory");
+    let paths: Vec<_> = files.map(|file| file.expect("a file").path()).collect();
+    assert_eq!(paths.len(), 1, "{paths:?}");
+    let svg = std::fs::read_to_string(&paths[0]).expect("read");
+    if let Some(pictures) = std::env::var_os("MATHGUI_SCREENSHOTS") {
+        let to = std::path::PathBuf::from(pictures).join(format!("{name}.svg"));
+        std::fs::write(to, &svg).expect("written");
+    }
+    let file = paths[0].file_name().expect("a name").to_string_lossy();
+    let _ = std::fs::remove_dir_all(dir);
+    (file.into_owned(), svg)
+}
+
+/// `svg` as a program that shows SVG files reads it.
+fn read_svg(svg: &str) -> usvg::Tree {
+    usvg::Tree::from_str(svg, &usvg::Options::default()).expect("an SVG file")
+}
+
+#[test]
+fn the_regions_selected_are_exported_as_svg_cropped() {
+    let mut harness = window_with(&[
+        (72.0, 72.0, "x := sqrt(2)/3 ="),
+        (72.0, 160.0, "y := 5"),
+        (72.0, 1300.0, "z := 1"),
+    ]);
+    calculate(&mut harness);
+    let region = harness.state().sheet().region_rect(0).expect("drawn");
+    click(&mut harness, region.left_center() - vec2(4.0, 0.0));
+    assert_eq!(selected(&harness), [0]);
+    let (name, svg) = export_svg(&mut harness, "svg-regions");
+    assert_eq!(name, "sheet.svg");
+    let tree = read_svg(&svg);
+    assert!((tree.size().width() - region.width() - 4.0).abs() < 1.0);
+    assert!((tree.size().height() - region.height() - 4.0).abs() < 1.0);
+    // Its ink is inside, and there is nothing behind it.
+    let ink = tree.root().abs_stroke_bounding_box();
+    assert!(ink.left() >= 0.0 && ink.right() <= tree.size().width());
+    assert!(ink.top() >= 0.0 && ink.bottom() <= tree.size().height());
+    assert!(!svg.contains("#ffffff"));
+    // The outlines go without fonts, and each is there once: the 3 in the formula and the result.
+    assert!(!svg.contains("<text"));
+    let ids: Vec<&str> = svg
+        .split("<path id=\"")
+        .skip(1)
+        .map(|rest| &rest[..17])
+        .collect();
+    let mut once = ids.clone();
+    once.sort_unstable();
+    once.dedup();
+    assert_eq!(ids.len(), once.len());
+}
+
+#[test]
+fn without_a_selection_the_page_in_sight_is_exported_as_svg() {
+    let mut harness = window_with(&TWO_PAGES);
+    harness.run_steps(3);
+    let (name, svg) = export_svg(&mut harness, "svg-page");
+    assert_eq!(name, "sheet-page-1.svg");
+    let size = read_svg(&svg).size();
+    assert_eq!((size.width(), size.height()), (794.0, 1123.0));
+    // On white paper.
+    assert!(svg.contains("fill=\"#ffffff\""));
+}
+
+#[test]
+fn an_svg_file_has_the_tours_pages_with_links_and_escaped_text() {
+    let mut harness = window();
+    let mut sheet = tour();
+    sheet.set_header(
+        Slot {
+            edge: Edge::Header,
+            side: Side::Left,
+        },
+        "a & <b>",
+    );
+    harness.state_mut().set_dialogs(Box::<Dialogs>::default());
+    let dir = scratch("svg-tour-file");
+    let path = dir.join("a & b.mgw");
+    std::fs::write(&path, sheet.write()).expect("written");
+    harness.state_mut().open(&path);
+    calculate(&mut harness);
+    let (name, svg) = export_svg(&mut harness, "svg-tour");
+    assert_eq!(name, "a & b-page-1.svg");
+    assert!(svg.contains("<title>a &amp; b"));
+    assert!(read_svg(&svg).root().has_children());
+    // The page in sight: that with the plots after scrolling there.
+    let plot = harness.state().sheet().worksheet().regions.iter();
+    let plot = plot.filter(|r| matches!(r.content, Content::Plot(_)));
+    let y = plot.map(|r| r.y).reduce(f32::min).expect("a plot");
+    let page = harness.state().sheet().worksheet().page_of(y);
+    let by = harness.state().sheet().on_screen(pos2(72.0, y)).y - 300.0;
+    harness.hover_at(pos2(500.0, 400.0));
+    harness.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        source: egui::MouseWheelSource::Unknown,
+        delta: vec2(0.0, -by),
+        phase: egui::TouchPhase::Move,
+        modifiers: egui::Modifiers::NONE,
+    });
+    harness.run_steps(60);
+    let (name, svg) = export_svg(&mut harness, "svg-plots");
+    assert_eq!(name, format!("a & b-page-{}.svg", page + 1));
+    assert!(svg.contains("<polyline"));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn pictures_are_in_an_svg_file_as_they_are() {
+    let picture = |format, data: Vec<u8>| Picture {
+        width: 160.0,
+        height: 80.0,
+        format,
+        data: data.into(),
+    };
+    let pieces = [(Format::Png, png(2, 1)), (Format::Svg, SVG.into())]
+        .map(|(format, data)| picture(format, data));
+    let at = Rect::from_min_size(pos2(0.0, 0.0), vec2(160.0, 80.0));
+    let pieces: Vec<Piece<'_>> = pieces.iter().map(|p| Piece::Picture(at, p)).collect();
+    let svg = mathgui::svg::write("", at, None, &pieces);
+    assert!(svg.contains("data:image/png;base64,") && svg.contains("data:image/svg+xml;base64,"));
+    assert_eq!(read_svg(&svg).root().children().len(), 2);
+}

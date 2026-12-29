@@ -107,6 +107,11 @@ impl Sheet {
         self.last_used(self.drawn.iter().map(|drawn| drawn.extent.bottom()))
     }
 
+    /// How many pages there are up to the last with something on it, as they were last drawn.
+    pub fn used_pages(&self) -> usize {
+        self.last_drawn() + 1
+    }
+
     /// The text in `slot` laid out for a page with `values`, and where its left top corner
     /// is on it; none for an empty one.
     pub(super) fn lay_header(&self, slot: Slot, values: &Values<'_>) -> Option<(Pos2, Typeset)> {
@@ -143,7 +148,7 @@ impl Sheet {
     }
 
     /// The page a header or footer asked for from the menus is edited on.
-    fn page_in_sight(&self) -> usize {
+    pub(super) fn page_in_sight(&self) -> usize {
         let sight = self.page_at(self.area.min)..=self.page_at(self.area.max);
         self.space_line()
             .map(|y| self.state.worksheet.page_of(y))

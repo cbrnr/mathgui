@@ -29,7 +29,7 @@
 
 mod align;
 mod clipboard;
-mod export;
+pub mod export;
 mod headers;
 mod pages;
 mod plots;

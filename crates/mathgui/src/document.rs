@@ -14,8 +14,28 @@ pub const EXTENSION: &str = "mgw";
 /// The extension of the MathCAD files imported.
 pub const IMPORT_EXTENSION: &str = "mcdx";
 
-/// The extension of the files worksheets are exported to.
-pub const PDF_EXTENSION: &str = "pdf";
+/// The kinds of files worksheets are exported to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExportFormat {
+    Pdf,
+    Svg,
+}
+
+impl ExportFormat {
+    pub fn extension(self) -> &'static str {
+        match self {
+            ExportFormat::Pdf => "pdf",
+            ExportFormat::Svg => "svg",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ExportFormat::Pdf => "PDF",
+            ExportFormat::Svg => "SVG",
+        }
+    }
+}
 
 /// The dialogs that ask for a file to open or a place to save to. The system's in the
 /// window ([`SystemDialogs`]); tests answer them themselves.
@@ -26,8 +46,8 @@ pub trait FileDialogs {
     fn save(&mut self, name: &str) -> Option<PathBuf>;
     /// The `.mcdx` file to import; `None` if the dialog was canceled.
     fn import(&mut self) -> Option<PathBuf>;
-    /// Where to export a PDF file, `name` the name suggested; `None` if canceled.
-    fn export(&mut self, name: &str) -> Option<PathBuf>;
+    /// Where to export a file of `format`, `name` the name suggested; `None` if canceled.
+    fn export(&mut self, name: &str, format: ExportFormat) -> Option<PathBuf>;
     /// The picture file to put on the page; `None` if the dialog was canceled.
     fn picture(&mut self) -> Option<PathBuf>;
 }
@@ -55,9 +75,9 @@ impl FileDialogs for SystemDialogs {
             .pick_file()
     }
 
-    fn export(&mut self, name: &str) -> Option<PathBuf> {
+    fn export(&mut self, name: &str, format: ExportFormat) -> Option<PathBuf> {
         rfd::FileDialog::new()
-            .add_filter("PDF", &[PDF_EXTENSION])
+            .add_filter(format.label(), &[format.extension()])
             .set_file_name(name)
             .save_file()
     }

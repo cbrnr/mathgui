@@ -225,6 +225,8 @@ Then space us evenly.
 ## 10  Pages and PDF
 @text 72,2600
 File → Export as PDF… writes the pages as you see them.
+Export as SVG… makes a picture of the regions selected,
+or else of the page.
 File → Worksheet Format… has the page size,
 the margins, and how results are written.
 
@@ -237,9 +239,9 @@ its footer: click it to change it.
 The Insert menu edits the header and
 footer, and has fields for them: the date,
 the title, and page numbers.
-@text 72,2760
-## 11  Vectors and matrices
 @text 72,2792
+## 11  Vectors and matrices
+@text 72,2824
 Type `[`. Then `,` goes across and `;` goes down:
 `[1; 2]` is a column, `[1, 2]` a row. `v[1]` is the
 first element of $v$.
@@ -248,23 +250,23 @@ first element of $v$.
 element: `v .* w`, `v.^2`, `sqrt.(v)`.
 
 On the right, $s$ solves the equations $A*s = b$.
-@math 456,2808
+@math 456,2840
 A := [3, 1; 1, 2]
-@math 616,2808
+@math 616,2840
 b := [9; 8]
-@math 456,2864
+@math 456,2896
 s := A^-1*b =
-@math 616,2864
+@math 616,2896
 det(A) =
-@math 456,2920
+@math 456,2952
 F := [3; 4] kN
-@math 616,2920
+@math 616,2952
 norm(F) = kN
-@math 456,2976
+@math 456,3008
 F ./ norm(F) =
-@text 72,3032
-## 12  Ranges and sums
 @text 72,3064
+## 12  Ranges and sums
+@text 72,3096
 `0..3` is the column of 0, 1, 2, and 3; a `step`
 follows its end: `0..1 step 0.1`. `for` gives an
 element for each value; a second `for` goes across.
@@ -272,13 +274,13 @@ element for each value; a second `for` goes across.
 `sum(k^2 for k in 1..10)` adds up, `product(…)`
 multiplies; the palette has $∑$ and $∏$ too. Of a
 vector, `sum(v)` adds up the elements.
-@math 456,3064
+@math 456,3096
 max([t*(4 - t) for t in 0..4 step 1]) =
-@math 456,3112
+@math 456,3144
 [i*j for i in 1..2 for j in 1..3] =
-@math 456,3168
+@math 456,3200
 sum(k^2 for k in 1..10) =
-@math 616,3168
+@math 616,3200
 product(k for k in 1..5) =
 @text 72,3440
 ## 13  Integrals, derivatives, and roots

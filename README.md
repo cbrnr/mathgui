@@ -16,6 +16,7 @@ A cross-platform worksheet calculator for everyday engineering and science calcu
 - Space inserted and removed anywhere on the page with Return and Backspace, as in a word processor
 - PNG, JPEG, and SVG pictures, kept in the worksheet file
 - A4 or Letter pages with page breaks, headers, footers, and page numbers, exported as PDF
+- Export of single regions or a page as SVG, to use in other documents
 - Import of MathCAD `.mcdx` files, as far as MathGUI supports what they hold
 
 The first start opens a tour of what MathGUI can do; Help → Interactive Tour brings it back.

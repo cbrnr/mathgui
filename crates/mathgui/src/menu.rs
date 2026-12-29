@@ -240,6 +240,7 @@ fn region_items(platform: Platform) -> Vec<Item> {
     items.extend(result_items(platform));
     items.push(Item::Separator);
     items.extend(arrange_items(platform));
+    items.extend([Item::Separator, action(platform, Action::ExportSvg)]);
     items
 }
 
@@ -279,6 +280,7 @@ pub fn menu_bar(platform: Platform) -> Vec<Menu> {
         Item::Separator,
         a(Action::WorksheetFormat),
         a(Action::ExportPdf),
+        a(Action::ExportSvg),
     ];
     if !mac {
         file.extend([

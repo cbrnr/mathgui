@@ -24,6 +24,8 @@ pub enum Action {
     WorksheetFormat,
     /// Writes the worksheet to a PDF file, chosen in a file dialog.
     ExportPdf,
+    /// Writes the regions selected, or else the page in sight, to an SVG file likewise.
+    ExportSvg,
     Undo,
     Redo,
     /// Cuts the regions selected, or what is selected in the one edited, to the clipboard.
@@ -143,6 +145,7 @@ impl Action {
             Action::SaveAs => "Save As…",
             Action::WorksheetFormat => "Worksheet Format…",
             Action::ExportPdf => "Export as PDF…",
+            Action::ExportSvg => "Export as SVG…",
             Action::Undo => "Undo",
             Action::Redo => "Redo",
             Action::Cut => "Cut",

@@ -4,9 +4,11 @@
 use skrifa::charmap::Charmap;
 use skrifa::instance::{LocationRef, Size};
 use skrifa::metrics::GlyphMetrics;
+use skrifa::outline::DrawSettings;
+use skrifa::outline::pen::SvgPen;
 use skrifa::raw::TableProvider as _;
 use skrifa::raw::tables::math::MathValueRecord;
-use skrifa::{FontRef, MetadataProvider as _};
+use skrifa::{FontRef, GlyphId, MetadataProvider as _};
 
 /// STIX Two Math (SIL Open Font License 1.1, `assets/STIXTwo-OFL.txt`), the font formulas
 /// are set in.
@@ -27,6 +29,22 @@ pub const HACK: &[u8] = epaint_default_fonts::HACK_REGULAR;
 pub fn glyph_index(data: &[u8], index: u32, c: char) -> Option<u32> {
     let font = FontRef::from_index(data, index).ok()?;
     Some(font.charmap().map(c)?.to_u32())
+}
+
+/// The outline of `glyph` in font `index` of the font file `data`, as the data of an SVG path
+/// in font units, y upward, and how many of these there are to the font's size. The path is empty
+/// for a glyph without ink; `None` if the font can't be read.
+pub fn glyph_outline(data: &[u8], index: u32, glyph: u32) -> Option<(String, f32)> {
+    let font = FontRef::from_index(data, index).ok()?;
+    let units = font
+        .metrics(Size::unscaled(), LocationRef::default())
+        .units_per_em;
+    let mut pen = SvgPen::with_precision(0);
+    if let Some(outline) = font.outline_glyphs().get(GlyphId::new(glyph)) {
+        let settings = DrawSettings::unhinted(Size::unscaled(), LocationRef::default());
+        outline.draw(settings, &mut pen).ok()?;
+    }
+    Some((pen.to_string(), units.into()))
 }
 
 #[derive(Debug, thiserror::Error)]

@@ -12,7 +12,7 @@ use mathgui_core::worksheet::Worksheet;
 
 use crate::action::{Action, PlotOption};
 use crate::app_mode::AppMode;
-use crate::document::{self, FileDialogs, SystemDialogs};
+use crate::document::{self, ExportFormat, FileDialogs, SystemDialogs};
 use crate::keymap::{Keymap, Platform};
 use crate::native_menu::NativeMenu;
 use crate::recent::RecentFiles;
@@ -26,6 +26,7 @@ use crate::ui::format::format_window;
 use crate::ui::menus::{MenuState, about_window, context_popup, egui_menu_bar, shortcuts_window};
 use crate::ui::palette;
 use crate::ui::settings::settings_window;
+use crate::ui::sheet::export::Subject;
 use crate::ui::sheet::{Sheet, ZOOMS};
 use crate::ui::theme;
 use crate::ui::title_bar::{self, TitleBar};
@@ -90,6 +91,21 @@ pub enum Pending {
     Close,
 }
 
+/// What is to be exported.
+enum Export {
+    Pdf,
+    Svg(Subject),
+}
+
+impl Export {
+    fn format(&self) -> ExportFormat {
+        match self {
+            Export::Pdf => ExportFormat::Pdf,
+            Export::Svg(_) => ExportFormat::Svg,
+        }
+    }
+}
+
 pub struct App {
     sheet: Sheet,
     /// The worksheet's file, once it was opened or saved.
@@ -99,8 +115,8 @@ pub struct App {
     /// The files last opened or saved, in this run or earlier ones.
     recent: RecentFiles,
     dialogs: Box<dyn FileDialogs>,
-    /// Where to write a PDF file once the results are computed.
-    exporting: Option<PathBuf>,
+    /// Where to write what once the results are computed.
+    exporting: Option<(PathBuf, Export)>,
     /// The worksheet imported, its regions shown where the file has them until the results
     /// are computed, which their sizes are measured with to place them.
     importing: Option<Worksheet>,
@@ -414,35 +430,68 @@ impl App {
 
     /// Exports the worksheet as a PDF file where the dialog says, once the results of its
     /// formulas are computed.
-    fn export(&mut self) {
-        let name = document::name(self.path.as_deref());
-        let name = Path::new(&name).with_extension(document::PDF_EXTENSION);
-        self.exporting = self
-            .dialogs
-            .export(&name.to_string_lossy())
-            .map(|path| document::with_extension(path, document::PDF_EXTENSION));
+    fn export_pdf(&mut self) {
+        self.export("", Export::Pdf);
     }
 
-    /// Writes the PDF file asked for, if the results are computed; the worker wakes the
-    /// window when they are.
+    /// Exports the regions selected, or else the page in sight, as an SVG file likewise.
+    fn export_svg(&mut self) {
+        let subject = self.sheet.svg_subject();
+        // The name says that it is one page of several.
+        let suffix = match subject {
+            Subject::Page(page) if self.sheet.used_pages() > 1 => format!("-page-{}", page + 1),
+            _ => String::new(),
+        };
+        self.export(&suffix, Export::Svg(subject));
+    }
+
+    /// Asks where to write `export`, the worksheet's name with `suffix` suggested.
+    fn export(&mut self, suffix: &str, export: Export) {
+        let format = export.format();
+        let name = document::name(self.path.as_deref());
+        let name = Path::new(&name).with_extension("");
+        let name = format!("{}{suffix}.{}", name.display(), format.extension());
+        self.exporting = self
+            .dialogs
+            .export(&name, format)
+            .map(|path| (document::with_extension(path, format.extension()), export));
+    }
+
+    /// Writes the file asked for, if the results are computed; the worker wakes the window when
+    /// they are.
     fn finish_export(&mut self) {
         if !self.sheet.calculated() {
             return;
         }
-        let Some(path) = self.exporting.take() else {
+        let Some((path, export)) = self.exporting.take() else {
             return;
         };
-        let written = self
-            .sheet
-            .pdf(&self.worksheet_title())
+        let title = self.worksheet_title();
+        let data = match &export {
+            Export::Pdf => self.sheet.pdf(&title),
+            Export::Svg(subject) => self
+                .sheet
+                .svg(&title, subject)
+                .map(String::into_bytes)
+                .ok_or_else(|| "the regions selected are gone".to_owned()),
+        };
+        let written = data
             .map_err(|reason| anyhow::anyhow!("cannot export the worksheet: {reason}"))
             .and_then(|data| document::write_data(&path, &data));
-        self.notice = match (written, self.sheet.off_page()) {
+        let cut_off = match &export {
+            Export::Pdf => self.sheet.off_page(None),
+            Export::Svg(Subject::Page(page)) => self.sheet.off_page(Some(*page)),
+            Export::Svg(Subject::Regions(_)) => 0,
+        };
+        let file = export.format().label();
+        self.notice = match (written, cut_off) {
             (Err(error), _) => Some(format!("{error:#}")),
             (Ok(()), 0) => return,
-            (Ok(()), 1) => Some("1 region reaches off the page and is cut off in the PDF.".into()),
+            (Ok(()), 1) => Some(format!(
+                "1 region reaches off the page and is cut off in the {file}."
+            )),
             (Ok(()), n) => Some(format!(
-                "{n} regions reach off the page and are cut off in the PDF."
+                "{n} regions reach off the page and are cut off in the {file}."
             )),
         };
     }
@@ -865,7 +914,8 @@ impl App {
             Action::SaveAs => {
                 self.save_as();
             }
-            Action::ExportPdf => self.export(),
+            Action::ExportPdf => self.export_pdf(),
+            Action::ExportSvg => self.export_svg(),
             Action::Undo => self.sheet.undo(ctx),
             Action::Redo => self.sheet.redo(ctx),
             // They come back as events, as the keys give them, to what has the keyboard.
