@@ -887,6 +887,8 @@ fn the_insertion_point_stays_in_sight_as_keys_move_it() {
 #[test]
 fn esc_takes_the_insertion_point_away() {
     let mut harness = window();
+    type_formulas(&mut harness, &["x := 1"]);
+    press(&mut harness, Key::Escape);
     click_page(&mut harness, pos2(100.0, 100.0));
     assert!(harness.state().sheet().point().is_some());
     press(&mut harness, Key::ArrowRight);
@@ -1284,11 +1286,13 @@ fn disabled(harness: &Harness<'_, App>, label: &str) -> bool {
 #[test]
 fn the_palette_types_into_the_formula() {
     let mut harness = window_with_palette(FormulaMode::Graphical);
+    type_formulas(&mut harness, &["x"]);
+    press(&mut harness, Key::Escape);
     // With nothing to put them into, the buttons are disabled.
     assert!(disabled(&harness, "Square Root"));
     assert!(disabled(&harness, "π"));
     // At the insertion point, a button starts a formula.
-    click_page(&mut harness, pos2(72.0, 72.0));
+    click_page(&mut harness, pos2(72.0, 120.0));
     assert!(!disabled(&harness, "Square Root"));
     click_button(&mut harness, "Square Root");
     type_text(&mut harness, "2*");
@@ -1296,7 +1300,7 @@ fn the_palette_types_into_the_formula() {
     let (tree, _) = edited_tree(&harness).expect("a graphical editor");
     assert_eq!(tree, "sqrt(2*π)");
     press(&mut harness, Key::Enter);
-    assert_eq!(regions(&harness), [math(72.0, 72.0, "sqrt(2*π)")]);
+    assert_eq!(regions(&harness)[1], math(72.0, 120.0, "sqrt(2*π)"));
 }
 
 #[test]
@@ -1407,6 +1411,44 @@ fn an_error_shows_over_the_regions_around_the_formula_edited() {
         let edited = harness.state().sheet().region_rect(0).expect("drawn");
         assert!(rect.bottom() <= edited.top(), "{rect} {edited}");
     }
+}
+
+#[test]
+fn an_empty_worksheet_says_how_to_begin() {
+    let hint = |harness: &Harness<'_, App>| {
+        let mut shapes = shapes(harness);
+        shapes.reverse();
+        let text: String = shapes
+            .iter()
+            .filter_map(|shape| match shape {
+                egui::Shape::Text(text) => Some(text.galley.text()),
+                _ => None,
+            })
+            .collect();
+        text.replace(' ', "").contains("Typeaformulaor\"fortext.")
+    };
+    let mut harness = window();
+    assert!(hint(&harness));
+    if let Some(dir) = std::env::var_os("MATHGUI_SCREENSHOTS") {
+        for (name, theme) in [("light", egui::Theme::Light), ("dark", egui::Theme::Dark)] {
+            harness.ctx.set_theme(theme);
+            harness.run_steps(3);
+            let picture = harness.render().expect("a picture");
+            let dir = PathBuf::from(&dir);
+            picture
+                .save(dir.join(format!("empty-{name}.png")))
+                .expect("written");
+        }
+    }
+    // Typing starts on the first line, without a click.
+    type_text(&mut harness, "x");
+    assert_eq!(regions(&harness), [math(72.0, 72.0, "x")]);
+    assert!(!hint(&harness));
+    // It is back once nothing is left.
+    press(&mut harness, Key::Backspace);
+    press(&mut harness, Key::Escape);
+    assert_eq!(regions(&harness), []);
+    assert!(hint(&harness));
 }
 
 #[test]

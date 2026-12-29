@@ -109,6 +109,9 @@ const CORNER: f32 = 9.0;
 /// too: the line then reaches up to the margin.
 const START: f32 = 72.0;
 
+/// What an empty worksheet says beside its insertion point, in Markdown.
+const HINT: &str = "*Type a formula or \" for text.*";
+
 /// What undo goes back to: the worksheet and its regions' ids, which keep the keyboard in a
 /// region whose index changes.
 #[derive(Clone, Debug, PartialEq)]
@@ -182,6 +185,8 @@ pub struct Sheet {
     /// Where typing starts a region (the left end of its baseline), on the page in points at
     /// 100 %.
     point: Option<Pos2>,
+    /// Where it was put as an empty worksheet's first line.
+    begun: Option<Pos2>,
     /// Whether to scroll to the insertion point, moved with the keyboard.
     reveal_point: bool,
     /// Where the caret was last drawn, and since when it is there: it blinks from then on.
@@ -284,6 +289,7 @@ impl Sheet {
             zoom: 1.0,
             grid: false,
             point: None,
+            begun: None,
             reveal_point: false,
             caret: None,
             editing: None,
@@ -440,6 +446,34 @@ impl Sheet {
             self.point_in_line(want)
         };
         self.step_point(pos2(point.x, point.y.min(end)), Vec2::ZERO)
+    }
+
+    /// Puts the insertion point of an empty worksheet on its first line, unless it was put
+    /// somewhere or something else is going on: typing starts there without a click.
+    fn begin_empty(&mut self) {
+        let busy = self.editing.is_some() || self.header.is_some() || self.marquee.is_some();
+        if (self.point.is_none() || self.at_beginning())
+            && !busy
+            && self.state.worksheet.regions.is_empty()
+        {
+            self.point = Some(pos2(self.margins().width(), START));
+            self.begun = self.point;
+        }
+    }
+
+    /// Whether the insertion point is where [`Sheet::begin_empty`] put it, not the user.
+    fn at_beginning(&self) -> bool {
+        self.begun.is_some() && self.point == self.begun
+    }
+
+    /// Draws how to begin after the insertion point, whose baseline's left end is at `at` on
+    /// the screen: on no other worksheet than an empty one, and never in a PDF.
+    fn draw_hint(&self, painter: &egui::Painter, at: Pos2, colors: &Colors) {
+        let hint = Typeset::text(&self.fonts, HINT, self.look().imaginary);
+        let mut inks = self.inks(&Shown::Nothing, colors);
+        inks.ink = colors.unit;
+        let left_top = at + vec2(0.4 * FONT_SIZE, -hint.baseline()) * self.zoom;
+        hint.paint(painter, left_top, self.zoom, &inks);
     }
 
     /// Draws the caret in `rect` on the screen, blinking as a text field's; shown at once
@@ -1144,6 +1178,7 @@ impl Sheet {
                 && !(shift && !self.selected.is_empty())
                 && let Some(at) = response.interact_pointer_pos()
             {
+                self.begun = None;
                 self.point = self
                     .on_paper(at)
                     .then(|| self.point_at(self.place_at(at), align::by_grid(ui.ctx())));
@@ -1208,6 +1243,7 @@ impl Sheet {
                 self.remove_if_empty(id, group);
                 self.room_above(id, group);
             }
+            self.begin_empty();
             if let Some(point) = self.point {
                 // From the baseline, on whose page it is.
                 let caret = self.caret_rect(Pos2::ZERO);
@@ -1217,6 +1253,9 @@ impl Sheet {
                     at + caret.max.to_vec2() * zoom,
                 );
                 self.draw_caret(ui, rect, CaretPlace::Page(point));
+                if self.state.worksheet.regions.is_empty() {
+                    self.draw_hint(ui.painter(), at, &colors);
+                }
                 if self.reveal_point {
                     ui.scroll_to_rect(rect.expand(MARGIN), None);
                 }

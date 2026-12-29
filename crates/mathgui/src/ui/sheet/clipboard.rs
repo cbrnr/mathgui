@@ -92,11 +92,11 @@ impl Sheet {
     }
 
     /// Puts `regions` on the page, selected: the first line of them at the insertion point
-    /// (a picture's top at the caret's), or
-    /// without one where they were copied, beside any regions there.
+    /// (a picture's top at the caret's), or, unless the user put it somewhere, where they were
+    /// copied, beside any regions there.
     fn paste(&mut self, regions: Vec<Region>) {
         let left = regions.iter().map(|r| r.x).fold(f32::INFINITY, f32::min);
-        let by = match self.point {
+        let by = match self.point.filter(|_| !self.at_beginning()) {
             Some(point) => {
                 let lift = point.y - self.picture_place(point).y;
                 let first = regions
