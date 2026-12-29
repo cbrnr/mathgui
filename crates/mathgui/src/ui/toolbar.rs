@@ -51,6 +51,9 @@ const ZOOM_PADDING: f32 = 8.0;
 pub enum Icon {
     /// `folder`
     Open,
+    /// `arrow.uturn.backward` and `arrow.uturn.forward`
+    Undo,
+    Redo,
     /// A fraction stacked, two boxes over each other: graphical mode.
     Graphical,
     /// A fraction written with a slash, two boxes beside it: text mode.
@@ -66,6 +69,8 @@ pub enum Icon {
     ZoomLevel,
     /// `plus.magnifyingglass`
     ZoomIn,
+    /// `sidebar.right`
+    Palette,
     /// `line.3.horizontal`
     Menu,
 }
@@ -91,6 +96,15 @@ pub const MENU: Tool = Tool {
     segment: false,
 };
 
+/// The button that shows and hides the palette, at the bar's right end, over the palette. It
+/// looks the same while the palette is shown, which says so itself.
+const PALETTE: Tool = Tool {
+    action: Action::TogglePalette,
+    icon: Icon::Palette,
+    name: "Palette",
+    segment: false,
+};
+
 /// The menu button's menu, holding the menu bar's menus.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MenuButton {
@@ -107,13 +121,26 @@ pub fn menu_id() -> Id {
     Id::unique("mathgui toolbar menu")
 }
 
-/// The buttons, left to right. At the bar's right end on macOS, as in macOS's own apps; at
-/// its left elsewhere, as toolbars are there. A group begins at each of [`GROUPS`].
-pub const TOOLS: [Tool; 9] = [
+/// The buttons before [`PALETTE`], left to right. At the bar's right end on macOS, as in
+/// macOS's own apps; at its left elsewhere, as toolbars are there. A group begins at each of
+/// [`GROUPS`]. One that can't act is disabled, never hidden, so that the others stay in place.
+pub const TOOLS: [Tool; 11] = [
     Tool {
         action: Action::Open,
         icon: Icon::Open,
         name: "Open",
+        segment: false,
+    },
+    Tool {
+        action: Action::Undo,
+        icon: Icon::Undo,
+        name: "Undo",
+        segment: false,
+    },
+    Tool {
+        action: Action::Redo,
+        icon: Icon::Redo,
+        name: "Redo",
         segment: false,
     },
     Tool {
@@ -167,7 +194,7 @@ pub const TOOLS: [Tool; 9] = [
 ];
 
 /// The indices in [`TOOLS`] where a group of buttons begins, after a gap.
-const GROUPS: [usize; 4] = [1, 3, 5, 6];
+const GROUPS: [usize; 5] = [1, 3, 5, 7, 8];
 
 /// Whether button `i` of [`TOOLS`] is joined to the one before it, both segments.
 fn joined(i: usize) -> bool {
@@ -198,17 +225,17 @@ fn tool_left(i: usize, width: f32) -> f32 {
         .sum()
 }
 
-/// The width of [`TOOLS`], their buttons `width` wide, side by side.
+/// The width of [`TOOLS`] and the palette's button, `width` wide each, side by side.
 pub fn tools_width(width: f32) -> f32 {
     let last = TOOLS.len() - 1;
-    tool_left(last, width) + tool_width(last, width)
+    tool_left(last, width) + tool_width(last, width) + MENU_GAP + width
 }
 
-/// Draws [`TOOLS`] left to right from `left`, their buttons `size` large, `y` their top.
-/// The action of a clicked button.
+/// Draws [`TOOLS`] left to right from `left`, and the palette's button up to `right`, `size`
+/// large each, `y` their top. The action of a clicked button.
 pub fn tools(
     ui: &mut Ui,
-    left: f32,
+    (left, right): (f32, f32),
     y: f32,
     size: Vec2,
     state: &dyn MenuState,
@@ -243,13 +270,17 @@ pub fn tools(
             segments = None;
         }
     }
+    let palette = Rect::from_min_size(pos2(right - size.x, y), size);
+    if button(ui, palette, &PALETTE, state, platform).1 {
+        clicked = Some(PALETTE.action);
+    }
     clicked
 }
 
 /// The toolbar on Windows and Linux, where the title bar is the system's: a bar across the
 /// window's top, under the menu bar if it is shown, in the main area's color, a line under
 /// it, as tall as macOS's. With a `menu`, the menu button at its left end; then the other
-/// buttons. The action of a clicked button or menu item, and the menu button's rect.
+/// buttons, the palette's at its right end. The action of a clicked button or menu item, and the menu button's rect.
 pub fn panel(
     ui: &mut Ui,
     menu: Option<MenuButton>,
@@ -275,7 +306,7 @@ pub fn panel(
             if let (Some(menu), Some(menu_rect)) = (menu, menu_rect) {
                 clicked = menu_button(ui, menu_rect, menu, state, platform);
             }
-            let action = tools(ui, left, y, BUTTON, state, platform);
+            let action = tools(ui, (left, rect.right() - GAP), y, BUTTON, state, platform);
             (clicked.or(action), menu_rect)
         })
         .inner
@@ -362,7 +393,7 @@ fn zoom_button(ui: &mut Ui, rect: Rect, tool: &Tool, state: &dyn MenuState) -> O
 
 /// The button of `tool` in `rect`: filled while hovered or pressed; while it is on (its
 /// menu item checked: a toggle on, or a segment's mode in use), filled as pressed, its icon
-/// in the accent color; grayed out while its menu item is. A segment's fill is inset in the
+/// in the accent color, but for [`PALETTE`]; grayed out while its menu item is. A segment's fill is inset in the
 /// outline around the segments. Its response, and whether it was clicked. Pressing it never drags the
 /// window.
 fn button(
@@ -396,6 +427,7 @@ fn button(
         }
         info
     });
+    let on = on && tool.icon != Icon::Palette;
     let visuals = ui.visuals();
     let hovered = enabled && response.hovered();
     let fill = if on || (enabled && response.is_pointer_button_down_on()) {
@@ -455,6 +487,33 @@ pub fn draw_icon(painter: &Painter, icon: Icon, c: Pos2, stroke: Stroke) {
             corner(&mut outline, pos2(right - 2.0, bottom - 2.0), 2.0, 0.0);
             painter.add(egui::Shape::closed_line(outline, stroke));
             painter.hline(Rangef::new(left, right), front, stroke);
+        }
+        Icon::Undo | Icon::Redo => {
+            // A line 12 points long that turns back below, 8 lower, its arrowhead at the end
+            // above, to the left; redo is its mirror image.
+            let side = if icon == Icon::Undo { 1.0 } else { -1.0 };
+            let at = |x: f32, y: f32| pos2(c.x + side * x, pixel_center(pixels_per_point, c.y) + y);
+            let mut points = vec![at(-7.0, -2.5), at(3.0, -2.5)];
+            points.extend((1..12).map(|k| {
+                let angle = (-90.0 + 15.0 * k as f32).to_radians();
+                at(3.0 + 4.0 * angle.cos(), 1.5 + 4.0 * angle.sin())
+            }));
+            points.extend([at(3.0, 5.5), at(-2.0, 5.5)]);
+            painter.line(points, stroke);
+            painter.line(vec![at(-3.5, -6.0), at(-7.0, -2.5), at(-3.5, 1.0)], stroke);
+        }
+        Icon::Palette => {
+            // As `sidebar.right`: 17 points wide and 13 tall, the panel's edge 5.5 from the
+            // right.
+            let px = |x: f32| pixel_center(pixels_per_point, c.x + x);
+            let py = |y: f32| pixel_center(pixels_per_point, c.y + y);
+            let outline = Rect::from_min_max(pos2(px(-8.5), py(-6.5)), pos2(px(8.5), py(6.5)));
+            painter.rect_stroke(outline, CornerRadius::same(2), stroke, StrokeKind::Middle);
+            painter.vline(
+                px(3.0),
+                Rangef::new(outline.top(), outline.bottom()),
+                stroke,
+            );
         }
         Icon::Graphical => {
             // Two boxes 4.5 points square over each other, a bar 8 points wide between.

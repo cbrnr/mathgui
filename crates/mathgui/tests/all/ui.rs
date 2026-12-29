@@ -2380,6 +2380,42 @@ fn the_edit_menu_chooses_the_mode_of_the_formula_edited() {
 }
 
 #[test]
+fn the_toolbar_undoes_and_redoes() {
+    let mut harness = window();
+    assert!(disabled(&harness, "Undo") && disabled(&harness, "Redo"));
+    type_formulas(&mut harness, &["x := 1"]);
+    assert!(!disabled(&harness, "Undo") && disabled(&harness, "Redo"));
+    click_button(&mut harness, "Undo");
+    assert_eq!(regions(&harness), []);
+    click_button(&mut harness, "Redo");
+    assert_eq!(regions(&harness), [math(72.0, 72.0, "x := 1")]);
+    assert!(disabled(&harness, "Redo"));
+    // In the middle of a formula too.
+    type_text(&mut harness, "y");
+    click_button(&mut harness, "Undo");
+    assert_eq!(regions(&harness), [math(72.0, 72.0, "x := 1")]);
+}
+
+#[test]
+fn the_toolbar_shows_and_hides_the_palette() {
+    let mut harness = window();
+    // At the bar's right end, however wide the window is.
+    for width in [1100.0, 640.0] {
+        harness.set_size(vec2(width, 600.0));
+        harness.run_steps(3);
+        let button = harness.get_by_label("Palette").rect();
+        assert_eq!(button.right(), width - 10.0);
+        assert!(harness.get_by_label("Zoom In").rect().right() < button.left());
+        assert_eq!(toggled(&harness, "Palette"), Some(Toggled::False));
+        click_button(&mut harness, "Palette");
+        assert_eq!(toggled(&harness, "Palette"), Some(Toggled::True));
+        assert!(harness.query_by_label("Square Root").is_some());
+        click_button(&mut harness, "Palette");
+        assert!(harness.query_by_label("Square Root").is_none());
+    }
+}
+
+#[test]
 fn the_toolbars_open_button_opens_a_worksheet() {
     let dir = scratch("toolbar-open");
     let path = dir.join("sheet.mgw");

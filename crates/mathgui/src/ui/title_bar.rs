@@ -58,8 +58,9 @@ pub fn show(
             let size = vec2(BUTTON.x, BUTTON.y.min(bar.height - 2.0 * BUTTON_MARGIN));
             // On the window buttons' middle, which is the bar's.
             let y = rect.top() + bar.height / 2.0 - size.y / 2.0;
-            let left = rect.right() - GAP - toolbar::tools_width(size.x);
-            clicked = toolbar::tools(ui, left, y, size, state, platform);
+            let right = rect.right() - GAP;
+            let left = right - toolbar::tools_width(size.x);
+            clicked = toolbar::tools(ui, (left, right), y, size, state, platform);
             // Left-aligned after the window buttons, as macOS 26 puts titles, on the bar's
             // middle; not selectable, so a drag on it moves the window, as on the rest of
             // the bar.
