@@ -1496,6 +1496,41 @@ fn only_the_part_at_fault_is_marked() {
 }
 
 #[test]
+fn an_error_stays_shown_as_a_click_begins_editing() {
+    for mode in [FormulaMode::Graphical, FormulaMode::Text] {
+        let mut harness = window_in(mode);
+        type_formulas(&mut harness, &["x := 3 m + 4 s"]);
+        press(&mut harness, Key::Escape);
+        calculate(&mut harness);
+        let shown = |harness: &Harness<'_, App>| {
+            shapes(harness).into_iter().any(|shape| {
+                matches!(shape, egui::Shape::Text(text)
+                    if text.galley.text().contains("can't be added") && text.opacity_factor > 0.0)
+            })
+        };
+        let region = harness.state().sheet().region_rect(0).expect("drawn");
+        let at = region.center();
+        harness.hover_at(at);
+        harness.run_steps(10);
+        assert!(shown(&harness), "{mode:?}");
+        // In every frame from the press on.
+        for pressed in [true, false] {
+            harness.event(Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            });
+            for frame in 0..6 {
+                harness.step();
+                assert!(shown(&harness), "{mode:?}, pressed: {pressed}, {frame}");
+            }
+        }
+        assert!(harness.state().sheet().editing().is_some(), "{mode:?}");
+    }
+}
+
+#[test]
 fn an_error_pointed_at_shows_in_a_tooltip_that_stays_in_place() {
     let mut harness = window();
     type_formulas(&mut harness, &["x := 3 m + 4 s"]);

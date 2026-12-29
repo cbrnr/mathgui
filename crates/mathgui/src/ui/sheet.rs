@@ -239,9 +239,11 @@ pub struct Sheet {
     /// Where the worksheet is on screen: a press outside it (on the toolbar, the palette,
     /// the menus) leaves the keyboard with the text field that has it.
     area: Rect,
-    /// What is wrong with the formula edited, and the response its tooltip belongs to, to be
-    /// shown once all regions are drawn.
-    message: Option<(egui::Response, String)>,
+    /// What is wrong with the formula edited and the one pointed at (their ids), and the
+    /// responses the messages belong to, to be shown once all regions are drawn.
+    messages: Vec<(u64, egui::Response, String)>,
+    /// The formulas whose messages were shown in the last frame.
+    explained: Vec<u64>,
     /// Whether a menu was open when the worksheet was last shown.
     popup: bool,
     /// How far the worksheet was scrolled when last shown.
@@ -308,7 +310,8 @@ impl Sheet {
             clicked: None,
             ended: Vec::new(),
             area: Rect::NOTHING,
-            message: None,
+            messages: Vec::new(),
+            explained: Vec::new(),
             popup: false,
             scrolled: Vec2::ZERO,
             to_top: false,
@@ -1175,12 +1178,13 @@ impl Sheet {
             self.mark_off_page(ui, &colors);
             self.draw_dragged(ui.painter(), &colors);
             // Over the regions, wherever they are.
-            if let Some((edited, message)) = self.message.take()
-                && keys
-                && !egui::Popup::is_any_open(ui.ctx())
-                && ui.is_rect_visible(edited.rect)
-            {
-                edited_error(&edited, &message);
+            let covered = !keys || egui::Popup::is_any_open(ui.ctx());
+            self.explained.clear();
+            for (id, response, message) in std::mem::take(&mut self.messages) {
+                if !covered && ui.is_rect_visible(response.rect) {
+                    show_error(id, &response, &message);
+                    self.explained.push(id);
+                }
             }
             self.plot_panel(ui, keys, &colors);
             // The pages, and their count in headers and footers, go by where the regions were.
@@ -1555,7 +1559,7 @@ impl Sheet {
             }
         }
         if let Shown::Error(message) = shown {
-            error_tooltip(&body.union(handle.clone()), outer, message);
+            self.explain(id, body.union(handle.clone()), outer, message);
         }
         self.right_click(id, &[&handle, &body]);
         let shift = ctx.input(|i| i.modifiers.shift);
@@ -1589,6 +1593,18 @@ impl Sheet {
             self.select_clicked(id, shift);
         }
         self.drag(&handle, id);
+    }
+
+    /// Has what is wrong with formula `id`, around `outer`, shown while `response` is pointed
+    /// at. Once it is shown, it stays as the button is pressed, where egui hides a tooltip: the
+    /// click begins editing, which shows it too.
+    fn explain(&mut self, id: u64, response: egui::Response, outer: Rect, message: &str) {
+        let stays =
+            self.explained.contains(&id) && response.contains_pointer() && !response.dragged();
+        if stays || egui::Tooltip::should_show_tooltip(&response, false) {
+            self.messages
+                .push((id, response.with_new_rect(outer), message.to_owned()));
+        }
     }
 
     /// Whether the pointer is pressed or released outside the worksheet, or on a menu, also
@@ -1741,9 +1757,10 @@ impl Sheet {
             Shown::Error(message) => {
                 let response = response.union(handle.clone());
                 if focused {
-                    self.message = Some((response.with_new_rect(outer), message.clone()));
+                    self.messages
+                        .push((id, response.with_new_rect(outer), message.clone()));
                 } else {
-                    error_tooltip(&response, outer, message);
+                    self.explain(id, response, outer, message);
                 }
             }
             Shown::Value(_) | Shown::Nothing => {}
@@ -2013,7 +2030,7 @@ impl Sheet {
         }
         if let Shown::Error(message) = &shown {
             let response = body.union(handle.clone()).with_new_rect(outer);
-            self.message = Some((response, message.clone()));
+            self.messages.push((id, response, message.clone()));
         }
         self.drawn.push(self.drawn_at(index, rect, rect));
         if handle.clicked() {
@@ -2879,18 +2896,19 @@ fn paint_fault(painter: &egui::Painter, start: Pos2, end: f32, zoom: f32, color:
     painter.add(egui::Shape::line(points, stroke));
 }
 
-/// The tooltip that says what is wrong with the region around `outer`, while `response` is
+/// The tooltip that says what is wrong with the plot around `outer`, while `response` is
 /// pointed at: below the region, or above it where the window has no room below.
 fn error_tooltip(response: &egui::Response, outer: Rect, message: &str) {
     egui::Tooltip::for_enabled(&response.clone().with_new_rect(outer)).show(|ui| ui.label(message));
 }
 
-/// Shows what is wrong with the formula edited, `response`, as [`error_tooltip`] does, but all
-/// the time: the same popup, which keeps no other tooltip from showing.
-fn edited_error(response: &egui::Response, message: &str) {
+/// Shows what is wrong with formula `id` as [`error_tooltip`] does, but as long as this is
+/// called; it keeps no other tooltip from showing.
+fn show_error(id: u64, response: &egui::Response, message: &str) {
     egui::Tooltip::for_widget(response)
         .popup
-        .id(egui::Tooltip::tooltip_id(response.id, 0))
+        // The same while the formula is pointed at and edited, so that it stays as it is.
+        .id(Id::unique(("mathgui error", id)))
         .interactable(false)
         .show(|ui| {
             ui.style_mut().interaction.selectable_labels = false;
