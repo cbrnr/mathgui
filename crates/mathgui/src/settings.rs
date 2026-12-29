@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use eframe::Storage;
 use eframe::egui;
-use mathgui_core::look::{Look, ResultFormat, WorksheetFormat};
+use mathgui_core::look::{DecimalMark, Look, ResultFormat, WorksheetFormat};
 use mathgui_core::pages::{Margins, PageSize};
 use mathgui_core::typeset::ImaginaryUnit;
 
@@ -17,6 +17,7 @@ const PALETTE_KEY: &str = "mathgui.palette";
 const FOLDED_KEY: &str = "mathgui.palette_folded";
 const GRID_KEY: &str = "mathgui.grid";
 const IMAGINARY_KEY: &str = "mathgui.imaginary_unit";
+const DECIMAL_KEY: &str = "mathgui.decimal_mark";
 const PAGE_SIZE_KEY: &str = "mathgui.page_size";
 const MARGINS_KEY: &str = "mathgui.margins";
 const RESULTS_KEY: &str = "mathgui.results";
@@ -194,6 +195,9 @@ impl Settings {
                                 .find(|u| v.trim() == u.letter().to_string())
                         })
                         .unwrap_or(defaults.format.look.imaginary),
+                    decimal: get(DECIMAL_KEY)
+                        .and_then(|v| DecimalMark::from_name(v.trim()))
+                        .unwrap_or(defaults.format.look.decimal),
                     muted_units: get(MUTED_UNITS_KEY)
                         .and_then(|v| v.trim().parse().ok())
                         .unwrap_or(defaults.format.look.muted_units),
@@ -220,6 +224,7 @@ impl Settings {
         storage.set_string(MARGINS_KEY, margins.name().to_owned());
         storage.set_string(RESULTS_KEY, look.results.to_string());
         storage.set_string(IMAGINARY_KEY, look.imaginary.letter().to_string());
+        storage.set_string(DECIMAL_KEY, look.decimal.name().to_owned());
         storage.set_string(MUTED_UNITS_KEY, look.muted_units.to_string());
     }
 }

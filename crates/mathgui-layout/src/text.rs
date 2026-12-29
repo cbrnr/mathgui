@@ -6,11 +6,12 @@
 
 use std::ops::Range;
 
+use mathgui_core::look::Notation;
 use mathgui_core::markdown::{Block, Inline, Marker};
-use mathgui_core::typeset::{self, ImaginaryUnit};
+use mathgui_core::typeset;
 
 use crate::font::{Face, Fonts};
-use crate::layout::{Formula, Item, Rect, layout};
+use crate::layout::{Formula, Item, Rect, layout_as};
 
 /// A link in laid out text: where it is, where it leads, and its items (its glyphs and its
 /// underline), to draw them in a link's color.
@@ -49,10 +50,10 @@ const LEADING: f32 = 0.25;
 /// The size of code, as a fraction of the text's: monospaced letters are wider.
 const CODE: f32 = 0.9;
 
-/// Lays out `blocks` with `fonts`, text `size` points large, the imaginary unit in inline
-/// math shown as `imaginary`.
-pub fn layout_text(fonts: &Fonts, blocks: &[Block], size: f32, imaginary: ImaginaryUnit) -> Text {
-    let new_line = |size: f32, bold: bool| Line::new(fonts, size, bold, imaginary);
+/// Lays out `blocks` with `fonts`, text `size` points large, inline math
+/// in `notation`.
+pub fn layout_text(fonts: &Fonts, blocks: &[Block], size: f32, notation: Notation) -> Text {
+    let new_line = |size: f32, bold: bool| Line::new(fonts, size, bold, notation);
     let mut text = Text::default();
     let mut first = None;
     let mut y = 0.0;
@@ -110,7 +111,7 @@ pub fn layout_text(fonts: &Fonts, blocks: &[Block], size: f32, imaginary: Imagin
 /// A line being laid out, its baseline at 0.
 struct Line<'f> {
     fonts: &'f Fonts,
-    imaginary: ImaginaryUnit,
+    notation: Notation,
     size: f32,
     /// Whether all of it is bold: a heading.
     bold: bool,
@@ -121,11 +122,11 @@ struct Line<'f> {
 
 impl<'f> Line<'f> {
     /// An empty line of text `size` large, as tall as its font's lines.
-    fn new(fonts: &'f Fonts, size: f32, bold: bool, imaginary: ImaginaryUnit) -> Line<'f> {
+    fn new(fonts: &'f Fonts, size: f32, bold: bool, notation: Notation) -> Line<'f> {
         let face = fonts.text(Face::text(bold, false));
         Line {
             fonts,
-            imaginary,
+            notation,
             size,
             bold,
             x: 0.0,
@@ -149,10 +150,11 @@ impl<'f> Line<'f> {
                 }
                 Inline::Code(code) => self.run(code, Face::Mono, CODE * size, 0.0),
                 Inline::Math(math) => {
-                    let formula = layout(
+                    let formula = layout_as(
                         &self.fonts.math,
-                        &typeset::formula(math, self.imaginary),
+                        &typeset::formula(math, self.notation.imaginary),
                         size,
+                        self.notation.decimal,
                     );
                     self.formula.ascent = self.formula.ascent.max(formula.ascent);
                     self.formula.descent = self.formula.descent.max(formula.descent);

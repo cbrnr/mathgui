@@ -8,6 +8,8 @@ pub mod plot;
 pub mod text;
 
 pub use font::{Face, Fonts, MathFont, STIX_TWO_MATH};
-pub use layout::{CaretStop, Formula, Item, Rect, RowBox, layout, layout_unit, layout_with_insets};
+pub use layout::{
+    CaretStop, Formula, Item, Rect, RowBox, layout, layout_as, layout_unit, layout_with_insets,
+};
 pub use plot::{Graphic, Ink, layout_plot};
 pub use text::{Link, Text, layout_text};

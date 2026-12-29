@@ -1,13 +1,18 @@
 //! Text regions laid out: lines, headings, emphasis, lists, inline math and links.
 
+use mathgui_core::look::Notation;
 use mathgui_core::markdown::parse;
-use mathgui_core::typeset::ImaginaryUnit;
 use mathgui_layout::{Face, Fonts, Item, Text, layout_text};
 
 const SIZE: f32 = 15.0;
 
 fn text(markdown: &str) -> Text {
-    layout_text(&Fonts::embedded(), &parse(markdown), SIZE, ImaginaryUnit::I)
+    layout_text(
+        &Fonts::embedded(),
+        &parse(markdown),
+        SIZE,
+        Notation::default(),
+    )
 }
 
 /// Each glyph: its character, x, baseline, size and face.

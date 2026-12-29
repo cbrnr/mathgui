@@ -119,7 +119,7 @@ impl Sheet {
             &self.fonts,
             &blocks,
             SIZE,
-            self.look().imaginary,
+            self.look().notation(),
         ));
         let worksheet = &self.state.worksheet;
         let (_, _, y) = line(worksheet, slot.edge);

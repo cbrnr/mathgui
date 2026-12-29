@@ -7,18 +7,18 @@ use egui_kittest::kittest::Queryable;
 use mathgui::action::Action;
 use mathgui::app::App;
 use mathgui::pdf::{Piece, write};
+use mathgui::settings::FormulaMode;
 use mathgui::ui::sheet::Shown;
 use mathgui_core::headers::{Edge, Side, Slot};
-use mathgui_core::look::{Powers, Rounding};
+use mathgui_core::look::{Notation, Powers, Rounding};
 use mathgui_core::pages::{Margins, PageSize};
-use mathgui_core::typeset::ImaginaryUnit;
 use mathgui_core::worksheet::{Content, Format, Picture, Region, Worksheet};
 use mathgui_layout::{Fonts, layout_text};
 
 use crate::arrange::{edge, places, selected, window_with};
 use crate::ui::{
     Dialogs, SVG, calculate, click, click_page, command, drag, jpeg, math, png, press,
-    press_command, regions, scratch, shapes, tour, type_text, window,
+    press_command, regions, scratch, shapes, tour, type_text, window, window_in,
 };
 
 /// How far below a page the next one's lines begin.
@@ -506,7 +506,7 @@ fn characters_the_texts_font_lacks_are_exported_in_others() {
     let fonts = Fonts::embedded();
     let export = |text: &str| {
         let blocks = mathgui_core::markdown::parse(text);
-        let laid = layout_text(&fonts, &blocks, 15.0, ImaginaryUnit::I);
+        let laid = layout_text(&fonts, &blocks, 15.0, Notation::default());
         let colors = vec![Color32::BLACK; laid.items.len()];
         let page = vec![Piece::Items(pos2(72.0, 72.0), &laid.items, colors)];
         write("x", PageSize::A4, &[page]).expect("a file")
@@ -741,7 +741,8 @@ fn a_hint_is_nearer_to_its_setting_than_to_the_next() {
     harness.run_steps(6);
     for (setting, hint, next) in [
         ("System", "System uses", "Graphical"),
-        ("Automatic", "3910", "SI Prefixes"),
+        ("Automatic", "3910", "Point"),
+        ("Point", "you always type a point", "SI Prefixes"),
         ("SI Prefixes", "With prefixes", "Imaginary Unit"),
     ] {
         let hint = harness.get_by_label_contains(hint).rect();
@@ -751,5 +752,92 @@ fn a_hint_is_nearer_to_its_setting_than_to_the_next() {
             above >= 0.0 && below > 2.0 * above,
             "{setting}: {above}, {below}"
         );
+    }
+}
+
+/// The characters drawn in region `index`, from the left.
+fn drawn_in(harness: &Harness<'_, App>, index: usize) -> String {
+    let region = harness.state().sheet().region_rect(index).expect("drawn");
+    let texts = shapes(harness).into_iter().filter_map(|shape| match shape {
+        Shape::Text(text) if region.contains(text.visual_bounding_rect().center()) => {
+            Some((text.pos.x, text.galley.text()))
+        }
+        _ => None,
+    });
+    let mut texts: Vec<_> = texts.collect();
+    texts.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let drawn: String = texts.into_iter().map(|(_, text)| text).collect();
+    drawn.replace(' ', "")
+}
+
+#[test]
+fn a_decimal_comma_is_shown_but_a_point_is_typed() {
+    for mode in [FormulaMode::Graphical, FormulaMode::Text] {
+        let mut harness = window_in(mode);
+        click_page(&mut harness, pos2(72.0, 72.0));
+        type_text(&mut harness, "max(1.5, 0.25) =");
+        press(&mut harness, Key::Escape);
+        calculate(&mut harness);
+        assert_eq!(drawn_in(&harness, 0), "max(1.5,0.25)=1.5");
+        perform(&mut harness, Action::WorksheetFormat);
+        let comma = harness.get_by_label("Comma").rect().center();
+        click(&mut harness, comma);
+        // The examples in the window have it too.
+        harness.get_by_label_contains("12,5 kN");
+        perform(&mut harness, Action::Close);
+        calculate(&mut harness);
+        assert_eq!(drawn_in(&harness, 0), "max(1,5;0,25)=1,5");
+        // The formula's text and the file have a point.
+        let file = harness.state().sheet().worksheet().write();
+        assert!(file.contains("@decimal comma") && file.contains("max(1.5, 0.25)"));
+        // So does the formula while it is edited.
+        let region = harness.state().sheet().region_rect(0).expect("drawn");
+        click(&mut harness, region.center());
+        harness.run_steps(3);
+        assert_eq!(drawn_in(&harness, 0), "max(1.5,0.25)=");
+        press(&mut harness, Key::Escape);
+        harness.run_steps(3);
+        assert_eq!(drawn_in(&harness, 0), "max(1,5;0,25)=1,5");
+    }
+}
+
+#[test]
+fn a_decimal_comma_is_at_a_plots_axes_and_in_a_texts_math() {
+    let mut harness = window();
+    harness.ctx.set_theme(egui::Theme::Light);
+    perform(&mut harness, Action::WorksheetFormat);
+    let comma = harness.get_by_label("Comma").rect().center();
+    click(&mut harness, comma);
+    perform(&mut harness, Action::Close);
+    click_page(&mut harness, pos2(72.0, 72.0));
+    type_text(&mut harness, "\"Costs 2.50, or $x = 1.5$.");
+    press(&mut harness, Key::Escape);
+    click_page(&mut harness, pos2(72.0, 120.0));
+    perform(&mut harness, Action::InsertPlot);
+    type_text(&mut harness, "x^2 for x in 0..1");
+    press(&mut harness, Key::Escape);
+    calculate(&mut harness);
+    // A text's own words stay as they were typed.
+    let text = drawn_in(&harness, 0);
+    assert!(text.contains("2.50,") && text.contains("1,5."), "{text}");
+    let plot = drawn_in(&harness, 1);
+    assert!(plot.contains(',') && !plot.contains('.'), "{plot}");
+    if let Some(dir) = std::env::var_os("MATHGUI_SCREENSHOTS") {
+        for formula in [
+            "f(a, b) := a^1.5 + [1.5, 2.25; 3, 4.125]*b",
+            "x := f(2.5, 0.75) =",
+            "y := 1,5",
+            "Z := (3.5 - 4.25i) Ω = ∠",
+            "I := [1.5, 2.5; 3, 4] mA =",
+        ] {
+            let y = 480.0 + 72.0 * (regions(&harness).len() - 2) as f32;
+            click_page(&mut harness, pos2(72.0, y));
+            type_text(&mut harness, formula);
+            press(&mut harness, Key::Escape);
+        }
+        calculate(&mut harness);
+        let picture = harness.render().expect("a picture");
+        let path = std::path::PathBuf::from(dir).join("decimal-comma.png");
+        picture.save(path).expect("written");
     }
 }

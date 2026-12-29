@@ -1,5 +1,5 @@
 //! How a worksheet looks: how its results are rounded and written, the letter of the
-//! imaginary unit, and whether units are set apart. It is the document's, kept in its file, so
+//! imaginary unit, the decimal mark, and whether units are set apart. It is the document's, kept in its file, so
 //! that it looks the same wherever it is opened.
 
 use std::fmt;
@@ -20,6 +20,7 @@ pub struct Look {
     pub results: ResultFormat,
     /// The letter formulas and results show the imaginary unit as.
     pub imaginary: ImaginaryUnit,
+    pub decimal: DecimalMark,
     /// Whether units are drawn in a muted color, apart from names.
     pub muted_units: bool,
 }
@@ -30,7 +31,66 @@ impl Default for Look {
         Look {
             results: ResultFormat::default(),
             imaginary: ImaginaryUnit::I,
+            decimal: DecimalMark::Point,
             muted_units: true,
+        }
+    }
+}
+
+impl Look {
+    /// How formulas are written that aren't being edited.
+    pub fn notation(&self) -> Notation {
+        Notation {
+            imaginary: self.imaginary,
+            decimal: self.decimal,
+        }
+    }
+}
+
+/// What formulas and results are drawn with, of what can be written in more than one way.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Notation {
+    pub imaginary: ImaginaryUnit,
+    pub decimal: DecimalMark,
+}
+
+/// What numbers are drawn with before their decimal places. It is only drawn: a formula's text
+/// and its tree always have a point, and it shows as one while it is edited.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum DecimalMark {
+    #[default]
+    Point,
+    /// With it, semicolons are drawn between arguments, `f(1,5; 2)`.
+    Comma,
+}
+
+impl DecimalMark {
+    pub const ALL: [DecimalMark; 2] = [DecimalMark::Point, DecimalMark::Comma];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            DecimalMark::Point => "Point",
+            DecimalMark::Comma => "Comma",
+        }
+    }
+
+    /// How files and settings name it.
+    pub fn name(self) -> &'static str {
+        match self {
+            DecimalMark::Point => "point",
+            DecimalMark::Comma => "comma",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<DecimalMark> {
+        DecimalMark::ALL.into_iter().find(|m| m.name() == name)
+    }
+
+    /// `number`, written with a point, with this mark.
+    pub fn write(self, number: &str) -> String {
+        match self {
+            DecimalMark::Point => number.to_owned(),
+            DecimalMark::Comma => number.replace('.', ","),
         }
     }
 }

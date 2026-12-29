@@ -17,7 +17,7 @@ use mathgui::settings::{FormulaMode, Settings};
 use mathgui::ui::Overlay;
 use mathgui::ui::palette::Group;
 use mathgui::ui::sheet::Shown;
-use mathgui_core::look::{Look, Powers, ResultFormat, Rounding, WorksheetFormat};
+use mathgui_core::look::{DecimalMark, Look, Powers, ResultFormat, Rounding, WorksheetFormat};
 use mathgui_core::pages::{Margins, PageSize};
 use mathgui_core::rows::{Caret, Step};
 use mathgui_core::worksheet::{Content, Format, Picture, Region, Worksheet};
@@ -2571,6 +2571,7 @@ fn settings_are_kept_between_runs() {
                     prefixes: false,
                 },
                 imaginary: mathgui_core::typeset::ImaginaryUnit::J,
+                decimal: DecimalMark::Comma,
                 muted_units: false,
             },
         },

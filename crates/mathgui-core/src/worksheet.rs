@@ -36,7 +36,7 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use crate::ast::Statement;
 use crate::evaluator::Evaluator;
 use crate::headers::{Edge, Side, Slot};
-use crate::look::{Look, Powers, ResultFormat, Rounding, WorksheetFormat};
+use crate::look::{DecimalMark, Look, Powers, ResultFormat, Rounding, WorksheetFormat};
 use crate::pages::{LAST_PAGE, Margins, PageSize};
 use crate::parse::column;
 use crate::plot::{Extent, Plot, Scale, Traced};
@@ -300,6 +300,10 @@ impl Worksheet {
                     .find(|u| value == u.letter().to_string())
                     .ok_or_else(|| format!("{value} is not the imaginary unit (i or j)"))?;
             }
+            Some("@decimal") => {
+                self.look.decimal = DecimalMark::from_name(value)
+                    .ok_or_else(|| format!("{value} is not a decimal mark (point or comma)"))?;
+            }
             Some("@units") => {
                 self.look.muted_units = match value {
                     "muted" => true,
@@ -347,6 +351,9 @@ impl Worksheet {
         }
         if self.look.imaginary != ImaginaryUnit::default() {
             let _ = writeln!(text, "@imaginary {}", self.look.imaginary.letter());
+        }
+        if self.look.decimal != DecimalMark::default() {
+            let _ = writeln!(text, "@decimal {}", self.look.decimal.name());
         }
         if !self.look.muted_units {
             text.push_str("@units plain\n");

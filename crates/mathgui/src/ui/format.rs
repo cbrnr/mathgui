@@ -3,7 +3,7 @@
 
 use eframe::egui::{self, Ui};
 
-use mathgui_core::look::{Powers, ResultFormat, Rounding, WorksheetFormat};
+use mathgui_core::look::{DecimalMark, Powers, ResultFormat, Rounding, WorksheetFormat};
 use mathgui_core::pages::{Margins, PageSize};
 use mathgui_core::typeset::ImaginaryUnit;
 
@@ -74,7 +74,14 @@ pub(super) fn rows(ui: &mut Ui, format: &mut WorksheetFormat) {
             next_setting(ui);
             ui.label("Powers of Ten");
             radios(ui, &mut results.powers, &Powers::ALL, |p| p.label().into());
-            hint(ui, &examples(results.powers));
+            hint(ui, &examples(results.powers, look.decimal));
+
+            next_setting(ui);
+            ui.label("Decimal Mark");
+            radios(ui, &mut look.decimal, &DecimalMark::ALL, |m| {
+                m.label().into()
+            });
+            hint(ui, "In formulas, you always type a point.");
 
             next_setting(ui);
             ui.label("Units");
@@ -89,9 +96,14 @@ pub(super) fn rows(ui: &mut Ui, format: &mut WorksheetFormat) {
             ui.end_row();
             hint(
                 ui,
-                match results.powers {
-                    Powers::Scientific => "Scientific powers of ten take the place of prefixes.",
-                    _ => "With prefixes, 12500 N is shown as 12.5 kN.",
+                &match results.powers {
+                    Powers::Scientific => {
+                        "Scientific powers of ten take the place of prefixes.".to_owned()
+                    }
+                    _ => format!(
+                        "With prefixes, 12500 N is shown as {} kN.",
+                        look.decimal.write("12.5")
+                    ),
                 },
             );
 
@@ -104,14 +116,14 @@ pub(super) fn rows(ui: &mut Ui, format: &mut WorksheetFormat) {
         });
 }
 
-/// A few numbers with powers of ten as `powers` says.
-fn examples(powers: Powers) -> String {
+/// A few numbers with powers of ten as `powers` says, written with `decimal`.
+fn examples(powers: Powers, decimal: DecimalMark) -> String {
     let format = ResultFormat {
         powers,
         ..ResultFormat::default()
     };
     [3910.0, 0.0235, 25e9]
-        .map(|number| superscript(&format.real(number)))
+        .map(|number| superscript(&decimal.write(&format.real(number))))
         .join("\u{2003}")
 }
 

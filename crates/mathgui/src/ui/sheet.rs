@@ -49,7 +49,7 @@ use eframe::egui::{
 };
 use mathgui_core::editor::Editor;
 use mathgui_core::history::History;
-use mathgui_core::look::{Look, Powers, ResultFormat, Rounding};
+use mathgui_core::look::{DecimalMark, Look, Notation, Powers, ResultFormat, Rounding};
 use mathgui_core::mcdx::Measured;
 use mathgui_core::pages::MARGIN_Y;
 use mathgui_core::parse::{parse, parse_graph};
@@ -62,8 +62,8 @@ use mathgui_core::typeset::ImaginaryUnit;
 use mathgui_core::worksheet::{Content, Outcome, Picture, Region, Worksheet};
 use mathgui_core::{markdown, marks, typeset};
 use mathgui_layout::{
-    Fonts, Formula, Graphic, Ink, Item, Text, layout, layout_plot, layout_text, layout_unit,
-    layout_with_insets,
+    Fonts, Formula, Graphic, Ink, Item, Text, layout, layout_as, layout_plot, layout_text,
+    layout_unit, layout_with_insets,
 };
 
 use crate::calc::Calculator;
@@ -435,7 +435,7 @@ impl Sheet {
     /// The insertion point's caret at `point`, on the page in points at 100 %: a line of
     /// text's height, `point` the left end of its baseline.
     pub fn caret_rect(&self, point: Pos2) -> Rect {
-        let line = Typeset::text(&self.fonts, "x", self.look().imaginary);
+        let line = Typeset::text(&self.fonts, "x", self.look().notation());
         let top = point.y - line.baseline();
         Rect::from_min_size(pos2(point.x, top), vec2(0.0, line.size().y))
     }
@@ -485,7 +485,7 @@ impl Sheet {
     /// Draws how to begin after the insertion point, whose baseline's left end is at `at` on
     /// the screen: on no other worksheet than an empty one, and never in a PDF.
     fn draw_hint(&self, painter: &egui::Painter, at: Pos2, colors: &Colors) {
-        let hint = Typeset::text(&self.fonts, HINT, self.look().imaginary);
+        let hint = Typeset::text(&self.fonts, HINT, self.look().notation());
         let mut inks = self.inks(&Shown::Nothing, colors);
         inks.ink = colors.unit;
         let left_top = at + vec2(0.4 * FONT_SIZE, -hint.baseline()) * self.zoom;
@@ -1577,6 +1577,14 @@ impl Sheet {
         }
     }
 
+    /// How a formula being edited is drawn: as it is typed, numbers with a point.
+    fn typed_notation(&self) -> Notation {
+        Notation {
+            decimal: DecimalMark::Point,
+            ..self.look().notation()
+        }
+    }
+
     /// Region `index` laid out to be shown with what it shows after it.
     fn typeset(&self, index: usize, shown: &Shown) -> Typeset {
         let id = self.state.ids[index];
@@ -1585,14 +1593,14 @@ impl Sheet {
                 &self.fonts,
                 &self.rows_for(id, text),
                 shown,
-                self.look().imaginary,
+                self.look().notation(),
             ),
-            Content::Text(text) => Typeset::text(&self.fonts, text, self.look().imaginary),
-            Content::Picture(_) => Typeset::text(&self.fonts, "", self.look().imaginary),
+            Content::Text(text) => Typeset::text(&self.fonts, text, self.look().notation()),
+            Content::Picture(_) => Typeset::text(&self.fonts, "", self.look().notation()),
             Content::Plot(plot) => {
                 let size = vec2(plot.width, plot.height);
                 let graphic = self.traced(index).map_or_else(Graphic::default, |traced| {
-                    layout_plot(&self.fonts, plot, traced, self.look().imaginary)
+                    layout_plot(&self.fonts, plot, traced, self.look().notation())
                 });
                 Typeset::Plot(Box::new(graphic), size)
             }
@@ -2131,7 +2139,7 @@ impl Sheet {
             &self.fonts,
             editor.root(),
             &Shown::Nothing,
-            self.look().imaginary,
+            self.typed_notation(),
         );
         let at = self.on_screen(pos2(region.x, region.y)) - vec2(0.0, laid.baseline() * zoom);
         let size = laid.size();
@@ -2554,12 +2562,12 @@ impl Typeset {
     /// A formula's tree laid out with `fonts`, with its result if `shown` has one: after
     /// it, or, where the formula asks for a unit after its `=`, its number set between the
     /// two (`v = 50 km/h`, the unit the formula's own); where it asks for the polar form, the
-    /// result's magnitude and angle around the formula's `∠`. The imaginary unit is shown as
-    /// `imaginary`.
-    fn math(fonts: &Fonts, rows: &Row, shown: &Shown, imaginary: ImaginaryUnit) -> Typeset {
+    /// result's magnitude and angle around the formula's `∠`. All is drawn in
+    /// `notation`.
+    fn math(fonts: &Fonts, rows: &Row, shown: &Shown, notation: Notation) -> Typeset {
         let Shown::Value(value) = shown else {
             return Typeset::Math {
-                formula: layout(&fonts.math, rows, FONT_SIZE),
+                formula: layout_as(&fonts.math, rows, FONT_SIZE, notation.decimal),
                 result: None,
             };
         };
@@ -2568,13 +2576,23 @@ impl Typeset {
             .ok()
             .and_then(|s| s.form().cloned())
             .unwrap_or_default();
-        let polar = typeset::polar_result(value, imaginary).filter(|_| form.polar);
+        let polar = typeset::polar_result(value, notation.imaginary).filter(|_| form.polar);
         match (equals, polar) {
             (Some(equals), Some((magnitude, angle, unit))) => {
-                let insets = [(equals, magnitude), (equals + 1, angle)]
-                    .map(|(after, row)| (after, layout(&fonts.math, &row, FONT_SIZE)));
+                let insets = [(equals, magnitude), (equals + 1, angle)].map(|(after, row)| {
+                    (
+                        after,
+                        layout_as(&fonts.math, &row, FONT_SIZE, notation.decimal),
+                    )
+                });
                 Typeset::Math {
-                    formula: layout_with_insets(&fonts.math, rows, FONT_SIZE, &insets),
+                    formula: layout_with_insets(
+                        &fonts.math,
+                        rows,
+                        FONT_SIZE,
+                        notation.decimal,
+                        &insets,
+                    ),
                     // The value's own unit, where the formula names none.
                     result: unit
                         .filter(|_| form.unit.is_none())
@@ -2582,34 +2600,42 @@ impl Typeset {
                 }
             }
             (Some(equals), None) if form.unit.is_some() => {
-                let number = layout(
+                let number = layout_as(
                     &fonts.math,
-                    &typeset::result_value(value, imaginary),
+                    &typeset::result_value(value, notation.imaginary),
                     FONT_SIZE,
+                    notation.decimal,
                 );
                 // A matrix in polar form goes after the `∠`, before the unit.
                 let after = equals + usize::from(form.polar);
                 Typeset::Math {
-                    formula: layout_with_insets(&fonts.math, rows, FONT_SIZE, &[(after, number)]),
+                    formula: layout_with_insets(
+                        &fonts.math,
+                        rows,
+                        FONT_SIZE,
+                        notation.decimal,
+                        &[(after, number)],
+                    ),
                     result: None,
                 }
             }
             _ => Typeset::Math {
-                formula: layout(&fonts.math, rows, FONT_SIZE),
-                result: Some(Box::new(layout(
+                formula: layout_as(&fonts.math, rows, FONT_SIZE, notation.decimal),
+                result: Some(Box::new(layout_as(
                     &fonts.math,
-                    &typeset::result(value, imaginary),
+                    &typeset::result(value, notation.imaginary),
                     FONT_SIZE,
+                    notation.decimal,
                 ))),
             },
         }
     }
 
-    /// A text region's Markdown laid out with `fonts`, the imaginary unit in its math as
-    /// `imaginary`.
-    fn text(fonts: &Fonts, text: &str, imaginary: ImaginaryUnit) -> Typeset {
+    /// A text region's Markdown laid out with `fonts`, its math in
+    /// `notation`.
+    fn text(fonts: &Fonts, text: &str, notation: Notation) -> Typeset {
         let blocks = markdown::parse(text);
-        Typeset::Text(layout_text(fonts, &blocks, FONT_SIZE, imaginary))
+        Typeset::Text(layout_text(fonts, &blocks, FONT_SIZE, notation))
     }
 
     /// The height of a formula and its result above their baseline.

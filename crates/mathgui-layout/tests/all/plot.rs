@@ -1,7 +1,7 @@
 //! Plots laid out: what stays in the frame, equal scales, arrows, styles and the legend.
 
+use mathgui_core::look::Notation;
 use mathgui_core::plot::Line;
-use mathgui_core::typeset::ImaginaryUnit;
 use mathgui_core::worksheet::{Content, Worksheet};
 use mathgui_layout::{Fonts, Graphic, Ink, Item, layout_plot};
 use proptest::prelude::*;
@@ -18,7 +18,7 @@ fn sized(lines: &str, width: f32, height: f32) -> Graphic {
         panic!("no plot");
     };
     let traced = &worksheet.evaluate().plots[0].1;
-    layout_plot(&Fonts::embedded(), plot, traced, ImaginaryUnit::I)
+    layout_plot(&Fonts::embedded(), plot, traced, Notation::default())
 }
 
 /// The corners and ends of the items in `ink`, item by item.

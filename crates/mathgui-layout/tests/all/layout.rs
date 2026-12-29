@@ -1,9 +1,10 @@
 //! Formulas laid out: where their parts go, and where the caret can be.
 
 use mathgui_core::ast::Big;
+use mathgui_core::look::DecimalMark;
 use mathgui_core::rows::{Caret, CaseRows, Node, Row, Step};
 use mathgui_core::typeset::{self, ImaginaryUnit};
-use mathgui_layout::{Item, MathFont, layout, layout_with_insets};
+use mathgui_layout::{Item, MathFont, layout, layout_as, layout_with_insets};
 use proptest::prelude::*;
 
 const SIZE: f32 = 20.0;
@@ -238,7 +239,13 @@ fn an_inset_goes_between_a_node_and_what_follows() {
     ]);
     let plain = layout(&font, &row, SIZE);
     let number = layout(&font, &Row::chars("50"), SIZE);
-    let inset = layout_with_insets(&font, &row, SIZE, &[(1, number.clone())]);
+    let inset = layout_with_insets(
+        &font,
+        &row,
+        SIZE,
+        DecimalMark::Point,
+        &[(1, number.clone())],
+    );
     let shift = number.width + 3.0 / 18.0 * SIZE;
     assert!((inset.width - plain.width - shift).abs() < 0.01);
     // The inset's glyphs after the `=`, before the unit.
@@ -443,7 +450,13 @@ fn a_result_in_polar_form_goes_around_the_angle_sign() {
     let font = MathFont::stix();
     let insets =
         [(1, "5"), (2, "30°")].map(|(at, text)| (at, layout(&font, &Row::chars(text), SIZE)));
-    let formula = layout_with_insets(&font, &Row::chars("Z=∠Ω"), SIZE, &insets);
+    let formula = layout_with_insets(
+        &font,
+        &Row::chars("Z=∠Ω"),
+        SIZE,
+        DecimalMark::Point,
+        &insets,
+    );
     let mut shown = glyphs(&formula.items);
     shown.sort_by(|a, b| a.1.total_cmp(&b.1));
     let shown: String = shown.iter().skip(1).map(|g| g.0).collect();
@@ -557,4 +570,42 @@ fn a_sum_has_its_limits_below_and_above_its_sign() {
     // Of a vector, only what it goes through, below.
     let vector = layout(&MathFont::stix(), &row("sum(x for x in v)"), 16.0);
     assert!(vector.ascent < laid.ascent);
+}
+
+/// The characters drawn of `row` with a decimal comma, from the left.
+fn with_comma(row: &Row) -> String {
+    let formula = layout_as(&MathFont::stix(), row, SIZE, DecimalMark::Comma);
+    let mut glyphs = glyphs(&formula.items);
+    glyphs.sort_by(|a, b| a.1.total_cmp(&b.1));
+    glyphs.iter().map(|g| g.0).collect()
+}
+
+#[test]
+fn a_decimal_comma_has_semicolons_between_arguments() {
+    let shown = |text: &str| with_comma(&typeset::formula(text, ImaginaryUnit::I));
+    assert_eq!(shown("1.5 + 20.25"), "1,5+20,25");
+    assert_eq!(shown("max(1.5, 2)"), "max(1,5;2)");
+    assert_eq!(shown("max(1, 2)"), "max(1;2)");
+    assert_eq!(shown("AB[1, 2]"), "AB1;2");
+    // What was typed for a decimal place doesn't parse, and is shown as it is.
+    assert_eq!(shown("1,5"), "1,5");
+    // Neither do the points of a range not finished.
+    assert_eq!(shown("1..5 +"), "1..5 +");
+}
+
+#[test]
+fn a_decimal_comma_moves_no_unit_and_no_caret() {
+    let font = MathFont::stix();
+    let row = typeset::formula("f(x, y) := 1.5e9 m/s + [1.5, 2; 3, 4] kN", ImaginaryUnit::I);
+    let point = layout(&font, &row, SIZE);
+    let comma = layout_as(&font, &row, SIZE, DecimalMark::Comma);
+    assert_eq!(point.units, comma.units);
+    let carets = |f: &mathgui_layout::Formula| -> Vec<Caret> {
+        f.carets.iter().map(|stop| stop.caret.clone()).collect()
+    };
+    assert_eq!(carets(&point), carets(&comma));
+    // The columns are further apart.
+    let matrix = typeset::formula("[1, 2]", ImaginaryUnit::I);
+    let width = |decimal| layout_as(&font, &matrix, SIZE, decimal).width;
+    assert!(width(DecimalMark::Comma) > width(DecimalMark::Point));
 }

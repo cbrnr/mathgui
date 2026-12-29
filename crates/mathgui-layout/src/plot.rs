@@ -7,13 +7,14 @@
 //! Coordinates are in points: x from the plot's left edge, y downward from its top.
 
 use mathgui_core::ast::Graph;
+use mathgui_core::look::Notation;
 use mathgui_core::markdown::{Block, inlines};
 use mathgui_core::plot::{Drawing, Line, Name, Plot, Scale, Trace, Traced};
 use mathgui_core::rows::{Node, Row};
-use mathgui_core::typeset::{self, ImaginaryUnit};
+use mathgui_core::typeset;
 
 use crate::font::Fonts;
-use crate::layout::{Formula, Item, Rect, layout, layout_unit};
+use crate::layout::{Formula, Item, Rect, layout_as, layout_unit};
 use crate::text::layout_text;
 
 /// A plot laid out: what to draw, and what each item is, for its color.
@@ -94,8 +95,8 @@ struct Piece {
 }
 
 impl Piece {
-    fn row(fonts: &Fonts, row: &Row, size: f32) -> Piece {
-        Piece::from(layout(&fonts.math, row, size))
+    fn row(fonts: &Fonts, row: &Row, size: f32, notation: Notation) -> Piece {
+        Piece::from(layout_as(&fonts.math, row, size, notation.decimal))
     }
 
     fn from(laid: Formula) -> Piece {
@@ -108,8 +109,8 @@ impl Piece {
     }
 
     /// `text`, in Markdown's inline parts.
-    fn text(fonts: &Fonts, text: &str, imaginary: ImaginaryUnit) -> Piece {
-        let laid = layout_text(fonts, &[Block::Line(inlines(text))], SIZE, imaginary);
+    fn text(fonts: &Fonts, text: &str, notation: Notation) -> Piece {
+        let laid = layout_text(fonts, &[Block::Line(inlines(text))], SIZE, notation);
         let up = -laid.baseline;
         Piece {
             items: laid
@@ -207,34 +208,28 @@ impl Graphic {
     }
 }
 
-/// Lays out `plot`, which shows `traced`, with `fonts`, the imaginary unit shown as
-/// `imaginary`.
-pub fn layout_plot(
-    fonts: &Fonts,
-    plot: &Plot,
-    traced: &Traced,
-    imaginary: ImaginaryUnit,
-) -> Graphic {
+/// Lays out `plot`, which shows `traced`, with `fonts`, in `notation`.
+pub fn layout_plot(fonts: &Fonts, plot: &Plot, traced: &Traced, notation: Notation) -> Graphic {
     let mut graphic = Graphic::default();
     let (mut x, mut y) = (traced.x.clone(), traced.y.clone());
 
-    let legend = legend(fonts, plot, traced, imaginary);
+    let legend = legend(fonts, plot, traced, notation);
     let end = place_legend(&mut graphic, &legend, plot);
-    let x_name = name(fonts, &x, imaginary);
-    let y_name = name(fonts, &y, imaginary);
+    let x_name = name(fonts, &x, notation);
+    let y_name = name(fonts, &y, notation);
     let number = |label: &str| {
         // A power of ten alone needs no 1 before it.
         let row = match label.strip_prefix("1e") {
-            Some(power) => typeset::formula(&format!("10^{power}"), imaginary),
-            None => typeset::result_value(label, imaginary),
+            Some(power) => typeset::formula(&format!("10^{power}"), notation.imaginary),
+            None => typeset::result_value(label, notation.imaginary),
         };
-        Piece::row(fonts, &row, NUMBERS)
+        Piece::row(fonts, &row, NUMBERS, notation)
     };
     let times = |power: i32| {
         let mut row = Row::chars("\u{D7}");
         row.nodes
-            .extend(typeset::formula(&format!("10^{power}"), imaginary).nodes);
-        Piece::row(fonts, &row, NUMBERS)
+            .extend(typeset::formula(&format!("10^{power}"), notation.imaginary).nodes);
+        Piece::row(fonts, &row, NUMBERS, notation)
     };
 
     // The room around the frame. The numbers' width, and where an axis at 0 is, depend on the
@@ -436,12 +431,15 @@ pub fn layout_plot(
 }
 
 /// An axis's name with its unit: `t (ms)`; the unit alone without a name.
-fn name(fonts: &Fonts, scale: &Scale, imaginary: ImaginaryUnit) -> Piece {
+fn name(fonts: &Fonts, scale: &Scale, notation: Notation) -> Piece {
     let name = match &scale.name {
-        Some(Name::Text(text)) => Piece::text(fonts, text, imaginary),
-        Some(Name::Formula(formula)) => {
-            Piece::row(fonts, &typeset::formula(formula, imaginary), SIZE)
-        }
+        Some(Name::Text(text)) => Piece::text(fonts, text, notation),
+        Some(Name::Formula(formula)) => Piece::row(
+            fonts,
+            &typeset::formula(formula, notation.imaginary),
+            SIZE,
+            notation,
+        ),
         None => Piece::default(),
     };
     let Some(unit) = &scale.unit else {
@@ -509,24 +507,26 @@ impl Entry {
 
 /// The lines of the legend: the curves drawn, if there is more than one, and those that
 /// can't be.
-fn legend(
-    fonts: &Fonts,
-    plot: &Plot,
-    traced: &Traced,
-    imaginary: ImaginaryUnit,
-) -> Vec<Vec<Entry>> {
+fn legend(fonts: &Fonts, plot: &Plot, traced: &Traced, notation: Notation) -> Vec<Vec<Entry>> {
     let several = traced.traces.iter().flatten().count() > 1;
     let mut lines: Vec<Vec<Entry>> = Vec::new();
     let mut width = 0.0;
     for (index, (curve, trace)) in plot.curves.iter().zip(&traced.traces).enumerate() {
-        let formula = |graph: &Graph| Piece::row(fonts, &typeset::graph(graph, imaginary), SIZE);
+        let formula = |graph: &Graph| {
+            Piece::row(
+                fonts,
+                &typeset::graph(graph, notation.imaginary),
+                SIZE,
+                notation,
+            )
+        };
         let entry = match trace {
             None => continue,
             Some(Ok(trace)) => {
                 let piece = match &curve.label {
                     // A curve named on purpose is named if it is alone, too.
                     Some(label) if label.trim().is_empty() => continue,
-                    Some(label) => Piece::text(fonts, label, imaginary),
+                    Some(label) => Piece::text(fonts, label, notation),
                     None if !several => continue,
                     None => formula(&trace.graph),
                 };
@@ -544,7 +544,7 @@ fn legend(
                 curve: index,
                 piece: match mathgui_core::parse::parse_graph(&curve.formula) {
                     Ok(graph) => formula(&graph),
-                    Err(_) => Piece::row(fonts, &Row::chars(curve.formula.trim()), SIZE),
+                    Err(_) => Piece::row(fonts, &Row::chars(curve.formula.trim()), SIZE, notation),
                 },
                 looks: None,
             },

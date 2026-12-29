@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use mathgui_core::headers::{Edge, Side, Slot};
-use mathgui_core::look::{Look, Powers, ResultFormat, Rounding};
+use mathgui_core::look::{DecimalMark, Look, Powers, ResultFormat, Rounding};
 use mathgui_core::pages::{Margins, PageSize};
 use mathgui_core::typeset::ImaginaryUnit;
 use mathgui_core::worksheet::{Content, FileError, Format, Picture, Region, Worksheet};
@@ -340,17 +340,26 @@ fn powers() -> impl Strategy<Value = Powers> {
 
 fn looks() -> impl Strategy<Value = Look> {
     let imaginary = prop::sample::select(&ImaginaryUnit::ALL);
-    (roundings(), powers(), any::<[bool; 2]>(), imaginary).prop_map(
-        |(rounding, powers, [prefixes, muted_units], imaginary)| Look {
-            results: ResultFormat {
-                rounding,
-                powers,
-                prefixes,
-            },
-            imaginary,
-            muted_units,
-        },
+    let decimal = prop::sample::select(&DecimalMark::ALL);
+    (
+        roundings(),
+        powers(),
+        any::<[bool; 2]>(),
+        imaginary,
+        decimal,
     )
+        .prop_map(
+            |(rounding, powers, [prefixes, muted_units], imaginary, decimal)| Look {
+                results: ResultFormat {
+                    rounding,
+                    powers,
+                    prefixes,
+                },
+                imaginary,
+                decimal,
+                muted_units,
+            },
+        )
 }
 
 fn slots() -> impl Strategy<Value = Slot> {

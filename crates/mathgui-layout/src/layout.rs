@@ -15,6 +15,7 @@
 use mathgui_core::commands::{
     ANGLE, ARROW, EACH_OVER, EACH_TIMES, ELEMENT_OF, INTEGRAL, RANGE, TRANSPOSE,
 };
+use mathgui_core::look::DecimalMark;
 use mathgui_core::marks::Mark;
 use mathgui_core::rows::{CONDITION_WORDS, Caret, LOOP_WORDS, Node, Row, Step};
 use mathgui_core::units::unit_roles_in;
@@ -289,19 +290,31 @@ impl Formula {
     }
 }
 
-/// Lays out `row` with `font`, `size` points large.
+/// Lays out `row` with `font`, `size` points large, as it is typed: numbers with a point.
 pub fn layout(font: &MathFont, row: &Row, size: f32) -> Formula {
-    Layout { font, insets: &[] }.row(row, &mut Vec::new(), size, Setting::Math)
+    layout_with_insets(font, row, size, DecimalMark::Point, &[])
+}
+
+/// Lays out `row` as [`layout`] does, its numbers with `decimal`. With a comma, semicolons are
+/// between arguments and between indices, and the columns of a matrix are further apart. A comma
+/// that is in no parentheses was typed by mistake, and stays one.
+pub fn layout_as(font: &MathFont, row: &Row, size: f32, decimal: DecimalMark) -> Formula {
+    layout_with_insets(font, row, size, decimal, &[])
 }
 
 /// Lays out `row`, all of it a unit, as [`layout`] does one after its number.
 pub fn layout_unit(font: &MathFont, row: &Row, size: f32) -> Formula {
-    let mut laid = Layout { font, insets: &[] }.row(row, &mut Vec::new(), size, Setting::Unit);
+    let layout = Layout {
+        font,
+        decimal: DecimalMark::Point,
+        insets: &[],
+    };
+    let mut laid = layout.row(row, &mut Vec::new(), size, Setting::Unit, false);
     laid.units = std::iter::once(0..laid.items.len()).collect();
     laid
 }
 
-/// Lays out `row` as [`layout`] does, with `insets`, laid out at the same size, each set
+/// Lays out `row` as [`layout_as`] does, with `insets`, laid out at the same size, each set
 /// after a node of `row` and a thin space before what follows, but for `∠`: a result's number
 /// between `=` and the unit it is shown in (`v = 50 km/h`), or its magnitude and its angle
 /// around the `∠` (`Z = 5∠30°`). The caret's places after the node go after the inset; the
@@ -310,9 +323,15 @@ pub fn layout_with_insets(
     font: &MathFont,
     row: &Row,
     size: f32,
+    decimal: DecimalMark,
     insets: &[(usize, Formula)],
 ) -> Formula {
-    Layout { font, insets }.row(row, &mut Vec::new(), size, Setting::Math)
+    let layout = Layout {
+        font,
+        decimal,
+        insets,
+    };
+    layout.row(row, &mut Vec::new(), size, Setting::Math, false)
 }
 
 /// What a row is laid out as.
@@ -405,6 +424,28 @@ fn styles(row: &Row, units: &[bool]) -> Vec<Option<(char, Class)>> {
     styles
 }
 
+/// Changes the `styles` of `row` for numbers with a decimal comma: `1,5`. Where commas
+/// separate, they become semicolons.
+fn use_decimal_comma(row: &Row, styles: &mut [Option<(char, Class)>], separates: bool) {
+    let is = |i: Option<usize>, test: fn(char) -> bool| {
+        let node = i.and_then(|i| row.nodes.get(i));
+        matches!(node, Some(Node::Char(c)) if test(*c))
+    };
+    for (i, style) in styles.iter_mut().enumerate() {
+        match row.nodes[i] {
+            // Not the points of `1..5`, as it is until it parses.
+            Node::Char('.')
+                if is(Some(i + 1), |c| c.is_ascii_digit())
+                    && !is(i.checked_sub(1), |c| c == '.') =>
+            {
+                *style = Some((',', Class::Ordinary));
+            }
+            Node::Char(',') if separates => *style = Some((';', Class::Punctuation)),
+            _ => {}
+        }
+    }
+}
+
 /// Whether the nodes of `row` before `end` end with a word that joins conditions, or one of
 /// loops, after which a sign is an operand's: `x < 0 and -1 < y`, `for x in -1..1`.
 fn after_word(row: &Row, end: usize) -> bool {
@@ -424,6 +465,7 @@ const INTEGRAL_SIGN: f32 = 1.7;
 
 struct Layout<'f, 'a> {
     font: &'f MathFont<'a>,
+    decimal: DecimalMark,
     /// What to set into the formula's row after which of its nodes.
     insets: &'f [(usize, Formula)],
 }
@@ -464,8 +506,15 @@ impl Layout<'_, '_> {
         (paren.ascent, paren.descent)
     }
 
-    /// `row` laid out as `setting`.
-    fn row(&self, row: &Row, path: &mut Vec<Step>, size: f32, setting: Setting) -> Formula {
+    /// `row` laid out as `setting`; its commas separate its parts if `separates`.
+    fn row(
+        &self,
+        row: &Row,
+        path: &mut Vec<Step>,
+        size: f32,
+        setting: Setting,
+        separates: bool,
+    ) -> Formula {
         let unit = setting == Setting::Unit;
         let in_condition = setting == Setting::Condition;
         let (strut_ascent, strut_descent) = self.strut(size);
@@ -527,7 +576,10 @@ impl Layout<'_, '_> {
         let units: Vec<bool> = (0..row.len())
             .map(|index| unit || role(index).is_some())
             .collect();
-        let styles = styles(row, &units);
+        let mut styles = styles(row, &units);
+        if self.decimal == DecimalMark::Comma {
+            use_decimal_comma(row, &mut styles, separates);
+        }
         for (index, node) in row.nodes.iter().enumerate() {
             laid.carets.push(stop(index, x, path));
             // A thin space between a number and its unit, but for a degree sign alone.
@@ -547,10 +599,11 @@ impl Layout<'_, '_> {
                 } else {
                     Setting::Math
                 };
+                let separates = matches!(node, Node::Paren(_) | Node::Index(_));
                 path.push(Step { node: index, child });
                 let laid = node
                     .child(child)
-                    .map(|row| self.row(row, path, size, setting))
+                    .map(|row| self.row(row, path, size, setting, separates))
                     .unwrap_or_default();
                 path.pop();
                 laid
@@ -616,7 +669,8 @@ impl Layout<'_, '_> {
                     // The order above the bar is a copy, which the caret doesn't visit.
                     let order = match by.nodes.last() {
                         Some(Node::Sup(order)) if !order.is_empty() => {
-                            let order = self.row(order, &mut Vec::new(), script, Setting::Math);
+                            let order =
+                                self.row(order, &mut Vec::new(), script, Setting::Math, false);
                             Some(Formula {
                                 carets: Vec::new(),
                                 rows: Vec::new(),
@@ -964,7 +1018,10 @@ impl Layout<'_, '_> {
                     .fold(0.0, |w: f32, e| w.max(e.width))
             })
             .collect();
-        let gap = 0.8 * size;
+        let gap = match self.decimal {
+            DecimalMark::Point => 0.8 * size,
+            DecimalMark::Comma => size,
+        };
         let mut body = Formula {
             width: widths.iter().sum::<f32>() + gap * (columns.max(1) - 1) as f32,
             ascent: -top,

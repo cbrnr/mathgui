@@ -22,11 +22,11 @@ use eframe::egui::{
     StrokeKind, TextEdit, Ui, Vec2, pos2, vec2,
 };
 use mathgui_core::ast::Shape;
+use mathgui_core::look::Notation;
 use mathgui_core::parse::parse_graph;
 use mathgui_core::plot::{COLORS, Curve, Field, Line, Name, Plot, Said, Scale, Traced};
 use mathgui_core::print::tidy_graph;
 use mathgui_core::rows::Caret;
-use mathgui_core::typeset::ImaginaryUnit;
 use mathgui_core::value::format_real;
 use mathgui_core::worksheet::{Content, Region};
 use mathgui_layout::{Graphic, layout_plot};
@@ -82,7 +82,7 @@ const DIMMED: f32 = 0.35;
 /// The plot edited as it was last drawn without an error in the text edited, and what that
 /// was found from, to find it again once one of them differs.
 pub(super) struct Sound {
-    key: (Option<u64>, Option<Field>, [f32; 2], ImaginaryUnit),
+    key: (Option<u64>, Option<Field>, [f32; 2], Notation),
     plot: Plot,
     traced: Traced,
     typeset: Rc<Typeset>,
@@ -564,7 +564,7 @@ impl Sheet {
         };
         let results = self.calculator.latest().map(|r| r.generation);
         let size = [plot.width, plot.height];
-        let key = (results, self.field, size, self.look().imaginary);
+        let key = (results, self.field, size, self.look().notation());
         if self.sound.as_ref().is_some_and(|sound| sound.key == key) {
             return;
         }
@@ -583,7 +583,7 @@ impl Sheet {
             }
             (None, None) => return,
         };
-        let graphic = layout_plot(&self.fonts, &plot, &traced, self.look().imaginary);
+        let graphic = layout_plot(&self.fonts, &plot, &traced, self.look().notation());
         self.sound = Some(Sound {
             key,
             typeset: Rc::new(Typeset::Plot(Box::new(graphic), vec2(size[0], size[1]))),
@@ -703,7 +703,12 @@ impl Sheet {
                 _ => Some(self.rows_for(id, plot.text(field))),
             };
             let typeset = rows.map(|rows| {
-                Typeset::math(&self.fonts, &rows, &Shown::Nothing, self.look().imaginary)
+                let notation = if field == edited {
+                    self.typed_notation()
+                } else {
+                    self.look().notation()
+                };
+                Typeset::math(&self.fonts, &rows, &Shown::Nothing, notation)
             });
             let size = typeset.as_ref().map_or_else(
                 || {
