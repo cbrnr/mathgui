@@ -239,9 +239,9 @@ pub struct Sheet {
     /// Where the worksheet is on screen: a press outside it (on the toolbar, the palette,
     /// the menus) leaves the keyboard with the text field that has it.
     area: Rect,
-    /// What is wrong with the formula edited and the frame around it on the screen, to be
+    /// What is wrong with the formula edited, and the response its tooltip belongs to, to be
     /// shown once all regions are drawn.
-    message: Option<(Rect, String)>,
+    message: Option<(egui::Response, String)>,
     /// Whether a menu was open when the worksheet was last shown.
     popup: bool,
     /// How far the worksheet was scrolled when last shown.
@@ -1175,8 +1175,12 @@ impl Sheet {
             self.mark_off_page(ui, &colors);
             self.draw_dragged(ui.painter(), &colors);
             // Over the regions, wherever they are.
-            if let Some((edited, message)) = self.message.take() {
-                show_message(ui, edited, message, colors.error);
+            if let Some((edited, message)) = self.message.take()
+                && keys
+                && !egui::Popup::is_any_open(ui.ctx())
+                && ui.is_rect_visible(edited.rect)
+            {
+                edited_error(&edited, &message);
             }
             self.plot_panel(ui, keys, &colors);
             // The pages, and their count in headers and footers, go by where the regions were.
@@ -1735,10 +1739,11 @@ impl Sheet {
         }
         match &shown {
             Shown::Error(message) => {
+                let response = response.union(handle.clone());
                 if focused {
-                    self.message = Some((outer, message.clone()));
+                    self.message = Some((response.with_new_rect(outer), message.clone()));
                 } else {
-                    error_tooltip(&response.union(handle.clone()), outer, message);
+                    error_tooltip(&response, outer, message);
                 }
             }
             Shown::Value(_) | Shown::Nothing => {}
@@ -2007,7 +2012,8 @@ impl Sheet {
             paint_fault(ui.painter(), from, to * zoom + at.x, zoom, colors.error);
         }
         if let Shown::Error(message) = &shown {
-            self.message = Some((outer, message.clone()));
+            let response = body.union(handle.clone()).with_new_rect(outer);
+            self.message = Some((response, message.clone()));
         }
         self.drawn.push(self.drawn_at(index, rect, rect));
         if handle.clicked() {
@@ -2874,47 +2880,22 @@ fn paint_fault(painter: &egui::Painter, start: Pos2, end: f32, zoom: f32, color:
 }
 
 /// The tooltip that says what is wrong with the region around `outer`, while `response` is
-/// pointed at: below the region, where [`show_message`] has it while the region is edited.
+/// pointed at: below the region, or above it where the window has no room below.
 fn error_tooltip(response: &egui::Response, outer: Rect, message: &str) {
     egui::Tooltip::for_enabled(&response.clone().with_new_rect(outer)).show(|ui| ui.label(message));
 }
 
-/// Shows what is wrong with the formula in the frame `edited` below it, or above it where the
-/// window has no room below, on a background of its own, as it may lie over other regions. As
-/// large at any zoom, as tooltips are.
-fn show_message(ui: &Ui, edited: Rect, message: String, color: Color32) {
-    const GAP: f32 = 4.0;
-    const WIDTH: f32 = 360.0;
-    let window = ui.clip_rect().shrink(GAP);
-    let padding = vec2(8.0, 5.0);
-    let wrap = WIDTH.min(window.width() - 2.0 * padding.x).max(0.0);
-    let font = egui::TextStyle::Body.resolve(ui.style());
-    let text = ui.painter().layout(message, font, color, wrap);
-    let size = text.size() + 2.0 * padding;
-    let below = edited.bottom() + GAP;
-    let above = edited.top() - GAP - size.y;
-    let top = if below + size.y > window.bottom() && above >= window.top() {
-        above
-    } else {
-        below
-    };
-    let left = edited
-        .left()
-        .min(window.right() - size.x)
-        .max(window.left());
-    let rect = Rect::from_min_size(pos2(left, top), size);
-    let visuals = ui.visuals();
-    let corners = visuals.menu_corner_radius;
-    ui.painter()
-        .add(visuals.popup_shadow.as_shape(rect, corners));
-    ui.painter().rect(
-        rect,
-        corners,
-        visuals.window_fill,
-        visuals.window_stroke,
-        StrokeKind::Inside,
-    );
-    ui.painter().galley(rect.min + padding, text, color);
+/// Shows what is wrong with the formula edited, `response`, as [`error_tooltip`] does, but all
+/// the time: the same popup, which keeps no other tooltip from showing.
+fn edited_error(response: &egui::Response, message: &str) {
+    egui::Tooltip::for_widget(response)
+        .popup
+        .id(egui::Tooltip::tooltip_id(response.id, 0))
+        .interactable(false)
+        .show(|ui| {
+            ui.style_mut().interaction.selectable_labels = false;
+            ui.label(message)
+        });
 }
 
 /// The worksheet's colors: paper, its edge, the text, errors, links and the

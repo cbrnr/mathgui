@@ -1357,32 +1357,32 @@ fn an_error_shows_over_the_regions_around_the_formula_edited() {
         let mut harness = window_in(mode);
         type_formulas(&mut harness, &["x := 3 m + 4 s", "y := h_max*2", "z := 1"]);
         press(&mut harness, Key::Escape);
-        // Where the message is, and what is drawn after its background.
+        // Where the message is, and the color of its text.
         let message = |harness: &Harness<'_, App>| {
-            let mut shapes = shapes(harness);
-            // In the order they are drawn.
-            shapes.reverse();
-            let at = shapes.iter().position(|shape| {
-                matches!(shape, egui::Shape::Text(text) if text.galley.text().contains("can't be added"))
+            let label = harness.get_by_label_contains("can't be added");
+            let color = shapes(harness).into_iter().find_map(|shape| match shape {
+                egui::Shape::Text(text) if text.galley.text().contains("can't be added") => {
+                    Some(text.galley.job.sections[0].format.color)
+                }
+                _ => None,
             });
-            let at = at.expect("the message");
-            let egui::Shape::Rect(back) = shapes[at - 1] else {
-                panic!("no background");
-            };
-            assert_eq!(back.fill.a(), 255);
-            let rect = back.rect;
-            let over = shapes[at + 1..]
-                .iter()
-                .filter(|shape| !matches!(shape, egui::Shape::Noop))
-                .any(|shape| shape.visual_bounding_rect().intersects(rect));
-            assert!(!over, "something is drawn over it");
-            rect
+            (label.rect(), color.expect("the message"))
         };
         let first = harness.state().sheet().region_rect(0).expect("drawn");
+        // While it is pointed at, the message is the one shown while it is edited.
+        harness.hover_at(first.center());
+        harness.run_steps(10);
+        let hovered = message(&harness);
         click(&mut harness, first.center());
         calculate(&mut harness);
-        harness.run_steps(2);
-        let rect = message(&harness);
+        harness.run_steps(4);
+        let edited = message(&harness);
+        assert_eq!(hovered.1, edited.1);
+        // Text mode's field is as large as its own font needs.
+        if mode == FormulaMode::Graphical {
+            assert_eq!(hovered.0, edited.0);
+        }
+        let rect = edited.0;
         let next = harness.state().sheet().region_rect(1).expect("drawn");
         assert!(
             rect.top() >= first.bottom() && rect.intersects(next),
@@ -1403,7 +1403,7 @@ fn an_error_shows_over_the_regions_around_the_formula_edited() {
         // Without room below, it is above.
         harness.set_size(vec2(700.0, first.bottom() + 12.0));
         harness.run_steps(4);
-        let rect = message(&harness);
+        let rect = message(&harness).0;
         let edited = harness.state().sheet().region_rect(0).expect("drawn");
         assert!(rect.bottom() <= edited.top(), "{rect} {edited}");
     }
