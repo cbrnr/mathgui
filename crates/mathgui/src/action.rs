@@ -41,8 +41,6 @@ pub enum Action {
     InsertSpace,
     /// Moves it a line up, as far as there is room.
     RemoveSpace,
-    /// Closes the active window over the worksheet.
-    Close,
     Quit,
     Settings,
     Shortcuts,
@@ -155,7 +153,6 @@ impl Action {
             Action::SelectAll => "Select All",
             Action::InsertSpace => "Insert Space",
             Action::RemoveSpace => "Remove Space",
-            Action::Close => "Close Window",
             Action::Quit => "Quit",
             Action::Settings => "Settings…",
             Action::Shortcuts => "Keyboard Shortcuts",

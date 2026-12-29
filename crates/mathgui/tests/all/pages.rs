@@ -244,7 +244,7 @@ fn the_format_is_the_worksheets_and_settings_have_that_of_new_ones() {
         perform(harness, window);
         let control = harness.get_by_label(label).rect().center();
         click(harness, control);
-        perform(harness, Action::Close);
+        perform(harness, Action::Deselect);
     };
     let size = |harness: &Harness<'_, App>| harness.state().sheet().page_size();
     assert_eq!(size(&harness), PageSize::A4);
@@ -317,7 +317,7 @@ fn new_regions_and_headers_begin_at_the_margins() {
         perform(harness, Action::WorksheetFormat);
         let radio = harness.get_by_label(margins.label()).rect().center();
         click(harness, radio);
-        perform(harness, Action::Close);
+        perform(harness, Action::Deselect);
     };
     choose(&mut harness, Margins::Wide);
     assert_eq!(harness.state().sheet().margins(), Margins::Wide);
@@ -784,7 +784,7 @@ fn a_decimal_comma_is_shown_but_a_point_is_typed() {
         click(&mut harness, comma);
         // The examples in the window have it too.
         harness.get_by_label_contains("12,5 kN");
-        perform(&mut harness, Action::Close);
+        perform(&mut harness, Action::Deselect);
         calculate(&mut harness);
         assert_eq!(drawn_in(&harness, 0), "max(1,5;0,25)=1,5");
         // The formula's text and the file have a point.
@@ -808,7 +808,7 @@ fn a_decimal_comma_is_at_a_plots_axes_and_in_a_texts_math() {
     perform(&mut harness, Action::WorksheetFormat);
     let comma = harness.get_by_label("Comma").rect().center();
     click(&mut harness, comma);
-    perform(&mut harness, Action::Close);
+    perform(&mut harness, Action::Deselect);
     click_page(&mut harness, pos2(72.0, 72.0));
     type_text(&mut harness, "\"Costs 2.50, or $x = 1.5$.");
     press(&mut harness, Key::Escape);

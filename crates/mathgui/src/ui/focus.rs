@@ -3,8 +3,8 @@
 //!
 //! One window is active at a time ([`Windows`]): the main window or one of the windows over
 //! the worksheet ([`Overlay`]). A window becomes active when it opens or is clicked; when it
-//! closes, the one active before it is again. The active window gets the keys: Esc and Close
-//! close it, and while it is one over the worksheet, the worksheet leaves keys without ⌘ (Ctrl)
+//! closes, the one active before it is again. The active window gets the keys: Esc
+//! closes it, and while it is one over the worksheet, the worksheet leaves keys without ⌘ (Ctrl)
 //! to it. Each window keeps its own focus: Tab and Shift+Tab go round the active window's
 //! controls, and in a window over the worksheet the arrow keys move between them, never into
 //! another window; a window that becomes active again gets back the control it had.

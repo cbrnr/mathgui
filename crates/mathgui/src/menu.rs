@@ -274,7 +274,6 @@ pub fn menu_bar(platform: Platform) -> Vec<Menu> {
         Item::RecentFiles,
         a(Action::Import),
         Item::Separator,
-        a(Action::Close),
         a(Action::Save),
         a(Action::SaveAs),
         Item::Separator,
