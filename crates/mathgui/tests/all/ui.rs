@@ -1388,6 +1388,30 @@ fn an_error_shows_over_the_regions_around_the_formula_edited() {
 }
 
 #[test]
+fn an_error_pointed_at_shows_in_a_tooltip_that_stays_in_place() {
+    let mut harness = window();
+    type_formulas(&mut harness, &["x := 3 m + 4 s"]);
+    press(&mut harness, Key::Escape);
+    calculate(&mut harness);
+    let region = harness.state().sheet().region_rect(0).expect("drawn");
+    let tooltip = |harness: &Harness<'_, App>| {
+        let label = harness.query_by_label_contains("can't be added");
+        label.map(|label| label.rect())
+    };
+    let mut places = Vec::new();
+    for x in [region.left() + 10.0, region.right() - 10.0] {
+        harness.hover_at(pos2(x, region.center().y));
+        harness.run_steps(10);
+        places.push(tooltip(&harness).expect("a tooltip"));
+    }
+    assert_eq!(places[0], places[1]);
+    assert!(places[0].top() > region.bottom());
+    harness.hover_at(region.center() + vec2(0.0, 200.0));
+    harness.run_steps(10);
+    assert_eq!(tooltip(&harness), None);
+}
+
+#[test]
 fn a_page_larger_than_the_window_goes_on_to_its_edges() {
     let mut harness = window();
     harness.set_size(vec2(700.0, 480.0));

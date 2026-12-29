@@ -1517,16 +1517,8 @@ impl Sheet {
         if ui.is_rect_visible(outer.expand(FONT_SIZE * zoom)) {
             laid.paint(ui.painter(), at, zoom, &self.inks(shown, colors));
         }
-        if let Shown::Error(message) = shown
-            && (body.hovered() || handle.hovered())
-        {
-            egui::Tooltip::always_open(
-                ctx.clone(),
-                ui.layer_id(),
-                Id::unique(("mathgui error", id)),
-                egui::PopupAnchor::Pointer,
-            )
-            .show(|ui| ui.label(message.as_str()));
+        if let Shown::Error(message) = shown {
+            error_tooltip(&body.union(handle.clone()), outer, message);
         }
         self.right_click(id, &[&handle, &body]);
         let shift = ctx.input(|i| i.modifiers.shift);
@@ -1700,14 +1692,8 @@ impl Sheet {
             Shown::Error(message) => {
                 if focused {
                     self.message = Some((outer, message.clone()));
-                } else if response.hovered() || handle.hovered() {
-                    egui::Tooltip::always_open(
-                        ctx.clone(),
-                        ui.layer_id(),
-                        Id::unique(("mathgui error", id)),
-                        egui::PopupAnchor::Pointer,
-                    )
-                    .show(|ui| ui.label(message.as_str()));
+                } else {
+                    error_tooltip(&response.union(handle.clone()), outer, message);
                 }
             }
             Shown::Value(_) | Shown::Nothing => {}
@@ -2812,6 +2798,12 @@ fn baseline(ui: &Ui, font: &FontId) -> f32 {
 /// `at` on the grid.
 fn snap(at: Pos2) -> Pos2 {
     pos2((at.x / GRID).round() * GRID, (at.y / GRID).round() * GRID)
+}
+
+/// The tooltip that says what is wrong with the region around `outer`, while `response` is
+/// pointed at: below the region, where [`show_message`] has it while the region is edited.
+fn error_tooltip(response: &egui::Response, outer: Rect, message: &str) {
+    egui::Tooltip::for_enabled(&response.clone().with_new_rect(outer)).show(|ui| ui.label(message));
 }
 
 /// Shows what is wrong with the formula in the frame `edited` below it, or above it where the

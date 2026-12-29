@@ -32,7 +32,7 @@ use mathgui_core::worksheet::{Content, Region};
 use mathgui_layout::{Graphic, layout_plot};
 
 use super::{
-    Colors, EDGE, FONT_SIZE, MARGIN, Sheet, Shown, Typeset, baseline, caret_to,
+    Colors, EDGE, FONT_SIZE, MARGIN, Sheet, Shown, Typeset, baseline, caret_to, error_tooltip,
     select_clicked_operand, snap, text_mode_levels, tidy_text, units_apart,
 };
 use crate::action::PlotOption;
@@ -644,14 +644,8 @@ impl Sheet {
             let stroke = Stroke::new(1.0, colors.active);
             ui.painter()
                 .rect_stroke(rect, 0.0, stroke, StrokeKind::Outside);
-        } else if failed && handle.hovered() {
-            egui::Tooltip::always_open(
-                ui.ctx().clone(),
-                ui.layer_id(),
-                Id::unique(("mathgui error", id)),
-                egui::PopupAnchor::Pointer,
-            )
-            .show(|ui| ui.label(errors.join("\n")));
+        } else if failed {
+            error_tooltip(&handle, rect, &errors.join("\n"));
         }
         let at = handle.interact_pointer_pos().or(handle.hover_pos());
         let field = at.and_then(|at| match typeset {
