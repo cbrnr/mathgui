@@ -1011,8 +1011,8 @@ impl App {
 
     /// Carries out `action`, unless it is disabled now.
     pub fn perform(&mut self, ctx: &egui::Context, action: Action) {
-        // Esc and ⌘W close the active window, if it is one over the worksheet.
-        if matches!(action, Action::Close | Action::Deselect)
+        // Esc closes the active window, if it is one over the worksheet.
+        if action == Action::Deselect
             && let Some(active) = self.windows.active()
         {
             *self.overlay_open(active) = false;
@@ -1029,7 +1029,6 @@ impl App {
             return;
         }
         match action {
-            Action::Close => {}
             Action::Quit => self.after_saving(ctx, Pending::Close),
             Action::New => self.after_saving(ctx, Pending::New),
             Action::Open => {
@@ -1232,7 +1231,7 @@ fn empty_worksheet(settings: &Settings) -> Worksheet {
 
 /// What the menus show: what can be done now, and the toggles' states.
 struct AppMenuState {
-    /// Whether a window over the worksheet is active, for Close to close it.
+    /// Whether a window over the worksheet is active, for Esc to close it.
     overlay: bool,
     /// Whether the insertion point is shown or a region edited or selected, for Esc to end
     /// it.
@@ -1271,7 +1270,6 @@ struct AppMenuState {
 impl MenuState for AppMenuState {
     fn enabled(&self, action: Action) -> bool {
         match action {
-            Action::Close => self.overlay,
             Action::Deselect => self.overlay || self.active,
             Action::ShowMenu => self.menu_button,
             Action::OpenRecent(index) => index < self.recent.len(),

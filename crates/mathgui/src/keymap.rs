@@ -170,7 +170,6 @@ pub const BINDINGS: &[(Action, Chord)] = &[
     (Action::RemoveSpace, Chord::shift_cmd(Key::Enter)),
     (Action::InsertPageBreak, Chord::alt_cmd(Key::Enter)),
     (Action::ToggleTextMode, Chord::cmd(Key::E)),
-    (Action::Close, Chord::cmd(Key::W)),
     (Action::Quit, Chord::cmd(Key::Q)),
     (Action::Settings, Chord::cmd(Key::Comma)),
     (Action::Shortcuts, Chord::cmd(Key::Slash)),

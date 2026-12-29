@@ -180,7 +180,7 @@ impl<'a> OverlayWindow<'a> for egui::Window<'a> {
     }
 }
 
-/// The windows over the worksheet, which Esc and ⌘W close while active (see
+/// The windows over the worksheet, which Esc closes while active (see
 /// [`focus::Windows`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Overlay {
