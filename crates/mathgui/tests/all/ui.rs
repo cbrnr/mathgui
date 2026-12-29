@@ -1330,6 +1330,36 @@ fn the_palette_scrolls_in_a_low_window() {
 }
 
 #[test]
+fn a_scroll_bar_stays_narrow_under_the_pointer() {
+    let mut harness = window();
+    harness.set_size(vec2(700.0, 480.0));
+    harness.run_steps(2);
+    // The widest bar down the window's right edge, but for what is as wide as the page.
+    let bar = |harness: &Harness<'_, App>| {
+        shapes(harness)
+            .into_iter()
+            .filter_map(|shape| match shape {
+                egui::Shape::Rect(rect) if rect.fill.a() > 0 => Some(rect.rect),
+                _ => None,
+            })
+            .filter(|r| r.left() > 670.0 && r.height() > 100.0)
+            .map(|r| r.width())
+            .fold(0.0, f32::max)
+    };
+    harness.hover_at(pos2(400.0, 300.0));
+    harness.run_steps(8);
+    assert_eq!(bar(&harness), 3.0);
+    harness.hover_at(pos2(687.0, 150.0));
+    harness.run_steps(8);
+    assert_eq!(bar(&harness), 6.0);
+    if let Some(dir) = std::env::var_os("MATHGUI_SCREENSHOTS") {
+        let picture = harness.render().expect("a picture");
+        let path = std::path::PathBuf::from(dir).join("scroll-bar.png");
+        picture.save(path).expect("written");
+    }
+}
+
+#[test]
 fn a_piecewise_definition_is_typed_as_text_with_its_spaces() {
     let mut harness = window_in(FormulaMode::Text);
     click_page(&mut harness, pos2(72.0, 72.0));

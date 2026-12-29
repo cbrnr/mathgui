@@ -185,10 +185,33 @@ pub fn desk_fill(visuals: &Visuals) -> Color32 {
 /// [`DEFAULT_ACCENT`]).
 pub fn apply(ctx: &egui::Context, accent: Option<Color32>) {
     ctx.data_mut(|d| d.insert_temp(accent_id(), accent.unwrap_or(DEFAULT_ACCENT)));
-    ctx.all_styles_mut(|style| style.spacing.window_margin = WINDOW_MARGIN);
+    ctx.all_styles_mut(|style| {
+        style.spacing.window_margin = WINDOW_MARGIN;
+        style.spacing.scroll = scroll_bars();
+    });
     ctx.set_visuals_of(egui::Theme::Light, light(accent));
     ctx.set_visuals_of(egui::Theme::Dark, dark(accent));
 }
+
+/// Scroll bars that take little room: a thin thumb over the content, twice as wide under the
+/// pointer, without a track behind it (egui's grows to 10 points on a track). Its color is the
+/// text's, let through to about that of weak text.
+fn scroll_bars() -> egui::style::ScrollStyle {
+    egui::style::ScrollStyle {
+        floating_width: 3.0,
+        bar_width: SCROLL_BAR_WIDTH,
+        bar_outer_margin: 2.0,
+        handle_min_length: 20.0,
+        active_background_opacity: 0.0,
+        interact_background_opacity: 0.0,
+        active_handle_opacity: 0.4,
+        interact_handle_opacity: 0.65,
+        ..egui::style::ScrollStyle::floating()
+    }
+}
+
+/// The width of a scroll bar under the pointer, in points.
+pub const SCROLL_BAR_WIDTH: f32 = 6.0;
 
 /// The accent color [`apply`] last set the looks in, [`DEFAULT_ACCENT`] before it ran: the
 /// default button's fill (see [`super::push_button`]).
