@@ -52,7 +52,7 @@ The unit after the `=` is the one for the result.
 Click the formula and replace `km/h` with `m/s`
 or `mph`.
 @math 456,856
-v := g*t_1 = km/h
+v_1 := g*t_1 = km/h
 @text 72,1200
 ## 6  Define a function and plot it
 @text 72,1232
