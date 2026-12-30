@@ -18,4 +18,4 @@
 - Add `mathgui eval` to print a worksheet's results in the terminal.
 - Add light and dark themes, native menus, and keyboard shortcuts.
 - Add checking for a newer version on GitHub at startup (at most once a day, can be turned off in Settings) and with Check for Updates….
-- Add packages for macOS (Apple silicon, a signed and notarized app in a disk image), Windows (x86_64, an installer), and Linux (x86_64 and arm64, an archive with an install script).
+- Add packages for Linux (x86_64 and arm64, an archive with an install script), macOS (Apple silicon, a signed and notarized app in a disk image), and Windows (x86_64, an installer).

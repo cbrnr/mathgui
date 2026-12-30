@@ -1,6 +1,6 @@
 # MathGUI
 
-MathGUI is a worksheet calculator for engineering and science. Formulas, text, plots, and pictures can be placed anywhere on a page, and all results are updated automatically whenever something changes. It runs on macOS, Windows, and Linux.
+MathGUI is a worksheet calculator for engineering and science. Formulas, text, plots, and pictures can be placed anywhere on a page, and all results are updated automatically whenever something changes. It runs on Linux, macOS, and Windows.
 
 For example, these three formulas calculate the braking distance of a car:
 
@@ -38,6 +38,10 @@ Worksheets are saved as plain text files with the extension `.mgw`, which also w
 
 Packages for all platforms are available from the [latest release](https://github.com/cbrnr/mathgui/releases/latest). They also associate worksheet files with MathGUI, so that a double-click opens them.
 
+### Linux
+
+MathGUI requires glibc 2.35 or later and is available for x86_64 and arm64. Extract `mathgui-<version>-linux-<architecture>.tar.gz` and run `./install.sh` in the extracted folder. This installs MathGUI for the current user and doesn't need root access. To remove it again, run `./install.sh --uninstall`.
+
 ### macOS
 
 MathGUI requires a Mac with Apple silicon and macOS 11 or later. Open `MathGUI-<version>-macos-arm64.dmg` and drag MathGUI to the Applications folder.
@@ -45,10 +49,6 @@ MathGUI requires a Mac with Apple silicon and macOS 11 or later. Open `MathGUI-<
 ### Windows
 
 MathGUI requires a 64-bit version of Windows 10 or 11. Run the installer `MathGUI-<version>-windows-x86_64.exe`, which doesn't need administrator rights. Because the installer is not signed yet, Windows may show a SmartScreen warning. In this case, click "More info" and then "Run anyway".
-
-### Linux
-
-MathGUI requires glibc 2.35 or later and is available for x86_64 and arm64. Extract `mathgui-<version>-linux-<architecture>.tar.gz` and run `./install.sh` in the extracted folder. This installs MathGUI for the current user and doesn't need root access. To remove it again, run `./install.sh --uninstall`.
 
 ### Updates
 
