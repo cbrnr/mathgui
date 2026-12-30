@@ -256,7 +256,7 @@ sqrt(9 m) =
 Type `i` or `j` right after a number: `4i`, `1j`.
 On their own, $i$ and $j$ are ordinary names.
 
-For a magnitude and an angle, type `@`: `5@30°`.
+For a magnitude and an angle, type `5@30°`.
 A formula that ends with `= @` shows its value in
 this form.
 
