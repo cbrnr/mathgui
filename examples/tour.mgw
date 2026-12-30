@@ -30,12 +30,12 @@ g := 9.81 m/s^2
 ## 3  Use them in a formula
 @text 72,536
 A formula can use everything defined above it.
-This one calculates the time the ball takes.
+This one calculates the time $T$ the ball takes.
 
 To enter it yourself, click below it, type
-`t:=sqrt(2*h/g=`, and press Return.
+`T:=sqrt(2*h/g=`, and press Return.
 @math 456,544
-t := sqrt(2*h/g) =
+T := sqrt(2*h/g) =
 @text 72,680
 ## 4  Change a value
 @text 72,712
@@ -51,32 +51,33 @@ The unit after the `=` is the one for the result.
 Click the formula and replace `km/h` with `m/s`
 or `mph`.
 @math 456,856
-v := g*t = km/h
+v := g*T = km/h
 @text 72,1200
 ## 6  Define a function and plot it
 @text 72,1232
 This function is the height of the ball after
-the time $x$. Its value after two seconds is
+the time $t$. Its value after two seconds is
 shown below it.
 
 For a plot, choose *Insert → Plot* and type
-`y(x) for x in 0 s..t`. The one on the right was
+`y(t) for t in 0 s..T`. The one on the right was
 made this way. Double-click it to change it.
 @math 456,1232
-y(x) := h - g*x^2/2
+y(t) := h - g*t^2/2
 @math 456,1272
 y(2 s) =
 @plot 456,1304 264x192
-curve y(x) for x in 0 s..t
+curve y(t) for t in 0 s..T
 x name Time
 y name Height
 @text 72,1544
 ## 7  Add text and move things around
 @text 72,1576
 To write text, click an empty space and type `"`
-first. Text can be **bold** or *italic*, and lines
-that start with `#` are titles. Click this text to
-see how it is written.
+first. It is formatted with Markdown: `**bold**` is
+**bold**, `*italic*` is *italic*, and a line that
+starts with `#` is a title. Click this text to see
+how it is written.
 
 To move something, drag it by its edge. To delete
 it, click its edge and press Delete.
