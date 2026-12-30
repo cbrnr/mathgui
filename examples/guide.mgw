@@ -13,97 +13,98 @@
 @text 72,80
 # MathGUI Feature Guide
 @text 72,112
-This guide goes through the features of MathGUI by topic. Explanations are on the left, and examples
-are on the right. All of them can be changed. *Help → Interactive Tour* is a shorter introduction.
+This guide describes the features of MathGUI by topic, with explanations on the left and examples
+on the right. You can change all of the examples and see what happens. If you are new to MathGUI,
+start with *Help → Interactive Tour*.
 
-Shortcuts are given for Linux and Windows first and then for macOS, such as Ctrl+Z or ⌘Z to undo
-a change. *Help → Keyboard Shortcuts* lists all of them, together with the mouse gestures.
-@text 72,232
+Shortcuts are given for Linux and Windows first and then for macOS. For example, press Ctrl+Z
+or ⌘Z to undo a change. You can find all of them in *Help → Keyboard Shortcuts*.
+@text 72,248
 ## 1  Entering formulas
-@text 72,264
-Click an empty space and start typing. These keys
-create what a formula consists of:
+@text 72,280
+Click an empty space and start typing to enter a
+formula. These keys create its parts:
 - `/` a fraction, `^` a power, `_` a subscript
 - `sqrt(` a root, `(` parentheses, `!` a factorial
 - `\alpha` α, `\Omega` Ω, and all other Greek letters
 
-The arrow keys move through a formula, and typing `=`
-leaves roots and fractions on its own. Shift+↑
-selects more of the formula with each press, and
-Shift+↓ selects less.
+Use the arrow keys to move around in a formula. When
+you type `=`, the caret leaves a root or a fraction by
+itself. Shift+↑ selects more of the formula each time
+you press it, and Shift+↓ selects less.
 
-*View → Show Palette* has buttons for all of this.
-@math 456,272
+If you prefer buttons, choose *View → Show Palette*.
+@math 456,288
 2 + 3/4 =
-@math 616,272
+@math 616,288
 2^10 - 1 =
-@math 456,320
+@math 456,336
 sqrt(2)*sin(π/4) =
-@math 616,320
+@math 616,336
 5!/(3!*2!) =
-@text 456,376
+@text 456,392
 The solutions of $x^2 + p*x + q$ = 0:
-@math 456,408
+@math 456,424
 p := 2
-@math 616,408
+@math 616,424
 q := -15
-@math 456,448
+@math 456,464
 x_1 := (-p + sqrt(p^2 - 4*q))/2 =
-@math 456,496
+@math 456,512
 x_2 := (-p - sqrt(p^2 - 4*q))/2 =
-@text 72,552
+@text 72,568
 ## 2  Formulas as text
-@text 72,584
-A formula can also be edited as a line of text,
-which is handy for long ones. Press Ctrl+E or ⌘E
-to switch while you edit a formula.
+@text 72,600
+You can also edit a formula as a line of text, which
+is often faster if it is long. Press Ctrl+E or ⌘E
+while you edit a formula to switch.
 
-*Settings* has the choice for new formulas.
-@text 456,584
-As text, this formula is `(1 + 1/n)^n`:
-@math 456,616
+The settings have an option for new formulas.
+@text 456,600
+As text, this is `(1 + 1/n)^n =`:
+@math 456,632
 n := 1000
-@math 456,656
+@math 456,672
 (1 + 1/n)^n =
-@text 72,712
+@text 72,728
 ## 3  Variables and functions
-@text 72,744
-`:=` defines a name, and `=` shows a value. One
-formula can do both, as the one for $c$ does.
+@text 72,760
+Use `:=` to define a variable and `=` to show a value.
+You can also do both in one formula, as with $c$ here.
 
-A formula uses what is defined above it, or to its
-left at the same height. A name can be defined again,
-which counts from there on.
+A formula can use everything that is defined above
+it, or to its left at the same height. If you define
+a name again, the new value is used from there on.
 
-A function keeps the values it was defined with, so
-$f(5)$ stays the same after $a$ changes.
+A function keeps the values from where it was
+defined. That is why $f(5)$ is still 11 after $a$ changes
+to 10.
 
-Point at a name to see its value and where it is
-defined.
-@math 456,744
+Point at a name to see its value and its definition.
+@math 456,760
 a := 3
-@math 616,744
+@math 616,760
 b := 4
-@math 456,784
+@math 456,800
 c := sqrt(a^2 + b^2) =
-@math 456,824
+@math 456,840
 f(x) := x^2 - a*x + 1
-@math 456,856
+@math 456,872
 f(5) =
-@math 456,896
+@math 456,912
 a := 10
-@math 616,896
+@math 616,912
 f(5) =
 @text 72,1200
 ## 4  Functions with cases
 @text 72,1232
-Type `{` for a function with several cases, and `;`
-for the next case. As text, the one on the right is
+Type `{` to define a function with several cases, and
+`;` to add a case. As text, the example is written as
 `{0 if x < 0; x if x < 5; 5 otherwise}`.
 
-The first condition that holds counts. Conditions
-compare with `=`, `!=`, `<`, `<=`, `>`, and `>=`, and
-are combined with `and`, `or`, and `not`.
+MathGUI uses the first case whose condition is true.
+You can compare values with `=`, `!=`, `<`, `<=`, `>`, and
+`>=`, and combine conditions with `and`, `or`, and `not`.
 @math 456,1256
 r(x) := {0 if x < 0; x if x < 5; 5 otherwise}
 @math 456,1312
@@ -113,14 +114,15 @@ r(8) =
 @text 72,1392
 ## 5  Built-in functions
 @text 72,1424
+These are the most common functions:
 - `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`
 - `sinh`, `cosh`, `tanh`, `exp`, `ln`, `log`, `sqrt`
 - `abs`, `min`, `max`, `mod`, `floor`, `ceil`, `round`
 
-Angles are in radians unless they have a unit. The
-constants $π$ and $e$ are built in, too.
+Angles are in radians unless you add a unit such as
+`deg`. The constants $π$ and $e$ are built in as well.
 
-These names can't be used for anything else.
+You can't use these names for your own variables.
 @math 456,1424
 log(1000) =
 @math 616,1424
@@ -135,82 +137,84 @@ max(3, 7, 5) =
 ln(e^2) =
 @math 456,1544
 atan2(1, 1) = deg
-@text 72,1600
+@text 72,1608
 ## 6  Units
-@text 72,1632
-A unit follows its number: `120 km`, `9.81 m/s^2`.
-To see a result in another unit, type the unit after
-the `=`, as in `v = km/h`.
+@text 72,1640
+Type a unit after its number, as in `120 km` or
+`9.81 m/s^2`. To convert a result, add the unit you
+want after the `=`, for example `v = km/h`.
 
-Units are checked: adding meters to seconds is an
-error, and so is the logarithm of a length.
+MathGUI checks the units in every formula, so you
+can't add meters to seconds by accident.
 
-A name right after a number is always a unit, so $m$
-is free for a mass. To multiply, type `2*m`.
+A name right after a number is always a unit. You can
+still call a variable $m$, but you have to type `2*m` to
+multiply it by 2.
 
-*Help → Constants, Functions, and Units* lists all
-units and also has physical constants to insert.
-@math 456,1632
+All units are listed in
+*Help → Constants, Functions, and Units*, along with
+physical constants that you can insert.
+@math 456,1640
 s := 120 km
-@math 616,1632
+@math 616,1640
 t := 1.5 h
-@math 456,1672
+@math 456,1680
 v := s/t =
-@math 456,1720
+@math 456,1728
 v = km/h
-@math 584,1720
+@math 584,1728
 v = mph
-@math 456,1760
+@math 456,1768
 m := 1200 kg
-@math 616,1760
+@math 616,1768
 sin(30°) =
-@math 456,1800
+@math 456,1808
 E := m*v^2/2 = kWh
-@math 456,1840
+@math 456,1848
 F_g := m*9.81 m/s^2 =
-@text 72,1896
+@text 72,1912
 ## 7  Percent, temperatures, and bytes
-@text 72,1928
-`%` is a unit for one hundredth, so it can be typed
-after a number and after an `=`.
+@text 72,1944
+The percent sign works like a unit for one hundredth.
 
-°C and °F stand for temperatures, not differences.
-A difference is in K, and that is also the unit for
-adding one. They can be typed as `degC` and `degF`.
+Use °C and °F only for temperatures. The difference
+between two temperatures is in K, so you have to type
+`20 °C + 5 K` to add 5 degrees. If you don't have °
+on your keyboard, type `degC` or `degF`.
 
-1 kB is 1000 B, and 1 KiB is 1024 B. A bit is written
-`bit`, and 1 B is 8 bit.
-@math 456,1928
+1 kB is 1000 B, and 1 KiB is 1024 B. The unit for
+bits is `bit`.
+@math 456,1944
 250*(1 + 20%) =
-@math 616,1928
+@math 616,1944
 3/8 = %
-@math 456,1968
+@math 456,1984
 25 °C = °F
-@math 456,2000
+@math 456,2016
 20 °C + 5 K = °C
-@math 456,2032
+@math 456,2048
 30 °C - 20 °C =
-@math 456,2072
+@math 456,2080
 1 GiB = MB
-@math 456,2112
+@math 456,2120
 3 GB/(50 Mbit/s) = min
 @text 72,2320
 ## 8  How results are shown
 @text 72,2352
-MathGUI calculates with all digits and rounds only
-what it shows. *File → Worksheet Format…* sets this
-for the whole worksheet:
+MathGUI rounds results only when it shows them and
+always calculates with the full value. In
+*File → Worksheet Format…*, you can choose
 - the number of significant digits or decimal places
-- powers of ten: scientific, engineering, or never
-- SI prefixes, so that 12500 N is shown as 12.5 kN
-- a decimal point or a comma
+- when results are shown with a power of ten
+- if units get SI prefixes (12.5 kN or 12500 N)
+- a decimal point or a decimal comma
 
-One formula can differ from the others. Click it, and
-use *Edit → More Decimals* and *Fewer Decimals*, or
-*Edit → Powers of Ten*. The first two are also in the
-toolbar.
+To change only one formula, click it and choose
+*More Decimals*, *Fewer Decimals*, or *Powers of Ten* in
+the *Edit* menu. The toolbar also has buttons for the
+decimals.
 @text 456,2352
-The same value, shown differently:
+The same value in different formats:
 @math 456,2384
 π*10^4 =
 @math 456,2416 2 decimals
@@ -220,7 +224,7 @@ The same value, shown differently:
 @math 456,2480 4 digits engineering
 π*10^4 =
 @text 456,2528
-With an SI prefix, and in a unit:
+With an SI prefix and without:
 @math 456,2560
 0.00005 A =
 @math 456,2592
@@ -228,18 +232,18 @@ With an SI prefix, and in a unit:
 @text 72,2648
 ## 9  When something is wrong
 @text 72,2680
-A formula that can't be calculated shows what is
-wrong with a wavy line. Point at it for the reason.
-Everything that doesn't depend on it still works.
+If a formula can't be calculated, a wavy line shows
+where the problem is. Point at the formula to read
+what is wrong. The rest of the worksheet still works.
 
-The formulas on the right are wrong on purpose:
-1. Lengths and times can't be added.
+All formulas on the right contain a mistake:
+1. You can't add a length and a time.
 2. A speed can't be shown in kilograms.
-3. `2x` needs a `*` to be a product.
-4. This name isn't defined above the formula.
-5. The square root of a length has no unit.
+3. There is a `*` missing between 2 and $x$.
+4. The variable $x_3$ is not defined.
+5. MathGUI has no unit for the root of a length.
 
-Can you fix them?
+Try to correct them.
 @math 456,2680
 5 m + 2 s =
 @math 456,2728
@@ -253,15 +257,16 @@ sqrt(9 m) =
 @text 72,2928
 ## 10  Complex numbers
 @text 72,2960
-Type `i` or `j` right after a number: `4i`, `1j`.
-On their own, $i$ and $j$ are ordinary names.
+Type `i` or `j` right after a number to make it
+imaginary, as in `3 + 4i`. The imaginary unit itself
+is `1i`, because $i$ and $j$ alone are ordinary names.
 
-For a magnitude and an angle, type `5@30°`.
-A formula that ends with `= @` shows its value in
-this form.
+You can also enter a complex number by its magnitude
+and angle, as in `5@30°`. Type `= @` at the end to see
+a result like this.
 
-*File → Worksheet Format…* has the choice between $i$
-and $j$ for the whole worksheet.
+In *File → Worksheet Format…*, you can choose if
+results are shown with $i$ or $j$.
 @math 456,2960
 z := 3 + 4i
 @math 576,2960
@@ -281,16 +286,16 @@ z = ∠
 @text 72,3440
 ## 11  Text
 @text 72,3472
-To write text, type `"` on an empty space. Text is
-formatted with Markdown:
+Type `"` on an empty space to write text. You can
+format it with Markdown:
 - `# Title`, `## Section`, and `### Part`
 - `**bold**`, `*italic*`, and code in backticks
 - lists with `-` or `1.` at the beginning of a line
 - `[text](address)` for a link
-- `$A = π*r^2$` for math that isn't calculated
+- `$A = π*r^2$` for a formula within the text
 
-Shift+Return starts a new line. Click the text on
-the right to see how it is written.
+Press Shift+Return to start a new line. Click the
+text on the right to see how it was written.
 @text 456,3472
 ### Kinetic energy
 A body of **mass** $m$ at *speed* $v$ has
@@ -302,65 +307,68 @@ See [Wikipedia](https://en.wikipedia.org/wiki/Kinetic_energy) for more.
 @text 72,3688
 ## 12  Pictures
 @text 72,3720
-*Insert → Picture…* adds a PNG, JPEG, or SVG file. A picture can also be pasted, and on most systems
-dropped on the page. Drag its corner to scale it. The worksheet's file contains its pictures.
-@text 72,3800
+Choose *Insert → Picture…* to add a PNG, JPEG, or SVG file. You can also paste a picture or, on most
+systems, drop it on the page. To change its size, drag its corner. Pictures are saved in the
+worksheet, so you don't need to keep the original files.
+@text 72,3816
 ## 13  Arranging the page
-@text 72,3832
-Click the edge of a region to select it, or drag
-across the page to select several. Shift+click adds
-one more. The regions selected can be dragged or
-moved with the arrow keys.
+@text 72,3848
+Click the edge of a region to select it. To select
+several regions, drag across the page, or hold Shift
+and click one after the other. You can then drag them
+together or move them with the arrow keys.
 
-A region being dragged lines up with the margins and
-with other regions. Hold Alt or Option to place it
-freely.
+While you drag a region, it lines up with the margins
+and with other regions. Hold Alt or Option if you
+don't want this.
 
-The *Arrange* menu aligns and distributes regions.
-Try it: select the three on the right, then choose
-*Align Left* and *Distribute Vertically*.
+The *Arrange* menu can also line up regions. Try it
+with the three texts on the right: select them and
+choose *Align Left*, and then *Distribute Vertically*.
 
-At the caret, Return moves everything below down by
-a line, and Backspace moves it up.
-@text 456,3832
+If you need more space, click where you want it and
+press Return. Backspace removes it again.
+@text 456,3848
 First, select us.
-@text 496,3856
+@text 496,3872
 Then align us.
-@text 472,3928
+@text 472,3944
 Then space us evenly.
-@text 72,4120
+@text 72,4136
 ## 14  Pages, headers, and footers
-@text 72,4152
-*Insert → Page Break* starts a new page at the caret.
-Backspace at the top of that page removes it.
+@text 72,4168
+Choose *Insert → Page Break* to start a new page at the
+caret. Press Backspace at the top of the new page to
+remove it again.
 
-*Insert → Header* and *Footer* add a text at the
-left, in the center, or at the right of every page.
-The footer of this guide is the page number.
+*Insert → Header* and *Insert → Footer* add text that is
+repeated on every page. This guide has the page
+number in its footer.
 
-*File → Worksheet Format…* has the page size and the
-margins.
-@text 456,4152
-These fields fill themselves in:
-- `{page}` is the number of the page
-- `{pages}` is the number of pages
-- `{title}` is the name of the file
-- `{date}` is today's date
+In *File → Worksheet Format…*, you can change the page
+size and the margins.
+@text 456,4168
+Headers and footers can contain
+- `{page}` for the page number
+- `{pages}` for the number of pages
+- `{title}` for the name of the file
+- `{date}` for today's date
 @text 72,4560
 ## 15  Vectors and matrices
 @text 72,4592
-Type `[` for a matrix, `,` for the next column, and
-`;` for the next row: `[1; 2]` is a column, and
-`[1, 2]` is a row.
+Type `[` to enter a vector or a matrix. A comma starts
+the next column and a semicolon the next row, so
+`[1, 2]` is a row and `[1; 2]` is a column.
 
-`*` is the matrix product. On the right, $s$ solves
-the system of equations $A*s = b$.
+The matrix product is written with `*`. The example on
+the right uses it to solve the system of equations
+$A*s = b$.
 
-`transpose(A)`, `det(A)`, `norm(v)`, `dot(a, b)`, and
-`cross(a, b)` do what their names say.
+You can also use the functions `transpose`, `det`,
+`norm`, `dot`, and `cross`.
 
-Matrices next to or below each other are joined into
-one: `[A, b]`.
+To put two matrices next to each other, write them as
+the elements of a new one, as in `[A, b]`.
 @math 456,4608
 A := [3, 1; 1, 2]
 @math 616,4608
@@ -373,61 +381,66 @@ det(A) =
 transpose([1, 2; 3, 4]) =
 @math 456,4776
 [A, b] =
-@text 72,4832
+@text 72,4848
 ## 16  Calculating with each element
-@text 72,4864
-With a dot, an operator or a function is applied to
-each element: `v .+ 1`, `v .* w`, `v.^2`, `sqrt.(v)`.
-Without it, `v + 1` is an error.
+@text 72,4880
+Add a dot to an operator or a function to apply it to
+each element, as in `v .+ 1`, `v .* w`, or `sqrt.(v)`.
+Without the dot, `v + 1` is an error.
 
-A vector can have a unit, and its elements can even
-have different ones: `[3 m; 2 s]`.
-@math 456,4880
+The elements of a vector can have different units,
+for example `[3 m; 2 s]`.
+@math 456,4896
 F := [3; 4] kN
-@math 616,4880
+@math 616,4896
 norm(F) = kN
-@math 456,4936
+@math 456,4952
 F ./ norm(F) =
-@math 616,4936
+@math 616,4952
 sqrt.([4; 9]) =
-@text 72,5008
+@text 72,5024
 ## 17  Parts of a matrix
-@text 72,5040
-An index in brackets gives an element, counted from
-1: `v[1]`, `A[1, 2]`. A range gives several, and `..`
-alone gives a whole row or column.
-@math 456,5040
+@text 72,5056
+You can access an element with its index in brackets,
+as in `v[1]` or `A[1, 2]`. The first element has the
+index 1. Use a range to get several elements, or `..`
+to get a whole row or column.
+@math 456,5056
 A[1, 2] =
-@math 616,5040
+@math 616,5056
 A[1, ..] =
-@math 456,5088
+@math 456,5104
 A[.., 2] =
-@math 616,5088
+@math 616,5104
 b[1..2] =
-@text 72,5144
+@text 72,5168
 ## 18  Ranges and loops
-@text 72,5176
-`0..3` is the column of 0, 1, 2, and 3. Another step
-follows the end: `0..1 step 0.5`.
+@text 72,5200
+The range `0..3` is a column with the numbers 0, 1, 2,
+and 3. If you need a different step, add it at the
+end, as in `0..1 step 0.5`.
 
-`[x^2 for x in v]` has an element for each value of
-`x`. A second `for` makes it a matrix.
-@math 456,5192
+With `for`, you can calculate something for each
+element of a vector, as in `[x^2 for x in v]`. If
+you add a second `for`, the result is a matrix.
+@math 456,5216
 0..1 step 0.5 =
-@math 456,5264
+@math 456,5288
 [k^2 for k in 1..3] =
-@math 456,5328
+@math 456,5352
 [i*j for i in 1..2 for j in 1..3] =
 @text 72,5680
 ## 19  Data and tables
 @text 72,5712
-A column of measurements can be described with
-`count`, `mean`, `stdev`, `min`, `max`, and `sum`.
-`stdev` is the standard deviation of a sample.
+If you enter your measurements as a column, you can
+use them with `count`, `mean`, `stdev`, `min`, `max`, and
+`sum`. The function `stdev` calculates the standard
+deviation of a sample.
 
-`interp(x, X, Y)` reads a table with the columns $X$
-and $Y$. Between two points it goes in a straight
-line, and outside the table it is an error.
+Use `interp(x, X, Y)` to look up a value in a table
+with the columns $X$ and $Y$. MathGUI interpolates
+linearly between the points, but it doesn't go beyond
+the ends of the table.
 @math 456,5752
 D := [4.1; 3.9; 4.3; 4.0] mm
 @math 624,5752
@@ -441,9 +454,10 @@ interp(15, [10; 20], [4; 8]) =
 @text 72,5936
 ## 20  Sums and products
 @text 72,5968
-`sum(k^2 for k in 1..10)` adds up, and `product`
-multiplies. The palette has buttons for both.
-Without a `for`, they take the elements of a vector.
+Type `sum(k^2 for k in 1..10)` for a sum and
+`product(k for k in 1..5)` for a product, or use
+the buttons in the palette. If you already have a
+vector, `sum(v)` adds up its elements.
 @math 456,5984
 sum(k^2 for k in 1..10) =
 @math 616,5984
@@ -453,16 +467,16 @@ sum([1; 2; 3]) =
 @text 72,6104
 ## 21  Integrals and derivatives
 @text 72,6136
-`integral(x^2 for x in 0..1)` is an integral over a
-range, and `derivative(s(t), t)` is a derivative. The
-palette has buttons for them.
+Type `integral(x^2 for x in 0..1)` for an
+integral and `derivative(s(t), t)` for a
+derivative. The palette has buttons for both.
 
-A derivative is calculated at the value that its
-variable has, here $t$. A third argument is its
-order: `derivative(s(t), t, 2)`.
+A derivative needs a value for its variable, which is
+why $t$ is defined in the example. For the second
+derivative, type `derivative(s(t), t, 2)`.
 
-Both are calculated numerically. If a result can't be
-relied on, there is an error instead.
+MathGUI calculates both numerically. It shows an
+error if it can't find an accurate result.
 @math 456,6136
 v(t) := 3 m/s*(1 - exp(-t/(2 s)))
 @math 456,6184
@@ -478,12 +492,13 @@ derivative(s(t), t, 2) =
 @text 72,6384
 ## 22  Solving equations
 @text 72,6416
-`root(cos(x) - x for x in 0..1)` is the first $x$ in
-the range where the expression is 0. To solve an
-equation, subtract one side from the other.
+Use `root(cos(x) - x for x in 0..1)` to find
+the first $x$ between 0 and 1 where the expression is
+zero. To solve an equation, bring everything to one
+side first.
 
-The second example is the time after which $s$, from
-the section above, reaches 5 m.
+The second example uses $s(t)$ from the previous
+section and calculates when it reaches 5 m.
 @math 456,6416
 root(cos(x) - x for x in 0..1) =
 @math 456,6472
@@ -491,23 +506,24 @@ root(s(t) - 5 m for t in 0 s..9 s) =
 @text 72,6800
 ## 23  Plots
 @text 72,6832
-*Insert → Plot* puts a plot at the caret. Double-click
-it to edit it. Its formulas are listed below it:
-- `f(x) for x in 0..10` is a curve
-- `(x(t), y(t)) for t in 0..1` is a curve, too
-- `(X, Y)` are points from two vectors
-- `v` shows the elements of a vector
-- `0 -> a -> b` draws arrows
+Choose *Insert → Plot* to add a plot at the caret. To
+change it later, double-click it. A plot can show
+- a curve: `f(x) for x in 0..10`
+- a parametric curve: `(x(t), y(t)) for t in 0..1`
+- points from two vectors: `(X, Y)`
+- the elements of a vector: `v`
+- arrows: `0 -> a -> b`
 
-Beside each formula is its text for the legend, and
-below them is what the axes show.
+You can type a text for the legend next to each
+formula, and change the axes below them.
 
-To make the plot on the right, type these formulas:
+These are the formulas of the plot on the right:
 1. `u(t) for t in 0..40 ms`, legend `$u(t)$`
 2. `abs(u(t)) for t in 0..40 ms`, legend `rectified`
 
-Click the color of the second and choose *Dashed Line*.
-Type `Voltage` as the *Name* of the y axis.
+To get the dashed line, click the color of the second
+formula and choose *Dashed Line*. The *Name* of the y
+axis is `Voltage`.
 @math 456,6832
 u(t) := 325 V*sin(2*π*(50 Hz)*t)
 @plot 456,6864 264x192
@@ -517,21 +533,22 @@ curve abs(u(t)) for t in 0..40 ms
 label rectified
 style dashed
 y name Voltage
-@text 72,7160
+@text 72,7176
 ## 24  Arrows
-@text 72,7192
-Arrows show complex numbers and forces. Here they
-add two impedances, head to tail:
+@text 72,7208
+Arrows are useful for complex numbers and forces.
+This plot shows how two impedances add up:
 1. `0 -> Z_1 -> Z_1 + Z_2`, legend `parts`
 2. `0 -> Z_1 + Z_2`, legend `$Z_1 + Z_2$`
 
-For the y axis, type `-5 ohm` in *From*. Then
-right-click the plot and choose *Axes Cross at Origin*.
-@math 456,7192
+The y axis starts at `-5 ohm`, which you can enter in
+*From*. If you right-click the plot, you can choose
+*Axes Cross at Origin*.
+@math 456,7208
 Z_1 := 30 Ω
-@math 616,7192
+@math 616,7208
 Z_2 := 20i Ω
-@plot 456,7216 264x192
+@plot 456,7232 264x192
 curve 0 -> Z_1 -> Z_1 + Z_2
 label parts
 curve 0 -> Z_1 + Z_2
@@ -541,13 +558,14 @@ origin on
 @text 72,7920
 ## 25  Data points
 @text 72,7952
-Here a voltage and a current were measured, and $G$
-is the slope of the line that fits them best:
+This plot shows measured voltages and currents
+together with the line that fits them best. The line
+has the slope $G$. These are the two formulas:
 1. `(U_m, I_m)`, legend `measured`
 2. `G*U for U in 0 V..4 V`, legend `$G*U$`
 
-Two vectors of the same length are shown as points.
-The color of a formula also has *Line with Points*.
+To connect the points, click the color of their
+formula and choose *Line with Points*.
 @math 456,7992
 U_m := [0; 1; 2; 3; 4] V
 @math 616,7992
@@ -562,13 +580,13 @@ label $G*U$
 @text 72,8360
 ## 26  Logarithmic axes
 @text 72,8392
-A low-pass filter, whose curve is a straight line
-at high frequencies:
+The gain of a low-pass filter is usually shown with
+logarithmic axes. This plot has only one formula:
 1. `H(f) for f in 10 Hz..100 kHz`
 
-Type `Gain` as the *Name* of the y axis. Right-click
-the plot, and choose *Logarithmic x Axis*,
-*Logarithmic y Axis*, and *Grid Lines*.
+Right-click a plot to choose *Logarithmic x Axis*,
+*Logarithmic y Axis*, or *Grid Lines*. The *Name* of the y
+axis is `Gain` here.
 @math 456,8400
 H(f) := 1/sqrt(1 + (f/(1 kHz))^2)
 @plot 456,8464 264x192
@@ -580,19 +598,19 @@ grid on
 @text 72,8704
 ## 27  Files
 @text 72,8736
-*File → Open…* opens a worksheet. On most systems, one can also be dropped on the window.
-*File → Import…* reads MathCAD files (`.mcdx`) and says what it couldn't translate.
+Choose *File → Open…* to open a worksheet. On most systems, you can also drop the file on the
+window. Use *File → Import…* for worksheets from MathCAD (`.mcdx`). MathGUI tells you if there is
+something it can't import.
 
-*File → Export as PDF…* writes all pages as they are on the screen, in light colors.
-*File → Export as SVG…* makes a picture of the regions selected or, without a selection, of the page.
+*File → Export as PDF…* saves the whole worksheet as a PDF. *File → Export as SVG…* saves the regions
+you have selected as a picture, or the current page if nothing is selected.
 
-MathGUI keeps a copy of unsaved changes. Should it ever end unexpectedly, it offers to restore them
-at the next start.
+If MathGUI closes unexpectedly, it offers to restore your unsaved changes when you start it again.
 @text 72,9040
 ## 28  Example: throwing a ball
 @text 72,9072
-How far does a ball fly, and how high? It leaves
-the hand at speed $v_0$, angle $α$, and height $h_0$.
+A ball is thrown at a speed $v_0$ and an angle $α$
+from a height $h_0$. How far and how high does it fly?
 @math 456,9072
 v_0 := 20 m/s
 @math 616,9072
@@ -636,9 +654,9 @@ y name Height
 @text 72,10160
 ## 29  Example: a resonant circuit
 @text 72,10192
-A resistor, a coil, and a capacitor in series:
-resonant frequency $f_0$, impedance $Z$, and
-current $I$ at frequency $f$.
+A resistor, a coil, and a capacitor are connected
+in series. We want to know the resonant frequency
+$f_0$, the impedance $Z$, and the current $I$.
 @math 456,10192
 R := 100 Ω
 @math 616,10192
@@ -680,4 +698,4 @@ curve I(f) for f in 100 Hz..100 kHz
 x log
 y unit mA
 @text 72,10712
-**Your turn:** press Ctrl+N or ⌘N for an empty worksheet. Ctrl+/ or ⌘/ lists all shortcuts.
+Press Ctrl+N or ⌘N to start your own worksheet.
