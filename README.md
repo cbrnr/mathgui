@@ -28,7 +28,7 @@ MathGUI is in early development.
 
 ## Installation
 
-There is no release yet. The packages are ready for it:
+Download MathGUI from the [latest release](https://github.com/cbrnr/mathgui/releases/latest):
 
 - **macOS** (Apple silicon, macOS 11 or later): open `MathGUI-<version>-macos-arm64.dmg` and drag MathGUI to Applications. The app is signed and notarized.
 - **Windows** (64-bit Windows 10 or 11): run `MathGUI-<version>-windows-x86_64.exe`. It installs MathGUI for the current user, without administrator rights, unless you choose otherwise. The installer isn't signed yet, so SmartScreen may warn about it: click More info, then Run anyway.
