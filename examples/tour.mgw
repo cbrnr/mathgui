@@ -32,9 +32,8 @@ g := 9.81 m/s^2
 A formula can use everything defined above it.
 This one calculates the time the ball takes.
 
-To enter it yourself, click below it and type
-`t:=sqrt(2*h/g`. Then press → until you are
-outside the root, and type `=`.
+To enter it yourself, click below it, type
+`t:=sqrt(2*h/g=`, and press Return.
 @math 456,544
 t := sqrt(2*h/g) =
 @text 72,680
