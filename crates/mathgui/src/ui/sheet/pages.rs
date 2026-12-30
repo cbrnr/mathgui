@@ -223,7 +223,8 @@ impl Sheet {
         let worksheet = &self.state.worksheet;
         let page = worksheet.page_of(at);
         let rest = self.blocks_in(at..worksheet.page_top(page + 1));
-        // Low enough for what reaches far above its line to begin below the margin, but nothing moves down on its page.
+        // Low enough for what reaches far above its line to begin below the margin, but nothing
+        // moves down on its page.
         let above = rest.iter().map(|b| at - b.top + MARGIN_Y);
         let above = above.fold(START, f32::max);
         let on_page = (at - worksheet.page_top(page)).max(2.0 * GRID);
@@ -293,7 +294,8 @@ impl Sheet {
             // As far below what stays as a line is below another.
             (room(&moving, &staying, most + 2.0 * GRID, GRID) - 2.0 * GRID).max(0.0)
         };
-        // The first line with something that would reach into the bottom margin: it stays, and all below it.
+        // The first line with something that would reach into the bottom margin: it stays, and all
+        // below it.
         let line = moving
             .iter()
             .filter(|b| b.bottom - up > top - MARGIN_Y)

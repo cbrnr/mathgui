@@ -1,8 +1,10 @@
 //! A plot laid out in the size it has on the page: an x axis at the bottom and a y axis at the
-//! left, or crossing at 0 if that is asked for, each with an arrow at its end, ticks with their numbers, and its name and unit by the
-//! arrow; a grid if it is asked for; curves, points and arrows; and below them a legend, where there is more than one curve or one that can't be drawn.
+//! left, or crossing at 0 if that is asked for, each with an arrow at its end, ticks with their
+//! numbers, and its name and unit by the arrow; a grid if it is asked for; curves, points and
+//! arrows; and below them a legend, where there is more than one curve or one that can't be drawn.
 //!
-//! The curves are in a frame, which isn't drawn. What reaches out of it is cut off here, so what draws the items needn't.
+//! The curves are in a frame, which isn't drawn. What reaches out of it is cut off here, so what
+//! draws the items needn't.
 //!
 //! Coordinates are in points: x from the plot's left edge, y downward from its top.
 

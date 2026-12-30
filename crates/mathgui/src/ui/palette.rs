@@ -1,12 +1,12 @@
-//! The palette beside the worksheet: buttons that put structures and symbols into what has
-//! the keyboard. In a formula edited graphically they are typed as keys; in one edited as
-//! text they insert text mode's syntax (`sqrt()`, the caret between its parentheses); at the
-//! insertion point they start a formula. Symbols are the predefined constants, Greek letters and the units' symbols
-//! that keyboards lack (`°C`, `Ω`). A text region takes only the symbols: structures
-//! mean something only in formulas. Buttons that can't act are disabled. Their labels are
-//! formulas laid out as the worksheet's are, each centered across its button by its ink;
-//! a group's labels share one baseline, the group's ink centered up and down. A click on a
-//! group's title folds it away, which the settings keep.
+//! The palette beside the worksheet: buttons that put structures and symbols into what has the
+//! keyboard. In a formula edited graphically they are typed as keys; in one edited as text they
+//! insert text mode's syntax (`sqrt()`, the caret between its parentheses); at the insertion point
+//! they start a formula. Symbols are the predefined constants, Greek letters and the units' symbols
+//! that keyboards lack (`°C`, `Ω`). A text region takes only the symbols: structures mean something
+//! only in formulas. Buttons that can't act are disabled. Their labels are formulas laid out as the
+//! worksheet's are, each centered across its button by its ink; a group's labels share one
+//! baseline, the group's ink centered up and down. A click on a group's title folds it away, which
+//! the settings keep.
 
 use std::collections::BTreeSet;
 

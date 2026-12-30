@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use crate::ast::Statement;
 use crate::eval::{Definition, EvalError, Reason, Scope};
 use crate::parse::{ParseError, Placed, parse_expr, parse_graph, parse_placed};
-use crate::plot::{Plot, Traced};
+use crate::plot::{Axis, Plot, Traced};
 use crate::value::Value;
 use crate::worksheet::{Content, Outcome, Results, Worksheet};
 
@@ -46,7 +46,7 @@ enum Known {
         /// What it defined, and the definition's number.
         made: Option<(Definition, u64)>,
     },
-    Plot(Traced),
+    Plot(Arc<Traced>),
 }
 
 /// The definitions made so far, each with its number.
@@ -227,17 +227,17 @@ impl Evaluator {
         so_far: &Numbered,
         used: &mut HashMap<Key, Known>,
         explain: impl Fn(EvalError) -> String,
-    ) -> Traced {
+    ) -> Arc<Traced> {
         let mut names: Vec<String> = Vec::new();
         for curve in &plot.curves {
             if let Ok(graph) = parse_graph(&curve.formula) {
                 graph.names(&mut |name| names.push(name.into()));
             }
         }
-        let limits = [&plot.x.from, &plot.x.to, &plot.y.from, &plot.y.to];
-        for limit in limits.into_iter().flatten() {
-            if let Ok(limit) = parse_expr(limit) {
-                limit.names(&mut |name| names.push(name.into()));
+        let of_axis = |axis: &Axis| [axis.from.clone(), axis.to.clone(), axis.step.clone()];
+        for formula in [&plot.x, &plot.y].into_iter().flat_map(of_axis).flatten() {
+            if let Ok(formula) = parse_expr(&formula) {
+                formula.names(&mut |name| names.push(name.into()));
             }
         }
         // `@` begins no formula.
@@ -247,7 +247,7 @@ impl Evaluator {
             return traced.clone();
         }
         self.computed += 1;
-        let traced = plot.trace(&so_far.scope, explain);
+        let traced = Arc::new(plot.trace(&so_far.scope, explain));
         if traced.errors().is_empty() {
             used.insert(key, Known::Plot(traced.clone()));
         }

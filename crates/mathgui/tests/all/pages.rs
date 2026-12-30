@@ -181,14 +181,7 @@ fn what_fits_on_the_page_before_goes_there_as_the_page_break_goes() {
 fn a_page_is_added_once_the_last_one_is_full() {
     let pages = |content: Content, y: f32| {
         let sheet = Worksheet {
-            regions: vec![Region {
-                rounding: None,
-                powers: None,
-                highlight: None,
-                x: 72.0,
-                y,
-                content,
-            }],
+            regions: vec![Region::new(72.0, y, content)],
             ..Worksheet::default()
         };
         let dir = scratch("full-page");
@@ -463,18 +456,17 @@ fn the_guide_exports_as_a_page_of_pdf_for_each_of_its_own() {
 
 #[test]
 fn pictures_are_exported() {
-    let picture = |y: f32, format, data: Vec<u8>| Region {
-        rounding: None,
-        powers: None,
-        highlight: None,
-        x: 72.0,
-        y,
-        content: Content::Picture(Picture {
-            width: 160.0,
-            height: 80.0,
-            format,
-            data: data.into(),
-        }),
+    let picture = |y: f32, format, data: Vec<u8>| {
+        Region::new(
+            72.0,
+            y,
+            Content::Picture(Picture {
+                width: 160.0,
+                height: 80.0,
+                format,
+                data: data.into(),
+            }),
+        )
     };
     let mut sheet = Worksheet {
         regions: vec![

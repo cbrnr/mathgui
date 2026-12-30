@@ -9,14 +9,7 @@ use proptest::prelude::*;
 const PAGE: f32 = 1120.0;
 
 fn worksheet(breaks: &[usize], lines: &[f32]) -> Worksheet {
-    let region = |&y: &f32| Region {
-        rounding: None,
-        powers: None,
-        highlight: None,
-        x: 72.0,
-        y,
-        content: Content::Math("x".into()),
-    };
+    let region = |&y: &f32| Region::new(72.0, y, Content::Math("x".into()));
     Worksheet {
         breaks: breaks.iter().copied().collect(),
         regions: lines.iter().map(region).collect(),

@@ -800,8 +800,8 @@ fn after_loop_word(text: &[char]) -> bool {
         })
 }
 
-/// The one character for the operator that `c` makes after a `.`: `⊕` for `.+`, `⊖` for `.-`, `⊙` for `.*`, `⊘` for `./`,
-/// `‥` for `..`.
+/// The one character for the operator that `c` makes after a `.`: `⊕` for `.+`, `⊖` for `.-`, `⊙`
+/// for `.*`, `⊘` for `./`, `‥` for `..`.
 pub(crate) fn dotted_sign(c: Option<&char>) -> Option<char> {
     match c? {
         '+' => Some(EACH_PLUS),
@@ -901,8 +901,8 @@ pub fn brackets_at(text: &str, caret: usize) -> Option<(usize, Option<usize>)> {
 }
 
 /// The characters of text mode's `text` that are units, as the parser reads them (see
-/// [`crate::units::unit_nodes`]): `m/s^2` of `9.81 m/s^2`, `km/h` of `v = km/h`; spaces inside a unit
-/// included, in order.
+/// [`crate::units::unit_nodes`]): `m/s^2` of `9.81 m/s^2`, `km/h` of `v = km/h`; spaces inside a
+/// unit included, in order.
 pub fn unit_chars(text: &str) -> Vec<Range<usize>> {
     let read = Read::new(text);
     let mut found = Vec::new();

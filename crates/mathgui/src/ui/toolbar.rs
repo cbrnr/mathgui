@@ -277,10 +277,10 @@ pub fn tools(
     clicked
 }
 
-/// The toolbar on Windows and Linux, where the title bar is the system's: a bar across the
-/// window's top, under the menu bar if it is shown, in the main area's color, a line under
-/// it, as tall as macOS's. With a `menu`, the menu button at its left end; then the other
-/// buttons, the palette's at its right end. The action of a clicked button or menu item, and the menu button's rect.
+/// The toolbar on Windows and Linux, where the title bar is the system's: a bar across the window's
+/// top, under the menu bar if it is shown, in the main area's color, a line under it, as tall as
+/// macOS's. With a `menu`, the menu button at its left end; then the other buttons, the palette's
+/// at its right end. The action of a clicked button or menu item, and the menu button's rect.
 pub fn panel(
     ui: &mut Ui,
     menu: Option<MenuButton>,
@@ -391,11 +391,11 @@ fn zoom_button(ui: &mut Ui, rect: Rect, tool: &Tool, state: &dyn MenuState) -> O
         .and_then(|inner| inner.inner)
 }
 
-/// The button of `tool` in `rect`: filled while hovered or pressed; while it is on (its
-/// menu item checked: a toggle on, or a segment's mode in use), filled as pressed, its icon
-/// in the accent color, but for [`PALETTE`]; grayed out while its menu item is. A segment's fill is inset in the
-/// outline around the segments. Its response, and whether it was clicked. Pressing it never drags the
-/// window.
+/// The button of `tool` in `rect`: filled while hovered or pressed; while it is on (its menu item
+/// checked: a toggle on, or a segment's mode in use), filled as pressed, its icon in the accent
+/// color, but for [`PALETTE`]; grayed out while its menu item is. A segment's fill is inset in the
+/// outline around the segments. Its response, and whether it was clicked. Pressing it never drags
+/// the window.
 fn button(
     ui: &mut Ui,
     rect: Rect,

@@ -1,13 +1,13 @@
-//! Formulas as they are typeset: statements and results turned into the editing tree
-//! ([`Row`]) that the layout draws. `/` becomes a fraction, `^` a superscript, `sqrt(x)` a
-//! radical, the part of a name after `_` a subscript, and a number from 10⁶ up or below
-//! 10⁻⁴ a power of ten, as results show them (`1.5e9` is 1.5×10⁹, with a cross,
-//! which tells the tree that it is one number; it is drawn as a product's dot). A unit follows its number (`5m`; the layout sets it apart and
-//! upright), the units with powers below 0 under a fraction bar. Parentheses go only where
-//! the tree needs them, fewer than in text mode, as a fraction and a superscript already
-//! group their parts. A matrix has its elements in rows and columns, `.+` is ⊕, `.-` is ⊖, `.*` is ⊙, `./` is ⊘,
-//! and `transpose(A)` a raised T after `A`. An integral has its sign, its limits and a `dt`, and
-//! a derivative a `d/dt` before what it is of. The imaginary unit after a number is `i` or `j`, as
+//! Formulas as they are typeset: statements and results turned into the editing tree ([`Row`]) that
+//! the layout draws. `/` becomes a fraction, `^` a superscript, `sqrt(x)` a radical, the part of a
+//! name after `_` a subscript, and a number from 10⁶ up or below 10⁻⁴ a power of ten, as results
+//! show them (`1.5e9` is 1.5×10⁹, with a cross, which tells the tree that it is one number; it is
+//! drawn as a product's dot). A unit follows its number (`5m`; the layout sets it apart and
+//! upright), the units with powers below 0 under a fraction bar. Parentheses go only where the tree
+//! needs them, fewer than in text mode, as a fraction and a superscript already group their parts.
+//! A matrix has its elements in rows and columns, `.+` is ⊕, `.-` is ⊖, `.*` is ⊙, `./` is ⊘, and
+//! `transpose(A)` a raised T after `A`. An integral has its sign, its limits and a `dt`, and a
+//! derivative a `d/dt` before what it is of. The imaginary unit after a number is `i` or `j`, as
 //! [`ImaginaryUnit`] says: text mode reads both, so the tree's text reads back either way.
 
 use crate::ast::{

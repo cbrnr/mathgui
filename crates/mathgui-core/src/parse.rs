@@ -598,7 +598,8 @@ fn command_at(text: &str, start: usize) -> (&str, usize) {
     (&text[from..end], end)
 }
 
-/// The operator beginning with a point that `text` starts with: `.+`, `.-`, `.*`, `./`, `.^`, `.(`, `..`.
+/// The operator beginning with a point that `text` starts with: `.+`, `.-`, `.*`, `./`, `.^`, `.(`,
+/// `..`.
 fn dotted_operator(text: &str) -> Option<Token> {
     let mut chars = text.chars();
     if chars.next() != Some('.') {

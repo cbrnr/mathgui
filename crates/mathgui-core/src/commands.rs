@@ -1,7 +1,7 @@
-//! Backslash commands, as in LaTeX, for characters that keyboards lack: `\alpha` is α,
-//! `\Delta` is Δ. A command is only ever a character, never a structure or a function:
-//! a root is `sqrt`. `\angle` is ∠, the angle sign of `5∠30°`. Text mode's syntax reads them; graphical mode turns them into their
-//! characters as they are typed.
+//! Backslash commands, as in LaTeX, for characters that keyboards lack: `\alpha` is α, `\Delta` is
+//! Δ. A command is only ever a character, never a structure or a function: a root is `sqrt`.
+//! `\angle` is ∠, the angle sign of `5∠30°`. Text mode's syntax reads them; graphical mode turns
+//! them into their characters as they are typed.
 
 use std::ops::Range;
 

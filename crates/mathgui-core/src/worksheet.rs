@@ -79,6 +79,20 @@ pub struct Region {
     pub highlight: Option<Highlight>,
 }
 
+impl Region {
+    /// `content` at `x`, `y`, a formula shown as the worksheet's are.
+    pub fn new(x: f32, y: f32, content: Content) -> Region {
+        Region {
+            x,
+            y,
+            content,
+            rounding: None,
+            powers: None,
+            highlight: None,
+        }
+    }
+}
+
 /// The color a formula is highlighted in.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Highlight {
@@ -207,7 +221,7 @@ pub struct Results {
     /// Of the math regions that aren't empty, in the order they are evaluated.
     pub outcomes: Vec<Outcome>,
     /// Of the plots, by the region's index in [`Worksheet::regions`], in the same order.
-    pub plots: Vec<(usize, Traced)>,
+    pub plots: Vec<(usize, Arc<Traced>)>,
 }
 
 /// What a math region gave: its statement, or none where it doesn't parse; its value if it
@@ -583,8 +597,9 @@ fn report_plot(report: &mut String, plot: &Plot, traced: &Traced) {
 }
 
 impl Outcome {
-    /// The value as the region shows it after its formula, written as `format` says, in the
-    /// unit and form the statement asks for (`3.6 km/h`, `5∠30°`); none for a definition, an expression or an error.
+    /// The value as the region shows it after its formula, written as `format` says, in the unit
+    /// and form the statement asks for (`3.6 km/h`, `5∠30°`); none for a definition, an expression
+    /// or an error.
     pub fn shown(&self, format: ResultFormat) -> Option<String> {
         let value = self.result.as_ref().ok()?.as_ref()?;
         Some(self.write(value, format))

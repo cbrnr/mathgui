@@ -30,13 +30,8 @@ fn only_names_defined_elsewhere_are_looked_up() {
 }
 
 fn sheet(formulas: &[&str]) -> Worksheet {
-    let region = |(i, text): (usize, &&str)| Region {
-        x: 72.0,
-        y: 72.0 + 40.0 * i as f32,
-        content: Content::Math((*text).into()),
-        rounding: None,
-        powers: None,
-        highlight: None,
+    let region = |(i, text): (usize, &&str)| {
+        Region::new(72.0, 72.0 + 40.0 * i as f32, Content::Math((*text).into()))
     };
     Worksheet {
         regions: formulas.iter().enumerate().map(region).collect(),

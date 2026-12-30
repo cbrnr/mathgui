@@ -30,9 +30,9 @@ pub(super) fn is_beside(region: &Region, end: f32) -> bool {
     region.x >= end
 }
 
-/// Places the regions of a `row` across a page between its margins, `start` and `end`: where
-/// they were, but beside one another, further to the left where they would reach over the
-/// end. Those with no room, and those that were beside the page, go into lines of their own. How many regions
+/// Places the regions of a `row` across a page between its margins, `start` and `end`: where they
+/// were, but beside one another, further to the left where they would reach over the end. Those
+/// with no room, and those that were beside the page, go into lines of their own. How many regions
 /// each line holds.
 fn across(row: &mut [(&mut Region, Measured)], start: f32, end: f32) -> Vec<usize> {
     let mut lines = vec![0];

@@ -127,8 +127,8 @@ fn examples(powers: Powers, decimal: DecimalMark) -> String {
         .join("\u{2003}")
 }
 
-/// `number` with its exponent as a power of ten, in characters alone: `2.5\u{B7}10\u{B9}\u{2070}` for
-/// `2.5e10`.
+/// `number` with its exponent as a power of ten, in characters alone: `2.5\u{B7}10\u{B9}\u{2070}`
+/// for `2.5e10`.
 fn superscript(number: &str) -> String {
     let Some((number, exponent)) = number.split_once('e') else {
         return number.to_owned();

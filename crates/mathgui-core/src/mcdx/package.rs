@@ -198,14 +198,7 @@ impl Reader<'_> {
     }
 
     fn add(&mut self, (x, y): (f32, f32), content: Content) {
-        self.regions.push(Region {
-            rounding: None,
-            powers: None,
-            highlight: None,
-            x,
-            y,
-            content,
-        });
+        self.regions.push(Region::new(x, y, content));
     }
 
     fn region(&mut self, region: Node<'_, '_>) {

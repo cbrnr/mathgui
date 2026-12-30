@@ -59,6 +59,21 @@ fn a_change_computes_only_what_it_affects() {
 }
 
 #[test]
+fn a_plot_follows_what_its_axes_go_by() {
+    for said in ["from", "to", "step"] {
+        let sheet = |value: &str| {
+            let axis = format!("x + 1 for x in 0..9\nx {said} {value}");
+            worksheet(&["a := 1", "b := 3", &format!("plot {axis}")])
+        };
+        let mut evaluator = Evaluator::default();
+        computed(&mut evaluator, &sheet("a"));
+        let mut changed = sheet("a");
+        changed.regions[0].content = Content::Math("a := 2".into());
+        assert_eq!(computed(&mut evaluator, &changed), 2, "{said}");
+    }
+}
+
+#[test]
 fn regions_moved_are_computed_only_where_their_names_change() {
     let mut evaluator = Evaluator::default();
     let before = ["x := 1", "y := 2", "x + 1 =", "y + 1 =", "x := 5"];
@@ -158,7 +173,7 @@ proptest! {
             let mut worksheet = worksheet(&formulas);
             // Its regions' order in the file is not that on the page.
             worksheet.regions.reverse();
-            worksheet.regions.push(Region { rounding: None, powers: None, highlight: None, x: 0.0, y: 0.0, content: Content::Math(String::new()) });
+            worksheet.regions.push(Region::new(0.0, 0.0, Content::Math(String::new())));
             let results = evaluator.evaluate(&worksheet, &Arc::default());
             prop_assert_eq!(results, Some(worksheet.evaluate()), "{:?}", formulas);
         }

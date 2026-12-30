@@ -28,28 +28,14 @@ fn traced_as(definitions: &[&str], curves: &[&str], change: impl Fn(&mut Plot)) 
     let mut regions: Vec<Region> = definitions
         .iter()
         .enumerate()
-        .map(|(i, text)| Region {
-            rounding: None,
-            powers: None,
-            highlight: None,
-            x: 0.0,
-            y: i as f32,
-            content: Content::Math((*text).into()),
-        })
+        .map(|(i, text)| Region::new(0.0, i as f32, Content::Math((*text).into())))
         .collect();
-    regions.push(Region {
-        rounding: None,
-        powers: None,
-        highlight: None,
-        x: 0.0,
-        y: 1000.0,
-        content: Content::Plot(Box::new(plot)),
-    });
+    regions.push(Region::new(0.0, 1000.0, Content::Plot(Box::new(plot))));
     let worksheet = Worksheet {
         regions,
         ..Worksheet::default()
     };
-    worksheet.evaluate().plots.remove(0).1
+    worksheet.evaluate().plots[0].1.as_ref().clone()
 }
 
 fn traced(curves: &[&str]) -> Traced {
@@ -696,7 +682,7 @@ proptest! {
         ];
         plot.y = Axis { from: Some(limit.clone()), step: Some(limit.clone()), name: Some(name.clone()), log, ..Axis::default() };
         (plot.equal, plot.grid, plot.origin) = (equal, grid, origin);
-        let region = Region { rounding: None, powers: None, highlight: None, x: 8.0, y: 16.0, content: Content::Plot(Box::new(plot)) };
+        let region = Region::new(8.0, 16.0, Content::Plot(Box::new(plot)));
         let worksheet = Worksheet { regions: vec![region], ..Worksheet::default() };
         prop_assert_eq!(Worksheet::read(&worksheet.write()), Ok(worksheet));
     }

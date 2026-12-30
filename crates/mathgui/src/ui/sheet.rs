@@ -11,22 +11,22 @@
 //! typed, so no computed number looks like a typed one: its result is beside the frame (see
 //! [`live`]), an error below it.
 //!
-//! A click on the page's empty space puts the insertion point there, a blinking caret as tall
-//! as a line of text, where what is typed begins; typing starts a math region at it, and `"`
-//! a text region. A click in a region puts the caret there.
-//! Return ends a region and puts the insertion point below it, past any region in the
-//! way; at the insertion point, Return, Backspace and Delete insert and remove space (see
-//! [`space`]). Shift+Return breaks a text region's line, and in a formula is Return too. Esc ends
-//! any region and selects it (see [`selection`]).
-//! A region left empty is removed. Dragging a region by its edge moves it, from one place
-//! on the grid to the next, and the others selected with it. A formula's or text's place is where its baseline begins,
+//! A click on the page's empty space puts the insertion point there, a blinking caret as tall as a
+//! line of text, where what is typed begins; typing starts a math region at it, and `"` a text
+//! region. A click in a region puts the caret there. Return ends a region and puts the insertion
+//! point below it, past any region in the way; at the insertion point, Return, Backspace and Delete
+//! insert and remove space (see [`space`]). Shift+Return breaks a text region's line, and in a
+//! formula is Return too. Esc ends any region and selects it (see [`selection`]). A region left
+//! empty is removed. Dragging a region by its edge moves it, from one place on the grid to the
+//! next, and the others selected with it. A formula's or text's place is where its baseline begins,
 //! typeset or edited; a picture's is its left top corner. Every change can be undone.
 //!
 //! A plot is edited in a panel below it (see [`plots`]).
 //!
-//! A picture comes from Insert → Picture…, a file dropped on the page or a picture pasted;
-//! it goes at the insertion point (a file dropped where it is dropped), at most as wide as
-//! the page. A click anywhere on it selects it, a drag moves it, and dragging its corner scales it, keeping its proportions.
+//! A picture comes from Insert → Picture…, a file dropped on the page or a picture pasted; it goes
+//! at the insertion point (a file dropped where it is dropped), at most as wide as the page. A
+//! click anywhere on it selects it, a drag moves it, and dragging its corner scales it, keeping its
+//! proportions.
 
 mod aids;
 mod align;
@@ -39,9 +39,11 @@ mod plots;
 mod selection;
 mod space;
 
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use eframe::egui::text::{CCursor, CCursorRange};
 use eframe::egui::text_edit::TextEditState;
@@ -57,7 +59,7 @@ use mathgui_core::mcdx::Measured;
 use mathgui_core::pages::MARGIN_Y;
 use mathgui_core::parse::{parse, parse_graph};
 use mathgui_core::parts::{self, Levels};
-use mathgui_core::plot::{COLORS, Field};
+use mathgui_core::plot::{COLORS, Field, Traced};
 use mathgui_core::print::tidy;
 use mathgui_core::reference::Physical;
 use mathgui_core::rows::{Caret, Node, Row};
@@ -170,16 +172,17 @@ struct Drawn {
 
 /// A region laid out to be shown, kept from frame to frame, with what it was laid out from.
 struct Laid {
-    /// What it holds, its index, the results shown (their number), how its own is
-    /// written, and the worksheet's look:
-    /// it is laid out again once one of them differs.
+    /// What it holds, how its result is written, and the worksheet's look.
     content: Content,
-    index: usize,
-    results: Option<u64>,
     format: ResultFormat,
     look: Look,
-    /// What it shows after its text.
+    /// What it shows after its text, and what is at fault in that; what a plot shows.
     shown: Shown,
+    place: Option<Range<usize>>,
+    traced: Option<Arc<Traced>>,
+    /// The results that is from (their number), and its index then: only with others is it
+    /// looked up again, and laid out again only if it differs.
+    found: Cell<(Option<u64>, usize)>,
     typeset: Typeset,
     /// Where a formula that fails is marked (see [`Formula::below`]).
     fault: Option<(f32, f32, f32)>,
@@ -431,14 +434,10 @@ impl Sheet {
         self.deselect(ctx);
         let id = self.new_id();
         self.change(None, |state| {
-            state.worksheet.regions.push(Region {
-                rounding: None,
-                powers: None,
-                highlight: None,
-                x: at.x,
-                y: at.y,
-                content: Content::Picture(picture),
-            });
+            state
+                .worksheet
+                .regions
+                .push(Region::new(at.x, at.y, Content::Picture(picture)));
             state.ids.push(id);
         });
         self.selected = vec![id];
@@ -616,8 +615,9 @@ impl Sheet {
         });
     }
 
-    /// The tree formula `id`, or a formula of plot `id`, is shown and edited as: its statement typeset if its text
-    /// parses; otherwise the tree graphical mode made for the text, or its characters.
+    /// The tree formula `id`, or a formula of plot `id`, is shown and edited as: its statement
+    /// typeset if its text parses; otherwise the tree graphical mode made for the text, or its
+    /// characters.
     fn rows_for(&self, id: u64, text: &str) -> Row {
         let (parses, typeset): (_, fn(&str, ImaginaryUnit) -> Row) = if self.is_plot(id) {
             (parse_graph(text).is_ok(), typeset::graph_formula)
@@ -774,14 +774,7 @@ impl Sheet {
     /// its name into the formula.
     pub fn define(&mut self, ctx: &egui::Context, constant: &Physical) {
         let definition = constant.definition();
-        let region = |x: f32, y: f32| Region {
-            rounding: None,
-            powers: None,
-            highlight: None,
-            x,
-            y,
-            content: Content::Math(definition.clone()),
-        };
+        let region = |x: f32, y: f32| Region::new(x, y, Content::Math(definition.clone()));
         if !self.can_define() {
             return;
         }
@@ -1620,9 +1613,9 @@ impl Sheet {
         }
     }
 
-    /// The colors a formula showing `shown` is drawn in: its results dimmed while a
-    /// calculation that will replace them takes long, all of it red with an error. So are a plot's and those
-    /// in a PDF; on the page, only the part at fault is marked ([`paint_fault`]).
+    /// The colors a formula showing `shown` is drawn in: its results dimmed while a calculation
+    /// that will replace them takes long, all of it red with an error. So are a plot's and those in
+    /// a PDF; on the page, only the part at fault is marked ([`paint_fault`]).
     fn inks(&self, shown: &Shown, colors: &Colors) -> Inks {
         let error = matches!(shown, Shown::Error(_));
         let ink = if error { colors.error } else { colors.ink };
@@ -1685,17 +1678,28 @@ impl Sheet {
     fn laid(&mut self, index: usize) -> Rc<Laid> {
         let id = self.state.ids[index];
         let content = &self.state.worksheet.regions[index].content;
-        let results = self.calculator.latest().map(|r| r.generation);
-        if let Some(laid) = self.laid.get(&id)
-            && laid.content == *content
-            && laid.index == index
-            && laid.results == results
-            && laid.format == self.format_of(index)
-            && laid.look == self.look()
+        let found = (self.calculator.latest().map(|r| r.generation), index);
+        let kept = self.laid.get(&id).filter(|laid| {
+            laid.content == *content
+                && laid.format == self.format_of(index)
+                && laid.look == self.look()
+        });
+        if let Some(laid) = kept
+            && laid.found.get() == found
         {
             return laid.clone();
         }
         let shown = self.shown(index);
+        let place = self.fault(index);
+        let traced = self.traced(index).cloned();
+        if let Some(laid) = kept
+            && laid.shown == shown
+            && laid.place == place
+            && laid.traced.as_ref().map(Arc::as_ptr) == traced.as_ref().map(Arc::as_ptr)
+        {
+            laid.found.set(found);
+            return laid.clone();
+        }
         let typeset = self.typeset(index, &shown);
         let fault = match content {
             Content::Math(text) => self.fault_in(index, &self.rows_for(id, text), &typeset),
@@ -1703,8 +1707,9 @@ impl Sheet {
         };
         let laid = Rc::new(Laid {
             content: content.clone(),
-            index,
-            results,
+            place,
+            traced,
+            found: Cell::new(found),
             format: self.format_of(index),
             look: self.look(),
             typeset,
@@ -2213,11 +2218,11 @@ impl Sheet {
         }
     }
 
-    /// Formula `index` edited in graphical mode: typeset with its caret and selection, an
-    /// error below it, and the edge around it to drag or select it by. A click in it moves the caret
-    /// there; with Shift, it selects up to there. A drag in it selects from where it began
-    /// to the pointer. A double-click selects the operand under the pointer, a triple-click
-    /// the whole formula.
+    /// Formula `index` edited in graphical mode: typeset with its caret and selection, an error
+    /// below it, and the edge around it to drag or select it by. A click in it moves the caret
+    /// there; with Shift, it selects up to there. A drag in it selects from where it began to the
+    /// pointer. A double-click selects the operand under the pointer, a triple-click the whole
+    /// formula.
     fn graphical_region(&mut self, ui: &mut Ui, index: usize, colors: &Colors) {
         let zoom = self.zoom;
         let ctx = ui.ctx().clone();
@@ -2616,14 +2621,10 @@ impl Sheet {
         let group = self.group;
         self.clear_selection();
         self.change(Some(group), |state| {
-            state.worksheet.regions.push(Region {
-                rounding: None,
-                powers: None,
-                highlight: None,
-                x: point.x,
-                y: point.y,
-                content,
-            });
+            state
+                .worksheet
+                .regions
+                .push(Region::new(point.x, point.y, content));
             state.ids.push(id);
         });
         self.editing = Some((id, group));
@@ -2986,7 +2987,7 @@ fn text_mode_levels(
     if !up && !down {
         return;
     }
-    let mut state = TextEditState::load(ctx, id).unwrap_or_default();
+    let state = TextEditState::load(ctx, id).unwrap_or_default();
     let Some(range) = state.cursor.char_range() else {
         return;
     };
@@ -2998,11 +2999,7 @@ fn text_mode_levels(
         levels.narrow(&now).map(|(_, narrower)| narrower)
     };
     if let Some(selected) = selected {
-        state.cursor.set_char_range(Some(CCursorRange::two(
-            CCursor::new(selected.start),
-            CCursor::new(selected.end),
-        )));
-        state.store(ctx, id);
+        select_chars(ctx, id, selected);
     }
 }
 
@@ -3029,12 +3026,7 @@ fn select_clicked_operand(
         })
     };
     if let Some(range) = selected {
-        let mut state = TextEditState::load(ctx, response.id).unwrap_or_default();
-        state.cursor.set_char_range(Some(CCursorRange::two(
-            CCursor::new(range.start),
-            CCursor::new(range.end),
-        )));
-        state.store(ctx, response.id);
+        select_chars(ctx, response.id, range);
         ctx.request_repaint();
     }
 }
@@ -3136,10 +3128,14 @@ fn replaced(text: &str, chars: Range<usize>, new: &str) -> String {
 
 /// Puts the caret of the text field `id` after its `chars`th character.
 fn caret_to(ctx: &egui::Context, id: Id, chars: usize) {
+    select_chars(ctx, id, chars..chars);
+}
+
+/// Selects `chars` in the text field `id`.
+fn select_chars(ctx: &egui::Context, id: Id, chars: Range<usize>) {
     let mut state = TextEditState::load(ctx, id).unwrap_or_default();
-    state
-        .cursor
-        .set_char_range(Some(CCursorRange::one(CCursor::new(chars))));
+    let range = CCursorRange::two(CCursor::new(chars.start), CCursor::new(chars.end));
+    state.cursor.set_char_range(Some(range));
     state.store(ctx, id);
 }
 

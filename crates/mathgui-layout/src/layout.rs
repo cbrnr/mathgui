@@ -1,14 +1,14 @@
-//! A formula's editing tree laid out as TeX lays out math, with the font's MATH constants:
-//! glyphs on baselines, fraction bars, placeholders and paths, a stop for every place the
-//! caret can be, and each row's box, to draw a selection in. Fractions keep their numerator and denominator at full size; scripts
-//! are smaller, and a superscript after a subscript goes above it. A name of one letter is
-//! set in math italic, a longer one (`sin`, `max`) upright; a unit after a number is
+//! A formula's editing tree laid out as TeX lays out math, with the font's MATH constants: glyphs
+//! on baselines, fraction bars, placeholders and paths, a stop for every place the caret can be,
+//! and each row's box, to draw a selection in. Fractions keep their numerator and denominator at
+//! full size; scripts are smaller, and a superscript after a subscript goes above it. A name of one
+//! letter is set in math italic, a longer one (`sin`, `max`) upright; a unit after a number is
 //! upright, a thin space after its number (`5 m`, see [`unit_roles_in`]); a sign with nothing
 //! before it to operate on (`-x`, `x ≔ -1`) has no space around it. The cases of a piecewise
 //! definition go one below the other after a brace, their values and conditions in columns; the
-//! elements of a matrix in rows and columns between brackets. A sum has its limits below and
-//! above its sign, an integral beside it, with an upright `d` before its variable; a derivative is
-//! a fraction of such `d`s before what it is of.
+//! elements of a matrix in rows and columns between brackets. A sum has its limits below and above
+//! its sign, an integral beside it, with an upright `d` before its variable; a derivative is a
+//! fraction of such `d`s before what it is of.
 //!
 //! Coordinates are in points: x from the formula's left edge, y downward from its baseline.
 
@@ -201,11 +201,11 @@ impl Formula {
         Some((x(mark.nodes.start)?, x(mark.nodes.end)?, bottom))
     }
 
-    /// Where the caret goes from `caret` with the up arrow (`up`) or the down arrow, in the
-    /// formula laid out from `root`: from a denominator to its numerator and back, at the
-    /// place nearest across; between the limits of a sum; from a case's value or condition to that of the case above or
-    /// below, and an element of a matrix likewise; out of a superscript down and out of a subscript up, after it.
-    /// `None` where it stays.
+    /// Where the caret goes from `caret` with the up arrow (`up`) or the down arrow, in the formula
+    /// laid out from `root`: from a denominator to its numerator and back, at the place nearest
+    /// across; between the limits of a sum; from a case's value or condition to that of the case
+    /// above or below, and an element of a matrix likewise; out of a superscript down and out of a
+    /// subscript up, after it. `None` where it stays.
     pub fn vertical(&self, root: &Row, caret: &Caret, up: bool) -> Option<Caret> {
         let x = self.stop(caret)?.x;
         for depth in (0..caret.path.len()).rev() {
@@ -555,13 +555,9 @@ impl Layout<'_, '_> {
             };
             let width = rect.right + pad;
             return Formula {
-                insets: Vec::new(),
-                units: Vec::new(),
-                commands: Vec::new(),
                 width,
                 ascent: strut_ascent,
                 descent: strut_descent,
-                nodes: Vec::new(),
                 items: vec![Item::Placeholder(rect)],
                 carets: vec![stop(0, pad, path)],
                 rows: vec![RowBox {
@@ -573,6 +569,7 @@ impl Layout<'_, '_> {
                         bottom: strut_descent,
                     },
                 }],
+                ..Formula::default()
             };
         }
         let mut laid = Formula {
@@ -791,9 +788,6 @@ impl Layout<'_, '_> {
             Class::Punctuation => (0.0, 3.0 / 18.0 * size),
         };
         Formula {
-            insets: Vec::new(),
-            units: Vec::new(),
-            commands: Vec::new(),
             width: before + glyph.advance + after,
             ascent: glyph.ascent,
             descent: glyph.descent,
@@ -804,9 +798,7 @@ impl Layout<'_, '_> {
                 size,
                 face: Face::Math,
             }],
-            carets: Vec::new(),
-            rows: Vec::new(),
-            nodes: Vec::new(),
+            ..Formula::default()
         }
     }
 
@@ -959,9 +951,6 @@ impl Layout<'_, '_> {
         let pad = 0.12 * size;
         let width = num.width.max(den.width) + 2.0 * pad;
         let mut laid = Formula {
-            insets: Vec::new(),
-            units: Vec::new(),
-            commands: Vec::new(),
             width,
             ascent: up + num.ascent,
             descent: down + den.descent,
@@ -971,9 +960,7 @@ impl Layout<'_, '_> {
                 right: width - pad / 2.0,
                 bottom: -axis + rule / 2.0,
             })],
-            carets: Vec::new(),
-            rows: Vec::new(),
-            nodes: Vec::new(),
+            ..Formula::default()
         };
         let (num_x, den_x) = ((width - num.width) / 2.0, (width - den.width) / 2.0);
         laid.place(num, num_x, -up);
@@ -992,9 +979,6 @@ impl Layout<'_, '_> {
         let height = bottom - top;
         let end = surd + 0.05 * size + body.width + 0.08 * size;
         let mut laid = Formula {
-            insets: Vec::new(),
-            units: Vec::new(),
-            commands: Vec::new(),
             width: end + 0.07 * size,
             ascent: -top + rule / 2.0 + extra,
             descent: bottom + rule / 2.0,
@@ -1008,9 +992,7 @@ impl Layout<'_, '_> {
                 ],
                 width: rule,
             }],
-            carets: Vec::new(),
-            rows: Vec::new(),
-            nodes: Vec::new(),
+            ..Formula::default()
         };
         laid.place(body, surd + 0.05 * size, 0.0);
         laid
@@ -1146,9 +1128,6 @@ impl Layout<'_, '_> {
         let fits = body.ascent <= open.ascent && body.descent <= open.descent;
         if fits {
             let mut laid = Formula {
-                insets: Vec::new(),
-                units: Vec::new(),
-                commands: Vec::new(),
                 width: open.advance + body.width + close.advance,
                 ascent: open.ascent,
                 descent: open.descent,
@@ -1168,9 +1147,7 @@ impl Layout<'_, '_> {
                         face: Face::Math,
                     },
                 ],
-                carets: Vec::new(),
-                rows: Vec::new(),
-                nodes: Vec::new(),
+                ..Formula::default()
             };
             laid.place(body, open.advance, 0.0);
             return laid;
@@ -1194,9 +1171,6 @@ impl Layout<'_, '_> {
                 .collect()
         };
         let mut laid = Formula {
-            insets: Vec::new(),
-            units: Vec::new(),
-            commands: Vec::new(),
             width: 2.0 * width + body.width,
             ascent: -top,
             descent: bottom,
@@ -1213,9 +1187,7 @@ impl Layout<'_, '_> {
                     width: stroke,
                 },
             ],
-            carets: Vec::new(),
-            rows: Vec::new(),
-            nodes: Vec::new(),
+            ..Formula::default()
         };
         laid.place(body, width, 0.0);
         laid

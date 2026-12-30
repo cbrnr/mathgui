@@ -22,30 +22,9 @@ fn reads_regions_and_writes_them_back() {
     assert_eq!(
         worksheet.regions,
         [
-            Region {
-                rounding: None,
-                powers: None,
-                highlight: None,
-                x: 72.0,
-                y: 72.0,
-                content: Content::Math("f(x) := x^2 + 1".into())
-            },
-            Region {
-                rounding: None,
-                powers: None,
-                highlight: None,
-                x: 300.0,
-                y: 72.5,
-                content: Content::Text("Notes\n\n@ here".into())
-            },
-            Region {
-                rounding: None,
-                powers: None,
-                highlight: None,
-                x: 72.0,
-                y: 120.0,
-                content: Content::Math(String::new())
-            },
+            Region::new(72.0, 72.0, Content::Math("f(x) := x^2 + 1".into())),
+            Region::new(300.0, 72.5, Content::Text("Notes\n\n@ here".into())),
+            Region::new(72.0, 120.0, Content::Math(String::new())),
         ]
     );
     assert_eq!(
@@ -210,19 +189,16 @@ a =
 fn a_picture_keeps_its_bytes_in_lines_of_base64() {
     let data: Vec<u8> = (0..=255).collect();
     let worksheet = Worksheet {
-        regions: vec![Region {
-            rounding: None,
-            powers: None,
-            highlight: None,
-            x: 72.0,
-            y: 120.0,
-            content: Content::Picture(Picture {
+        regions: vec![Region::new(
+            72.0,
+            120.0,
+            Content::Picture(Picture {
                 width: 240.0,
                 height: 160.5,
                 format: Format::Png,
                 data: data.clone().into(),
             }),
-        }],
+        )],
         ..Worksheet::default()
     };
     let text = worksheet.write();

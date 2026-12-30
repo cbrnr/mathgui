@@ -1,6 +1,6 @@
-//! How a worksheet looks: how its results are rounded and written, the letter of the
-//! imaginary unit, the decimal mark, and whether units are set apart. It is the document's, kept in its file, so
-//! that it looks the same wherever it is opened.
+//! How a worksheet looks: how its results are rounded and written, the letter of the imaginary
+//! unit, the decimal mark, and whether units are set apart. It is the document's, kept in its file,
+//! so that it looks the same wherever it is opened.
 
 use std::fmt;
 

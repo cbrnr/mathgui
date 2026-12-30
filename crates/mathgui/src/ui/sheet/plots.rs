@@ -1,12 +1,12 @@
 //! Plots on the page, and the panel they are edited in.
 //!
-//! A double-click on a plot (its tooltip says so), or Return with it selected, edits it: a panel below it, over
-//! whatever is there, lists its formulas with their colors, a line for the next one after them,
-//! and what is said about the axes, with what they show by themselves where nothing is. One of
-//! these texts is edited at a time (`Sheet::field`), a formula graphically or as text as any
+//! A double-click on a plot (its tooltip says so), or Return with it selected, edits it: a panel
+//! below it, over whatever is there, lists its formulas with their colors, a line for the next one
+//! after them, and what is said about the axes, with what they show by themselves where nothing is.
+//! One of these texts is edited at a time (`Sheet::field`), a formula graphically or as text as any
 //! other, the rest as text; a click or Tab goes to another, as does a click on the axes' numbers
-//! and names in the plot. Return goes to the next formula, and from the empty line at the
-//! end leaves the plot; Backspace in an empty formula removes it.
+//! and names in the plot. Return goes to the next formula, and from the empty line at the end
+//! leaves the plot; Backspace in an empty formula removes it.
 //!
 //! At the right of each formula is what the legend says in its place, and a click on its color
 //! opens a menu of colors and lines. A right click on the plot has its logarithmic axes, the
@@ -16,6 +16,7 @@
 //! most of the time, the plot stays as it was, the curve dimmed.
 
 use std::rc::Rc;
+use std::sync::Arc;
 
 use eframe::egui::{
     self, Color32, Context, CursorIcon, FontId, Id, Key, Modifiers, Pos2, Rect, Sense, Stroke,
@@ -87,7 +88,7 @@ const DIMMED: f32 = 0.35;
 pub(super) struct Sound {
     key: (Option<u64>, Option<Field>, [f32; 2], Notation),
     plot: Plot,
-    traced: Traced,
+    traced: Arc<Traced>,
     typeset: Rc<Typeset>,
 }
 
@@ -261,14 +262,11 @@ impl Sheet {
         self.group += 1;
         let group = self.group;
         self.change(Some(group), |state| {
-            state.worksheet.regions.push(Region {
-                rounding: None,
-                powers: None,
-                highlight: None,
-                x: at.x,
-                y: at.y,
-                content: Content::Plot(Box::new(Plot::new(width, SIZE.y))),
-            });
+            state.worksheet.regions.push(Region::new(
+                at.x,
+                at.y,
+                Content::Plot(Box::new(Plot::new(width, SIZE.y))),
+            ));
             state.ids.push(id);
         });
         self.edit_field(ctx, id, Field::Curve(0), None);
@@ -560,7 +558,7 @@ impl Sheet {
 
     /// What plot `index` shows, from the newest results: also while only its size and its looks
     /// changed since. None before they are there.
-    pub(super) fn traced(&self, index: usize) -> Option<&Traced> {
+    pub(super) fn traced(&self, index: usize) -> Option<&Arc<Traced>> {
         let results = self.calculator.latest()?;
         let Content::Plot(then) = &results.worksheet.regions.get(index)?.content else {
             return None;
@@ -653,7 +651,10 @@ impl Sheet {
         if ui.is_rect_visible(rect) {
             typeset.paint(ui.painter(), rect.min, zoom, &inks);
         }
-        let errors: Vec<String> = self.traced(index).map(Traced::errors).unwrap_or_default();
+        let errors: Vec<String> = self
+            .traced(index)
+            .map(|traced| traced.errors())
+            .unwrap_or_default();
         let failed = !errors.is_empty() && !edited;
         let (handle, corner) = self.box_edges(ui, id, rect, &label, failed, colors);
         if edited {

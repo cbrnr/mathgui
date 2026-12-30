@@ -7,8 +7,6 @@
 //! region's editing and selects it, ⌘A selects all, Tab goes to the next region, and
 //! Shift with the arrow keys spans the rectangle from the insertion point.
 
-use eframe::egui::text::{CCursor, CCursorRange};
-use eframe::egui::text_edit::TextEditState;
 use eframe::egui::{self, Color32, Event, Key, Modifiers, Pos2, Rect, Vec2, pos2, vec2};
 use mathgui_core::arrange::{Arrangement, Block, arrange};
 use mathgui_core::worksheet::Content;
@@ -17,7 +15,7 @@ use crate::menu::ContextMenu;
 
 use super::headers::slot_id;
 use super::pages::right;
-use super::{Colors, GRID, ROUNDED, Sheet, State, align, draw_outline, snap};
+use super::{Colors, GRID, ROUNDED, Sheet, State, align, draw_outline, select_chars, snap};
 
 /// The arrow keys, and the step of the grid each goes.
 const ARROWS: [(Key, Vec2); 4] = [
@@ -134,20 +132,10 @@ impl Sheet {
             };
             let chars = self.edited_text(index).chars().count();
             let text_id = self.text_id(id);
-            let mut state = TextEditState::load(ctx, text_id).unwrap_or_default();
-            state.cursor.set_char_range(Some(CCursorRange::two(
-                CCursor::new(0),
-                CCursor::new(chars),
-            )));
-            state.store(ctx, text_id);
+            select_chars(ctx, text_id, 0..chars);
         } else if let Some(slot) = self.header_edited() {
             let chars = self.header_text(slot).chars().count();
-            let mut state = TextEditState::load(ctx, slot_id(slot)).unwrap_or_default();
-            state.cursor.set_char_range(Some(CCursorRange::two(
-                CCursor::new(0),
-                CCursor::new(chars),
-            )));
-            state.store(ctx, slot_id(slot));
+            select_chars(ctx, slot_id(slot), 0..chars);
         } else {
             self.point = None;
             self.marquee = None;
@@ -433,9 +421,9 @@ impl Sheet {
             .collect()
     }
 
-    /// Moves region `id` with a drag of its edge, `handle`, and with it the others selected
-    /// if it is: from one place on the grid to the next as the pointer goes, or in
-    /// line with what is near (see [`align`]), their distances kept. Undo takes the whole drag back.
+    /// Moves region `id` with a drag of its edge, `handle`, and with it the others selected if it
+    /// is: from one place on the grid to the next as the pointer goes, or in line with what is near
+    /// (see [`align`]), their distances kept. Undo takes the whole drag back.
     pub(super) fn drag(&mut self, handle: &egui::Response, id: u64) {
         if handle.drag_started_by(egui::PointerButton::Primary) {
             let mut ids = vec![id];

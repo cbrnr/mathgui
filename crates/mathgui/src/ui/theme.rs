@@ -3,10 +3,10 @@
 //! the system's accent color, and glyphs unhinted on macOS, as macOS draws them (their
 //! weight comes from the font, see [`crate::ui::fonts`]).
 //!
-//! Text has at least WCAG's 4.5:1 against the panels, weak text too (egui's default weak
-//! text, its normal text at 60 % opacity, had less than 3:1). Controls get a border, so that
-//! checkboxes and radio buttons stand out from the panel. Windows and menus cast their shadow as the system's do: on all
-//! four sides, a little lower than the window, so weakest at the top.
+//! Text has at least WCAG's 4.5:1 against the panels, weak text too (egui's default weak text, its
+//! normal text at 60 % opacity, had less than 3:1). Controls get a border, so that checkboxes and
+//! radio buttons stand out from the panel. Windows and menus cast their shadow as the system's do:
+//! on all four sides, a little lower than the window, so weakest at the top.
 
 use eframe::egui::{self, Color32, Rgba, Stroke, Visuals};
 use mathgui_core::worksheet::Highlight;
@@ -162,8 +162,9 @@ pub fn button_row(ui: &mut egui::Ui, add_buttons: impl FnOnce(&mut egui::Ui)) {
 /// the content areas of the systems' own apps are darker than their sidebars.
 pub const CONTENT_DARK: Color32 = Color32::from_gray(20);
 
-/// The color of the header bar (unified with macOS's title bar): white in light mode, as the content areas of the systems' own apps are,
-/// [`CONTENT_DARK`] in dark mode. The menu bar egui draws keeps the panels' color.
+/// The color of the header bar (unified with macOS's title bar): white in light mode, as the
+/// content areas of the systems' own apps are, [`CONTENT_DARK`] in dark mode. The menu bar egui
+/// draws keeps the panels' color.
 pub fn content_fill(visuals: &Visuals) -> Color32 {
     if visuals.dark_mode {
         CONTENT_DARK

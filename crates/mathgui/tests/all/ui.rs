@@ -132,14 +132,7 @@ pub fn regions(harness: &Harness<'_, App>) -> Vec<Region> {
 }
 
 pub fn math(x: f32, y: f32, text: &str) -> Region {
-    Region {
-        rounding: None,
-        powers: None,
-        highlight: None,
-        x,
-        y,
-        content: Content::Math(text.into()),
-    }
+    Region::new(x, y, Content::Math(text.into()))
 }
 
 /// Types formulas from the page's (72, 72) down, each ended with Return.
@@ -229,14 +222,11 @@ fn a_quote_starts_a_text_region() {
     press(&mut harness, Key::Escape);
     assert_eq!(
         regions(&harness),
-        [Region {
-            rounding: None,
-            powers: None,
-            highlight: None,
-            x: 200.0,
-            y: 400.0,
-            content: Content::Text("Notes\nmore".into())
-        }]
+        [Region::new(
+            200.0,
+            400.0,
+            Content::Text("Notes\nmore".into())
+        )]
     );
     assert_eq!(harness.state().sheet().editing(), None);
 }
@@ -2791,14 +2781,7 @@ fn rect_of(harness: &Harness<'_, App>, index: usize) -> egui::Rect {
 #[test]
 fn a_region_out_of_sight_is_drawn_once_scrolled_to_with_its_newest_result() {
     let mut harness = window();
-    let region = |y: f32, text: &str| Region {
-        rounding: None,
-        powers: None,
-        highlight: None,
-        x: 72.0,
-        y,
-        content: Content::Math(text.into()),
-    };
+    let region = |y: f32, text: &str| Region::new(72.0, y, Content::Math(text.into()));
     let worksheet = Worksheet {
         regions: vec![region(72.0, "x := 1"), region(3000.0, "x =")],
         ..Worksheet::default()

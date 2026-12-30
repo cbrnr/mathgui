@@ -157,11 +157,11 @@ impl Row {
         })
     }
 
-    /// The row as text mode's syntax: a fraction and its parts in parentheses, a superscript
-    /// after `^` in parentheses, a subscript after `_`, a root as `sqrt(…)`, a power of ten
-    /// after a cross (`1.5×10⁹`, as formulas are typeset) as an exponent (`1.5e9`), `≔` as
-    /// `:=`, cases in braces (`{0 if x<0; x otherwise}`), a matrix and an index in brackets, and an empty row as [`PLACEHOLDER`]. Read by the parser, it means what the tree
-    /// shows.
+    /// The row as text mode's syntax: a fraction and its parts in parentheses, a superscript after
+    /// `^` in parentheses, a subscript after `_`, a root as `sqrt(…)`, a power of ten after a cross
+    /// (`1.5×10⁹`, as formulas are typeset) as an exponent (`1.5e9`), `≔` as `:=`, cases in braces
+    /// (`{0 if x<0; x otherwise}`), a matrix and an index in brackets, and an empty row as
+    /// [`PLACEHOLDER`]. Read by the parser, it means what the tree shows.
     pub fn linear(&self) -> String {
         let mut writer = Writer::default();
         writer.nodes(&self.nodes, 0);

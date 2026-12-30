@@ -155,8 +155,8 @@ impl Plot {
         said.as_deref().unwrap_or("")
     }
 
-    /// Puts `text` into `field`; an empty one leaves an axis or a legend automatic. Text for the curve
-    /// after the last one makes it.
+    /// Puts `text` into `field`; an empty one leaves an axis or a legend automatic. Text for the
+    /// curve after the last one makes it.
     pub fn set_text(&mut self, field: Field, text: &str) {
         let said = match field {
             Field::Curve(index) => {

@@ -14,14 +14,11 @@ use crate::syntax::exprs;
 fn worksheet(formulas: &[&str]) -> Worksheet {
     let mut worksheet = Worksheet::default();
     for (i, text) in formulas.iter().enumerate() {
-        worksheet.regions.push(Region {
-            rounding: None,
-            powers: None,
-            highlight: None,
-            x: 72.0,
-            y: 72.0 + 24.0 * i as f32,
-            content: Content::Math((*text).into()),
-        });
+        worksheet.regions.push(Region::new(
+            72.0,
+            72.0 + 24.0 * i as f32,
+            Content::Math((*text).into()),
+        ));
     }
     worksheet
 }

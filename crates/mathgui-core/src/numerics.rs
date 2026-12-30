@@ -415,9 +415,9 @@ fn difference<E>(
     Ok((sum, magnitude))
 }
 
-/// Whether the derivatives on both sides of a place stay apart however near they are taken, as those
-/// of `abs(x)` at 0 do. `corners` has their differences, and how much of each may be rounding,
-/// from the nearest, each twice as far as the one before.
+/// Whether the derivatives on both sides of a place stay apart however near they are taken, as
+/// those of `abs(x)` at 0 do. `corners` has their differences, and how much of each may be
+/// rounding, from the nearest, each twice as far as the one before.
 fn is_corner(corners: &[(f64, f64)]) -> bool {
     const APART: usize = 3;
     let clear = corners.iter().position(|(d, noise)| *d > 100.0 * noise);

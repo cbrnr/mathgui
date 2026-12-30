@@ -1,6 +1,7 @@
-//! Typesetting of formulas and text: a formula's editing tree laid out with an OpenType math
-//! font's measures, as positioned glyphs, rules and placeholders, and where the caret can
-//! be; a plot's axes, curves, arrows and legend; and a text region's Markdown laid out in lines, with its inline math.
+//! Typesetting of formulas and text: a formula's editing tree laid out with an OpenType math font's
+//! measures, as positioned glyphs, rules and placeholders, and where the caret can be; a plot's
+//! axes, curves, arrows and legend; and a text region's Markdown laid out in lines, with its inline
+//! math.
 
 pub mod font;
 pub mod layout;

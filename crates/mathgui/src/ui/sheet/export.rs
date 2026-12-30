@@ -41,10 +41,10 @@ pub enum Subject {
 const ROOM: f32 = 2.0;
 
 impl Sheet {
-    /// The worksheet as a PDF file titled `title`, its headers and footers too, with the results last computed (see
-    /// [`Sheet::calculated`]). A region that reaches past its page's end goes on on the next,
-    /// so nothing of it is lost. Pages at the end with nothing on them are left out. Why not,
-    /// if it can't be written.
+    /// The worksheet as a PDF file titled `title`, its headers and footers too, with the results
+    /// last computed (see [`Sheet::calculated`]). A region that reaches past its page's end goes on
+    /// on the next, so nothing of it is lost. Pages at the end with nothing on them are left out.
+    /// Why not, if it can't be written.
     pub fn pdf(&self, title: &str) -> Result<Vec<u8>, String> {
         let colors = Colors::light(Color32::BLACK);
         let placed = self.placed_regions(|_| true, &colors);
