@@ -6,7 +6,7 @@ use mathgui_core::editor::Editor;
 use mathgui_core::parse::{parse, parse_graph};
 use mathgui_core::parts::widen_text;
 use mathgui_core::plot::{Axis, Curve, Drawing, Field, Line, Name, Plot, Said, Trace, Traced};
-use mathgui_core::print::tidy_graph;
+use mathgui_core::print::{tidy_graph, tidy_unit};
 use mathgui_core::rows::{Node, Row};
 use mathgui_core::typeset::{self, ImaginaryUnit};
 use mathgui_core::worksheet::{Content, Region, Worksheet};
@@ -603,6 +603,8 @@ fn a_plots_formula_is_spaced_as_it_is_printed() {
     assert_eq!(tidy_graph("0->"), None);
     // Nothing typed is taken away.
     assert_eq!(tidy_graph("(a)"), None);
+    assert_eq!(tidy_unit("m / s").as_deref(), Some("m/s"));
+    assert_eq!(tidy_unit("m/"), None);
 }
 
 #[test]

@@ -25,7 +25,7 @@ use mathgui_core::ast::{Shape, Unit};
 use mathgui_core::look::Notation;
 use mathgui_core::parse::parse_graph;
 use mathgui_core::plot::{COLORS, Curve, Field, Line, Name, Plot, Said, Scale, Traced};
-use mathgui_core::print::tidy_graph;
+use mathgui_core::print::{tidy, tidy_graph, tidy_unit};
 use mathgui_core::rows::Caret;
 use mathgui_core::value::format_real;
 use mathgui_core::worksheet::{Content, Region};
@@ -377,7 +377,12 @@ impl Sheet {
         let text = self.edited_text(index);
         let tidied = match field {
             Field::Curve(_) => tidy_graph(text),
-            Field::Label(_) | Field::X(_) | Field::Y(_) => None,
+            Field::X(said) | Field::Y(said) => match said {
+                Said::From | Said::To | Said::Step => tidy(text),
+                Said::Unit => tidy_unit(text),
+                Said::Name => None,
+            },
+            Field::Label(_) => None,
         };
         let tidied = tidied.unwrap_or_else(|| text.trim().to_owned());
         if tidied != text {

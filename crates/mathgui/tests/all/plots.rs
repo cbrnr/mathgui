@@ -664,6 +664,28 @@ fn the_step_of_an_axis_is_typed_beside_its_limits() {
 }
 
 #[test]
+fn what_is_said_about_an_axis_is_spaced_as_the_caret_leaves_it() {
+    let mut harness = window_with_plot(FormulaMode::Text);
+    type_text(&mut harness, "x for x in 0 V..3 V");
+    // Past the legend text and the empty line, to the x axis.
+    for text in ["", "", "", "-1V", "2V+3V", "500mV", "k V", "a  b"] {
+        type_text(&mut harness, text);
+        press(&mut harness, Key::Tab);
+    }
+    let x = plot(&harness).x;
+    assert_eq!(x.from.as_deref(), Some("-1 V"));
+    assert_eq!(x.to.as_deref(), Some("2 V + 3 V"));
+    assert_eq!(x.step.as_deref(), Some("500 mV"));
+    // Not read as a unit, and a name: both as typed.
+    assert_eq!(x.unit.as_deref(), Some("k V"));
+    assert_eq!(x.name.as_deref(), Some("a  b"));
+    // The last one edited, too, as the panel closes.
+    type_text(&mut harness, "10mV");
+    press(&mut harness, Key::Escape);
+    assert_eq!(plot(&harness).y.from.as_deref(), Some("10 mV"));
+}
+
+#[test]
 fn a_plot_pointed_at_says_how_to_edit_it() {
     // At the pace of a screen, so that the clicks count as one double-click.
     let mut harness = window_stepping(FormulaMode::Graphical, 1.0 / 60.0);

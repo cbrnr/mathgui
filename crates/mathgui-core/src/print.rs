@@ -636,6 +636,11 @@ pub fn tidy_graph(text: &str) -> Option<String> {
     spaced_as(text, &crate::parse::parse_graph(text).ok()?.to_string())
 }
 
+/// As [`tidy`], for a unit alone, as a plot's axis has one.
+pub fn tidy_unit(text: &str) -> Option<String> {
+    spaced_as(text, &crate::parse::parse_unit(text).ok()?.to_string())
+}
+
 /// `printed`, if only its spaces tell it apart from `text`.
 fn spaced_as(text: &str, printed: &str) -> Option<String> {
     let bare = |s: &str| {
