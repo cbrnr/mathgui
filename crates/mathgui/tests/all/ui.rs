@@ -696,7 +696,7 @@ fn what_the_tour_says_to_type_gives_its_formulas() {
     harness.run_steps(2);
     let count = regions(&harness).len();
     click_page(&mut harness, pos2(456.0, 640.0));
-    for c in "t_end:=sqrt(2*h_0/g=".chars() {
+    for c in "t_1:=sqrt(2*h_0/g=".chars() {
         type_text(&mut harness, &c.to_string());
     }
     press(&mut harness, Key::Enter);

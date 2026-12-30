@@ -34,9 +34,9 @@ A formula can use everything defined above it.
 This one calculates the time the ball takes.
 
 To enter it yourself, click below it, type
-`t_end:=sqrt(2*h_0/g=`, and press Return.
+`t_1:=sqrt(2*h_0/g=`, and press Return.
 @math 456,568
-t_end := sqrt(2*h_0/g) =
+t_1 := sqrt(2*h_0/g) =
 @text 72,680
 ## 4  Change a value
 @text 72,712
@@ -52,7 +52,7 @@ The unit after the `=` is the one for the result.
 Click the formula and replace `km/h` with `m/s`
 or `mph`.
 @math 456,856
-v := g*t_end = km/h
+v := g*t_1 = km/h
 @text 72,1200
 ## 6  Define a function and plot it
 @text 72,1232
@@ -61,7 +61,7 @@ the time $t$. Its value after two seconds is
 shown below it.
 
 For a plot, choose *Insert → Plot* and type
-`h(t) for t in 0 s..t_end`. The one on the
+`h(t) for t in 0 s..t_1`. The one on the
 right was made this way. Double-click it to
 change it.
 @math 456,1232
@@ -69,7 +69,7 @@ h(t) := h_0 - g*t^2/2
 @math 456,1272
 h(2 s) =
 @plot 456,1304 264x192
-curve h(t) for t in 0 s..t_end
+curve h(t) for t in 0 s..t_1
 x name Time
 y name Height
 @text 72,1544
