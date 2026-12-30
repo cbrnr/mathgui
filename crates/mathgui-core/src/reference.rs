@@ -320,7 +320,7 @@ pub const UNITS: &[Units] = &[
         ],
     },
     Units {
-        quantity: "Data",
+        quantity: "Information",
         units: &[si(&["B"], "MB", "Byte"), si(&["bit"], "Mbit", "Bit")],
     },
     Units {
