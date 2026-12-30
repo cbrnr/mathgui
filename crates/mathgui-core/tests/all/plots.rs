@@ -288,6 +288,111 @@ fn a_logarithmic_axis_has_powers_of_ten() {
     assert!(matches!(&zero.traces[0], Some(Err(e)) if e.contains("above 0")));
 }
 
+/// The numbers at the ticks of the y axis.
+fn y_labels(traced: &Traced) -> Vec<String> {
+    let (ticks, _) = traced.y.ticks();
+    ticks.into_iter().map(|tick| tick.label).collect()
+}
+
+#[test]
+fn ticks_are_as_far_apart_as_the_step_given() {
+    let stepped = |formula: &str, step: &str| {
+        traced_as(&["a := 1.5"], &[formula], |plot| {
+            plot.y.step = Some(step.into());
+        })
+    };
+    let traced = stepped("x^2 for x in 0..3", "2*a");
+    assert_eq!(y_labels(&traced), ["0", "3", "6", "9"]);
+    assert_eq!(traced.y.step(), Some((3.0, None)));
+    // Automatic limits go outward to a tick, also with a step larger than what is shown.
+    let traced = stepped("x^2 for x in 0..3", "4");
+    assert_eq!((traced.y.from, traced.y.to), (0.0, 12.0));
+    let traced = stepped("x^2 for x in 0..3", "20");
+    assert_eq!(y_labels(&traced), ["0", "20"]);
+    // It has a unit, as limits do, and the axis its own.
+    let traced = stepped("x*(1 km) for x in 0..3", "500 m");
+    let labels = ["0", "500", "1000", "1500", "2000", "2500", "3000"];
+    assert_eq!(y_labels(&traced), labels);
+    let time = traced_as(&[], &["t for t in 0..20 ms"], |plot| {
+        plot.x.step = Some("0.004 s".into());
+    });
+    let (ticks, _) = time.x.ticks();
+    let at: Vec<f64> = ticks.iter().map(|tick| tick.at.round()).collect();
+    assert_eq!(at, [0.0, 4.0, 8.0, 12.0, 16.0, 20.0]);
+    // Ticks are at its multiples, not counted from a limit given.
+    let traced = traced_as(&[], &["x for x in 0..10"], |plot| {
+        plot.y.from = Some("1".into());
+        plot.y.step = Some("4".into());
+    });
+    assert_eq!(y_labels(&traced), ["4", "8", "12"]);
+}
+
+#[test]
+fn the_step_of_temperatures_is_in_kelvin() {
+    let shown = |step: &str| {
+        traced_as(&[], &["x*(1 K) + 0 °C for x in 0..30"], |plot| {
+            plot.y.unit = Some("°C".into());
+            plot.y.step = Some(step.into());
+        })
+    };
+    let traced = shown("10 K");
+    assert_eq!(traced.axis_errors, [""; 0]);
+    assert_eq!(y_labels(&traced), ["0", "10", "20", "30"]);
+    let (step, unit) = traced.y.step().expect("a step");
+    assert!(close(step, 10.0));
+    assert_eq!(unit.map(|u| u.to_string()).as_deref(), Some("K"));
+    let wrong = shown("10 °C");
+    assert!(wrong.axis_errors[0].contains("in K, not °C"), "{wrong:?}");
+}
+
+#[test]
+fn the_step_of_a_logarithmic_axis_is_a_factor() {
+    let stepped = |step: &str| {
+        traced_as(&[], &["10^x*(1 V) for x in 0..6"], |plot| {
+            plot.y.log = true;
+            plot.y.step = Some(step.into());
+        })
+    };
+    let traced = stepped("100");
+    assert_eq!(y_labels(&traced), ["1e0", "1e2", "1e4", "1e6"]);
+    assert_eq!(traced.y.step(), Some((100.0, None)));
+    let octaves = traced_as(&[], &["x for x in 1..8"], |plot| {
+        plot.y.log = true;
+        plot.y.step = Some("2".into());
+    });
+    assert_eq!(y_labels(&octaves), ["1", "2", "4", "8"]);
+    for wrong in ["1", "0.5", "10 V"] {
+        let traced = stepped(wrong);
+        let [error] = &traced.axis_errors[..] else {
+            panic!("{wrong}: {traced:?}");
+        };
+        assert!(error.contains("a factor above 1"), "{error}");
+    }
+}
+
+#[test]
+fn an_axis_whose_step_is_wrong_has_its_own() {
+    let formula = ["x*(1 V) for x in 0..3"];
+    let own = traced_as(&[], &formula, |_| {});
+    for (step, error) in [
+        ("0 V", "above 0"),
+        ("-1 V", "above 0"),
+        ("2", "but the values in"),
+        ("1 mV", "more than 100 ticks"),
+        ("[1; 2]", "a step is a number"),
+        ("2i", "a step is a real number"),
+        ("1 +", "y step: "),
+        ("unknown", "unknown"),
+    ] {
+        let traced = traced_as(&[], &formula, |plot| plot.y.step = Some(step.into()));
+        let [said] = &traced.axis_errors[..] else {
+            panic!("{step}: {traced:?}");
+        };
+        assert!(said.contains(error), "{step}: {said}");
+        assert_eq!(traced.y.ticks(), own.y.ticks(), "{step}");
+    }
+}
+
 #[test]
 fn axes_have_limits_and_ticks_however_large_or_small_the_values() {
     let numbers = [
@@ -295,6 +400,20 @@ fn axes_have_limits_and_ticks_however_large_or_small_the_values() {
     ];
     for a in numbers {
         for b in numbers {
+            for step in ["1", "1e-300", "1e240", "1e249"] {
+                for log in [false, true] {
+                    let traced = traced_as(&[], &[&format!("({a}, {b})")], |plot| {
+                        (plot.x.log, plot.y.log) = (log, log);
+                        plot.x.step = Some(step.into());
+                        plot.y.step = Some(step.into());
+                    });
+                    for scale in [&traced.x, &traced.y] {
+                        assert!(scale.from < scale.to, "{a} {b} {step} {scale:?}");
+                        assert!((scale.to - scale.from).is_finite(), "{scale:?}");
+                        assert!(scale.ticks().0.len() <= 101, "{scale:?}");
+                    }
+                }
+            }
             for formula in [
                 format!("({a}, {b})"),
                 format!("([{a}; {b}], [{b}; {a}])"),
@@ -501,7 +620,7 @@ fn a_plots_texts_are_read_and_changed_by_their_fields() {
         assert_eq!(plot.text(field), format!("t{i}"));
     }
     assert_eq!(plot.curves.len(), 2);
-    assert_eq!(plot.y.unit.as_deref(), Some("t9"));
+    assert_eq!(plot.y.unit.as_deref(), Some("t11"));
     assert_eq!(plot.curves[0].label.as_deref(), Some("t1"));
     plot.set_text(Field::Label(0), "");
     assert_eq!(plot.curves[0].label, None);
@@ -573,7 +692,7 @@ proptest! {
             Curve { formula: formula.clone(), label: Some(label.clone()), line, color },
             Curve::default(),
         ];
-        plot.y = Axis { from: Some(limit.clone()), name: Some(name.clone()), log, ..Axis::default() };
+        plot.y = Axis { from: Some(limit.clone()), step: Some(limit.clone()), name: Some(name.clone()), log, ..Axis::default() };
         (plot.equal, plot.grid, plot.origin) = (equal, grid, origin);
         let region = Region { rounding: None, powers: None, highlight: false, x: 8.0, y: 16.0, content: Content::Plot(Box::new(plot)) };
         let worksheet = Worksheet { regions: vec![region], ..Worksheet::default() };

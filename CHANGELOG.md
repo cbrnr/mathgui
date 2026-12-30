@@ -8,7 +8,7 @@
 - Add real and complex numbers, units with dimension checks (also bytes and bits, with decimal and binary prefixes), and a unit of your choice for each result.
 - Add piecewise definitions, vectors, matrices, ranges, sums, and products.
 - Add numeric integrals, derivatives, and roots, all with units.
-- Add plots of functions, vectors, and points, with units and logarithmic axes, and of arrows for complex numbers and forces.
+- Add plots of functions, vectors, and points, with units, logarithmic axes, and a step of your choice between ticks, and of arrows for complex numbers and forces.
 - Add text regions in a subset of Markdown, with inline math.
 - Add a worksheet format for how results are rounded, powers of ten, SI prefixes, and the decimal mark.
 - Add highlighting formulas, for example final results.

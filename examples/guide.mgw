@@ -531,7 +531,7 @@ These are the formulas of the plot on the right:
 
 To get the dashed line, click the color of the second
 formula and choose *Dashed Line*. The *Name* of the y
-axis is `Voltage`.
+axis is `Voltage`, and the *Step* of the x axis is `5 ms`.
 @math 456,6832
 u(t) := 325 V*sin(2*π*(50 Hz)*t)
 @plot 456,6864 264x192
@@ -540,6 +540,7 @@ label $u(t)$
 curve abs(u(t)) for t in 0..40 ms
 label rectified
 style dashed
+x step 5 ms
 y name Voltage
 @text 72,7176
 ## 24  Arrows
@@ -594,7 +595,8 @@ logarithmic axes. This plot has only one formula:
 
 Right-click a plot to choose *Logarithmic x Axis*,
 *Logarithmic y Axis*, or *Grid Lines*. The *Name* of the y
-axis is `Gain` here.
+axis is `Gain` here. The *Step* of a logarithmic axis is
+a factor, for example `10`.
 @math 456,8400
 H(f) := 1/sqrt(1 + (f/(1 kHz))^2)
 @plot 456,8464 264x192

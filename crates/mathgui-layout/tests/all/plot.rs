@@ -297,3 +297,16 @@ fn a_plot_of_the_largest_and_smallest_numbers_is_drawn_in_its_frame() {
         }
     }
 }
+
+#[test]
+fn numbers_are_left_out_evenly_where_a_step_leaves_no_room() {
+    let plain = plot("curve x for x in 0..10\n");
+    let close = plot("curve x for x in 0..10\nx step 0.2\ny step 0.2\n");
+    let numbers = |graphic: &Graphic| text(graphic, Ink::Number);
+    // All ticks are there, but numbers only at some.
+    assert!(points(&close, Ink::Axis).len() > 100);
+    assert!(numbers(&close).len() < 80, "{}", numbers(&close));
+    assert!(numbers(&plain).len() < 40);
+    let wide = plot("curve x for x in 0..10\nx step 5\ny step 5\n");
+    assert_eq!(numbers(&wide), "05100510");
+}

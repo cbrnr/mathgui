@@ -21,7 +21,7 @@ use eframe::egui::{
     self, Color32, Context, CursorIcon, FontId, Id, Key, Modifiers, Pos2, Rect, Sense, Stroke,
     StrokeKind, TextEdit, Ui, Vec2, pos2, vec2,
 };
-use mathgui_core::ast::Shape;
+use mathgui_core::ast::{Shape, Unit};
 use mathgui_core::look::Notation;
 use mathgui_core::parse::parse_graph;
 use mathgui_core::plot::{COLORS, Curve, Field, Line, Name, Plot, Said, Scale, Traced};
@@ -42,7 +42,7 @@ use crate::settings::FormulaMode;
 const SIZE: Vec2 = vec2(320.0, 200.0);
 
 /// The panel's least width, and the room between its edge and what is in it.
-const WIDTH: f32 = 344.0;
+const WIDTH: f32 = 384.0;
 const PADDING: f32 = 8.0;
 
 /// The least height of a formula's line, and the room above and below the formula in it.
@@ -71,7 +71,7 @@ const AXIS: f32 = 16.0;
 const SMALL: f32 = 12.0;
 
 /// How much of the room each of the texts about an axis has (see [`Said::ALL`]).
-const SHARES: [f32; 4] = [0.21, 0.21, 0.18, 0.40];
+const SHARES: [f32; 5] = [0.18, 0.18, 0.18, 0.15, 0.31];
 
 /// What a formula yet to be typed may look like.
 const EXAMPLES: &str = "f(x) for x in 0..10,  or  0 -> Z";
@@ -97,7 +97,9 @@ pub(super) fn field_id(id: u64, field: Field) -> Id {
 pub(super) fn is_formula(field: Field) -> bool {
     matches!(
         field,
-        Field::Curve(_) | Field::X(Said::From | Said::To) | Field::Y(Said::From | Said::To)
+        Field::Curve(_)
+            | Field::X(Said::From | Said::To | Said::Step)
+            | Field::Y(Said::From | Said::To | Said::Step)
     )
 }
 
@@ -115,6 +117,7 @@ fn title(said: Said) -> &'static str {
     match said {
         Said::From => "From",
         Said::To => "To",
+        Said::Step => "Step",
         Said::Unit => "Unit",
         Said::Name => "Name",
     }
@@ -122,18 +125,22 @@ fn title(said: Said) -> &'static str {
 
 /// What an axis has for `said` by itself, as it would be typed.
 fn automatic(scale: &Scale, said: Said) -> String {
-    let limit = |number: f64| {
+    let quantity = |number: f64, unit: Option<&Unit>| {
         // As many digits as tell it, not all that a common scale gives it.
         let short = format!("{number:.3e}").parse().unwrap_or(number);
         let number = format_real(short);
-        match &scale.unit {
+        match unit {
             Some(unit) => format!("{number} {unit}"),
             None => number,
         }
     };
     match said {
-        Said::From => limit(scale.from),
-        Said::To => limit(scale.to),
+        Said::From => quantity(scale.from, scale.unit.as_ref()),
+        Said::To => quantity(scale.to, scale.unit.as_ref()),
+        Said::Step => scale.step().map_or_else(
+            || "auto".into(),
+            |(step, unit)| quantity(step, unit.as_ref()),
+        ),
         Said::Unit => scale
             .unit
             .as_ref()
@@ -1086,7 +1093,7 @@ impl Sheet {
             _ => None,
         };
         let font = FontId::proportional(SMALL * zoom);
-        let room = width - (AXIS + 3.0 * GAP) * zoom;
+        let room = width - (AXIS + (Said::ALL.len() - 1) as f32 * GAP) * zoom;
         let small = |ui: &Ui, at: Pos2, text: &str| {
             let align = egui::Align2::LEFT_CENTER;
             ui.painter()

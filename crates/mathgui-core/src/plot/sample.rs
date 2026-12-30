@@ -6,7 +6,7 @@
 //! jump or a pole that never happens, so there the curve is broken. It has a gap where it
 //! isn't real or can't be computed.
 
-use super::axis::{Name, Scale};
+use super::axis::{MOST_TICKS, Name, Scale};
 use super::{Axis, Line, Plot};
 use crate::ast::{Expr, Graph, Point, Shape, Unit};
 use crate::builtins::unit_text;
@@ -155,11 +155,16 @@ impl Plot {
         let axes = [("x", &self.x), ("y", &self.y)];
         let given = axes.map(|(name, axis)| {
             [("from", &axis.from), ("to", &axis.to)].map(|(end, formula)| {
-                let limit = limit(scope, formula.as_deref()?, axis.log, &explain);
+                let limit = said_number(scope, formula.as_deref()?, axis.log, "limit", &explain);
                 limit
                     .map_err(|e| axis_errors.push(format!("{name} {end}: {e}")))
                     .ok()
             })
+        });
+        let steps = axes.map(|(name, axis)| {
+            step(scope, axis.step.as_deref()?, axis.log, &explain)
+                .map_err(|e| axis_errors.push(format!("{name} step: {e}")))
+                .ok()
         });
         let page = Page {
             size: [f64::from(self.width), f64::from(self.height)],
@@ -242,6 +247,17 @@ impl Plot {
                     break;
                 }
             }
+            if let Some(step) = steps[k] {
+                // A logarithmic axis's is a factor, whatever its values are in.
+                match dims[k].0 {
+                    Some(dim) if !axis.log && dim != step.dim => axis_errors.push(format!(
+                        "{letter}: the step is in {}, but the values in {}",
+                        unit_text(step.dim),
+                        unit_text(dim)
+                    )),
+                    _ => scale.set_step(step.number.re),
+                }
+            }
             let [mut from, mut to] = page
                 .limits(k, dims[k])
                 .map(|limit| limit.map(|l| scale.shown(l)));
@@ -257,6 +273,11 @@ impl Plot {
                 });
                 // A curve goes from one end of its axis to the other.
                 scale.fit(data, (from, to), k == 0 && exact);
+            }
+            if scale.is_too_fine() {
+                axis_errors.push(format!(
+                    "{letter} step: it is so small that there are more than {MOST_TICKS} ticks"
+                ));
             }
             scale.name = match &axis.name {
                 Some(name) if name.trim().is_empty() => None,
@@ -275,24 +296,52 @@ impl Plot {
     }
 }
 
-/// The limit of an axis that `formula` gives; `log` ones are above 0.
-fn limit(
+/// How far the ticks of an axis are apart that `formula` gives; by what factor on a `log` one.
+fn step(
     scope: &Scope,
     formula: &str,
     log: bool,
+    explain: impl Fn(EvalError) -> String,
+) -> Result<Scalar, String> {
+    if let Ok(Expr::Quantity(_, unit)) = parse_expr(formula)
+        && units::scale(&unit).is_some_and(|scale| scale.offset != 0.0)
+    {
+        return Err(format!(
+            "how far temperatures are apart is in K, not {unit}"
+        ));
+    }
+    let step = said_number(scope, formula, false, "step", explain)?;
+    if log && (step.dim != Dim::NONE || step.number.re <= 1.0 + 1e-6) {
+        return Err("on a logarithmic axis, it is a factor above 1, for example 10".into());
+    }
+    if step.number.re <= 0.0 {
+        return Err("it must be above 0".into());
+    }
+    Ok(step)
+}
+
+/// The limit or step of an axis (`what`) that `formula` gives; `log` ones are above 0.
+fn said_number(
+    scope: &Scope,
+    formula: &str,
+    log: bool,
+    what: &str,
     explain: impl Fn(EvalError) -> String,
 ) -> Result<Scalar, String> {
     let expr = parse_expr(formula).map_err(|error| error.located(formula))?;
     let value = scope.value(&expr, &[]).map_err(explain)?;
     match value {
         Value::Scalar(scalar) => match real(scalar) {
-            Some(number) => Ok(quantity(drawable(number, log, "the limit is")?, scalar.dim)),
+            Some(number) => Ok(quantity(
+                drawable(number, log, &format!("the {what} is"))?,
+                scalar.dim,
+            )),
             None => Err(format!(
-                "a limit is a real number, not {}",
+                "a {what} is a real number, not {}",
                 format(&scalar.into(), None)
             )),
         },
-        value => Err(format!("a limit is a number, not {}", value.describe())),
+        value => Err(format!("a {what} is a number, not {}", value.describe())),
     }
 }
 

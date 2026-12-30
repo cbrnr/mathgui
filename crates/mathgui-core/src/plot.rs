@@ -19,6 +19,7 @@
 //! label parts
 //! style dashed 3
 //! x to 40 Ω
+//! x step 10 Ω
 //! x unit Ω
 //! y name Reactance
 //! y log
@@ -102,6 +103,8 @@ pub struct Axis {
     /// The formulas of its limits, as text mode writes them.
     pub from: Option<String>,
     pub to: Option<String>,
+    /// The formula of how far its ticks are apart; on a logarithmic one, by what factor.
+    pub step: Option<String>,
     /// The unit its numbers are in, as text mode writes it.
     pub unit: Option<String>,
     /// In Markdown's inline parts.
@@ -128,12 +131,13 @@ pub enum Field {
 pub enum Said {
     From,
     To,
+    Step,
     Unit,
     Name,
 }
 
 impl Said {
-    pub const ALL: [Said; 4] = [Said::From, Said::To, Said::Unit, Said::Name];
+    pub const ALL: [Said; 5] = [Said::From, Said::To, Said::Step, Said::Unit, Said::Name];
 }
 
 impl Plot {
@@ -285,6 +289,7 @@ impl Plot {
             let said = [
                 ("from", &axis.from),
                 ("to", &axis.to),
+                ("step", &axis.step),
                 ("unit", &axis.unit),
                 ("name", &axis.name),
             ];
@@ -333,6 +338,7 @@ impl Axis {
         match what {
             Said::From => &self.from,
             Said::To => &self.to,
+            Said::Step => &self.step,
             Said::Unit => &self.unit,
             Said::Name => &self.name,
         }
@@ -342,6 +348,7 @@ impl Axis {
         match what {
             Said::From => &mut self.from,
             Said::To => &mut self.to,
+            Said::Step => &mut self.step,
             Said::Unit => &mut self.unit,
             Said::Name => &mut self.name,
         }
@@ -354,12 +361,13 @@ impl Axis {
         match word {
             "from" => self.from = said,
             "to" => self.to = said,
+            "step" => self.step = said,
             "unit" => self.unit = said,
             "name" => self.name = Some(rest.to_owned()),
             "log" if rest.is_empty() => self.log = true,
             _ => {
                 return Err(format!(
-                    "{text} says nothing about an axis (from, to, unit, name, or log)"
+                    "{text} says nothing about an axis (from, to, step, unit, name, or log)"
                 ));
             }
         }

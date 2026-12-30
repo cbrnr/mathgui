@@ -83,7 +83,7 @@ fn a_new_plot_is_filled_in_from_the_keyboard() {
         type_text(&mut harness, "-1");
         press(&mut harness, Key::Tab);
         type_text(&mut harness, "4 ");
-        for _ in 0..5 {
+        for _ in 0..7 {
             press(&mut harness, Key::Tab);
         }
         assert_eq!(field(&harness), Some(Field::Y(Said::Unit)));
@@ -647,4 +647,18 @@ fn the_plots_of_the_guide_are_typed_as_it_says() {
         }
     }
     assert_eq!(count, 4);
+}
+
+#[test]
+fn the_step_of_an_axis_is_typed_beside_its_limits() {
+    let mut harness = window_with_parabola();
+    let shown = harness.get_by_label_contains("y Axis Step").rect().center();
+    click(&mut harness, shown);
+    assert_eq!(field(&harness), Some(Field::Y(Said::Step)));
+    type_text(&mut harness, "4");
+    calculate(&mut harness);
+    assert_eq!(plot(&harness).y.step.as_deref(), Some("4"));
+    press(&mut harness, Key::Escape);
+    undo(&mut harness);
+    assert_eq!(plot(&harness).y.step, None);
 }

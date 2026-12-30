@@ -9,7 +9,7 @@
 use mathgui_core::ast::Graph;
 use mathgui_core::look::Notation;
 use mathgui_core::markdown::{Block, inlines};
-use mathgui_core::plot::{Drawing, Line, Name, Plot, Scale, Trace, Traced};
+use mathgui_core::plot::{Drawing, Line, Name, Plot, Scale, Tick, Trace, Traced};
 use mathgui_core::rows::{Node, Row};
 use mathgui_core::typeset;
 
@@ -356,9 +356,13 @@ pub fn layout_plot(fonts: &Fonts, plot: &Plot, traced: &Traced, notation: Notati
         let at = down(y.place_shown(tick.at));
         graphic.line(&[[axis_x - TICK, at], [axis_x, at]], THIN, Ink::Axis);
     }
+    // Ticks as close as asked for may have no room for all their numbers.
+    let widths = |tick: &Tick| number(&tick.label).width + 3.0;
+    let x_every = numbered(&x, &x_ticks, right - left, widths);
+    let y_every = numbered(&y, &y_ticks, bottom - top, |_| line(&digits) + 1.0);
     let numbers = axis_y + GAP + digits.ascent;
     let mut end = f32::NEG_INFINITY;
-    for tick in &x_ticks {
+    for tick in x_ticks.iter().filter(|tick| tick.nth % x_every == 0) {
         let piece = number(&tick.label);
         let place = across(x.place_shown(tick.at));
         let mut at = place - piece.width / 2.0;
@@ -380,7 +384,7 @@ pub fn layout_plot(fonts: &Fonts, plot: &Plot, traced: &Traced, notation: Notati
         end = at + piece.width;
         graphic.place(piece, at, numbers, Ink::Number);
     }
-    for tick in &y_ticks {
+    for tick in y_ticks.iter().filter(|tick| tick.nth % y_every == 0) {
         let piece = number(&tick.label);
         let place = down(y.place_shown(tick.at));
         let mut at = place + digits.ascent / 2.0;
@@ -428,6 +432,24 @@ pub fn layout_plot(fonts: &Fonts, plot: &Plot, traced: &Traced, notation: Notati
         graphic.place(times, beside + y_width + gap, above, Ink::Number);
     }
     graphic
+}
+
+/// Every how many of `ticks` have a number, so that they are apart on an axis `long`, each of a
+/// size: all, unless how far they are apart is given and too little.
+fn numbered(scale: &Scale, ticks: &[Tick], long: f32, size: impl Fn(&Tick) -> f32) -> i64 {
+    let [first, .., last] = ticks else {
+        return 1;
+    };
+    if !scale.is_step_given() {
+        return 1;
+    }
+    let between = (scale.place_shown(last.at) - scale.place_shown(first.at)) as f32 * long;
+    let apart = between / (ticks.len() - 1) as f32;
+    let widest = ticks.iter().map(size).fold(0.0, f32::max);
+    [1, 2, 5, 10, 20, 50]
+        .into_iter()
+        .find(|every| *every as f32 * apart >= widest)
+        .unwrap_or(100)
 }
 
 /// An axis's name with its unit: `t (ms)`; the unit alone without a name.
