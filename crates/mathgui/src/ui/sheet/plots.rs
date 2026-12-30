@@ -57,7 +57,7 @@ const LABEL: f32 = 96.0;
 
 /// What the colors are called, in their order.
 const COLOR_NAMES: [&str; COLORS as usize] = [
-    "Blue", "Orange", "Teal", "Violet", "Ochre", "Pink", "Green", "Red",
+    "Blue", "Orange", "Teal", "Violet", "Ochre", "Pink", "Green", "Red", "Gray",
 ];
 
 /// The height of the texts about the axes, of what they are called above them, and of the line

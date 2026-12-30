@@ -35,8 +35,11 @@ use std::fmt::Write as _;
 pub use axis::{Name, Scale, Tick};
 pub use sample::{Drawing, Extent, Trace, Traced};
 
-/// How many colors curves choose from.
-pub const COLORS: u8 = 8;
+/// How many colors curves choose from. The last one is gray, for what isn't to stand out.
+pub const COLORS: u8 = 9;
+
+/// How many of them curves have in order by themselves: all but gray.
+const IN_ORDER: u8 = COLORS - 1;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Plot {
@@ -177,7 +180,7 @@ impl Plot {
     /// next in order.
     pub fn color(&self, index: usize) -> u8 {
         let chosen = self.curves.get(index).and_then(|curve| curve.color);
-        chosen.unwrap_or((index % usize::from(COLORS)) as u8 + 1)
+        chosen.unwrap_or((index % usize::from(IN_ORDER)) as u8 + 1)
     }
 
     /// All its fields in order: the curves, each with its legend text, the one yet to come, and

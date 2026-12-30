@@ -447,6 +447,8 @@ fn the_color_of_a_formula_opens_colors_and_lines() {
     assert_eq!((curve.color, curve.line), (Some(4), Some(Line::Dashed)));
     undo(&mut harness);
     assert_eq!(plot(&harness).curves[1].line, None);
+    click_button(&mut harness, "Gray");
+    assert_eq!(plot(&harness).curves[1].color, Some(9));
     click_button(&mut harness, "Automatic");
     assert_eq!(plot(&harness).curves[1].color, None);
     // Esc closes the menu alone, and the formula has the keyboard again.

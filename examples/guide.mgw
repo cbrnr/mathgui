@@ -644,7 +644,7 @@ curve y(x) for x in 0 m..w
 label path
 curve (x, h_max) for x in 0 m..w
 label $h_max$
-style dashed 3
+style dashed 9
 curve (0 m, h_0) -> (6 m*cos(α), h_0 + 6 m*sin(α))
 label direction at the start
 style 2

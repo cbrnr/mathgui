@@ -2827,7 +2827,8 @@ struct PlotInks {
     /// The lines at 0 where no axis is.
     zero: Color32,
     /// Of the curves, in order. Each is 3:1 against the paper or more, and neighbors, and the
-    /// first four among each other, can be told apart with impaired color vision too.
+    /// first four among each other, can be told apart with impaired color vision too. The last
+    /// one, gray, is only for curves that choose it.
     curves: [Color32; COLORS as usize],
 }
 
@@ -3195,6 +3196,7 @@ impl Colors {
                         Color32::from_rgb(0xe2, 0x4d, 0x8b),
                         Color32::from_rgb(0x0c, 0x9d, 0x1d),
                         Color32::from_rgb(0xf3, 0x6b, 0x72),
+                        Color32::from_gray(140),
                     ],
                 },
             }
@@ -3230,6 +3232,7 @@ impl Colors {
                     Color32::from_rgb(0xd4, 0x50, 0x8f),
                     Color32::from_rgb(0x14, 0x96, 0x27),
                     Color32::from_rgb(0xa5, 0x25, 0x42),
+                    Color32::from_gray(118),
                 ],
             },
         }

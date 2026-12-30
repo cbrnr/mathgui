@@ -393,7 +393,7 @@ origin on
         ("@plot 1,1\n", "size"),
         ("@plot 1,1 10x10\nlabel a\n", "without a curve"),
         ("@plot 1,1 10x10\nbar 1\n", "nothing a plot has"),
-        ("@plot 1,1 10x10\ncurve 1\nstyle 9\n", "no style"),
+        ("@plot 1,1 10x10\ncurve 1\nstyle 10\n", "no style"),
         ("@plot 1,1 10x10\nx up\n", "about an axis"),
     ] {
         let error = Worksheet::read(&format!("# mathgui 1\n{wrong}")).expect_err(wrong);
@@ -509,6 +509,18 @@ fn a_plots_texts_are_read_and_changed_by_their_fields() {
     assert_eq!(plot.curves.len(), 2);
     plot.set_text(Field::Y(Said::Unit), " ");
     assert_eq!(plot.y.unit, None);
+}
+
+#[test]
+fn a_curve_is_gray_only_if_it_chooses_so() {
+    let mut plot = Plot::new(320.0, 200.0);
+    for curve in 0..10 {
+        plot.set_text(Field::Curve(curve), "x for x in 0..1");
+    }
+    let colors: Vec<u8> = (0..10).map(|curve| plot.color(curve)).collect();
+    assert_eq!(colors, [1, 2, 3, 4, 5, 6, 7, 8, 1, 2]);
+    plot.curves[1].color = Some(9);
+    assert_eq!(plot.color(1), 9);
 }
 
 #[test]
