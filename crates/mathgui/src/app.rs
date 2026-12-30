@@ -460,9 +460,33 @@ impl App {
             return;
         }
         let path = self.opened.as_ref().map(|inbox| inbox.take());
-        let Some(path) = path.and_then(|paths| paths.into_iter().next()) else {
-            return;
-        };
+        if let Some(path) = path.and_then(|paths| paths.into_iter().next()) {
+            self.open_given(ctx, path);
+        }
+    }
+
+    /// Opens the worksheet dropped on the window (the first, if several), and leaves other files
+    /// dropped to the page. While a question or notice is shown, nothing happens.
+    fn take_dropped(&mut self, ctx: &egui::Context) {
+        let path = ctx.input_mut(|i| {
+            let files = &mut i.raw.dropped_files;
+            let path = files.iter().map(|file| file.path().to_owned());
+            let path = path.into_iter().find(|path| document::is_worksheet(path));
+            if path.is_some() {
+                // Nothing goes on the page that the worksheet replaces.
+                files.clear();
+            }
+            path
+        });
+        if let Some(path) = path
+            && !self.dialog_open()
+        {
+            self.open_given(ctx, path);
+        }
+    }
+
+    /// Opens the worksheet at `path`, unless it is the one shown.
+    fn open_given(&mut self, ctx: &egui::Context, path: PathBuf) {
         let shown = self.path.as_deref();
         if !shown.is_some_and(|shown| document::is_same_file(shown, &path)) {
             self.after_saving(ctx, Pending::Open(path));
@@ -984,6 +1008,7 @@ impl App {
         }
         self.finish_check();
         self.take_opened(&ctx);
+        self.take_dropped(&ctx);
         self.update_title(&ctx);
 
         let mut actions = self

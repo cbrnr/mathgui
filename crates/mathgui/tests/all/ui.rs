@@ -2276,6 +2276,46 @@ fn files_dropped_go_where_they_are_dropped() {
 }
 
 #[test]
+fn a_worksheet_dropped_is_opened() {
+    let dir = scratch("drop-worksheet");
+    let (file, svg) = (dir.join("sheet.MGW"), dir.join("circle.svg"));
+    let sheet = Worksheet {
+        regions: vec![math(72.0, 72.0, "a := 1")],
+        ..Worksheet::default()
+    };
+    std::fs::write(&file, sheet.write()).expect("written");
+    std::fs::write(&svg, SVG).expect("written");
+    let drop = |harness: &mut Harness<'_, App>| {
+        harness.input_mut().dropped_files = vec![
+            std::sync::Arc::new(Dropped(svg.clone())),
+            std::sync::Arc::new(Dropped(file.clone())),
+        ];
+        harness.run_steps(2);
+    };
+    let mut harness = window();
+    drop(&mut harness);
+    assert_eq!(harness.state().path(), Some(file.as_path()));
+    assert_eq!(regions(&harness), sheet.regions);
+    assert_eq!(harness.state().notice(), None);
+
+    // Unsaved changes are asked about first, but the file shown stays as it is.
+    type_formulas(&mut harness, &["b := 2"]);
+    let changed = regions(&harness);
+    assert_ne!(changed, sheet.regions);
+    drop(&mut harness);
+    assert_eq!(harness.state().question(), None);
+    assert_eq!(regions(&harness), changed);
+    let mut harness = window();
+    type_formulas(&mut harness, &["b := 2"]);
+    drop(&mut harness);
+    let pending = Pending::Open(file.clone());
+    assert_eq!(harness.state().question(), Some(&pending));
+    click_button(&mut harness, "Don't Save");
+    assert_eq!(regions(&harness), sheet.regions);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn a_picture_that_cannot_be_read_is_kept_unchanged() {
     let dir = scratch("broken");
     let path = dir.join("broken.mgw");

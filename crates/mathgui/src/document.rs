@@ -109,6 +109,13 @@ pub fn read_mcdx(path: &Path) -> Result<Import> {
     mcdx::read(&data, &picture::png_of).with_context(|| format!("cannot import {}", path.display()))
 }
 
+/// Whether the file at `path` is opened as a worksheet, by its extension: one of MathGUI's, or
+/// one it imports.
+pub fn is_worksheet(path: &Path) -> bool {
+    let extension = path.extension();
+    is_mcdx(path) || extension.is_some_and(|e| e.eq_ignore_ascii_case(EXTENSION))
+}
+
 /// Whether the file at `path` is a `.mcdx` file, by its name.
 pub fn is_mcdx(path: &Path) -> bool {
     path.extension()

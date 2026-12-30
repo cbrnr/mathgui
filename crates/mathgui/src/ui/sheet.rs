@@ -69,6 +69,7 @@ use mathgui_layout::{
 
 use crate::calc::Calculator;
 use crate::dead_keys;
+use crate::document;
 use crate::menu::ContextMenu;
 use crate::settings::FormulaMode;
 use crate::ui::fonts::face_family;
@@ -1267,8 +1268,12 @@ impl Sheet {
             let colors = Colors::new(ui.ctx());
             // The same caret in text fields, formulas and on the page.
             ui.visuals_mut().text_cursor.stroke = Stroke::new(1.5, colors.ink);
-            // Files dragged over the window go on the page.
-            let dropping = ui.ctx().input(|i| !i.raw.hovered_files.is_empty());
+            // Pictures dragged over the window go on the page; worksheets are opened.
+            let dropping = ui.ctx().input(|i| {
+                let files = &i.raw.hovered_files;
+                let path = |file: &egui::HoveredFile| file.path.clone().unwrap_or_default();
+                !files.is_empty() && !files.iter().any(|f| document::is_worksheet(&path(f)))
+            });
             self.show_pages(ui, &colors, dropping);
             // Before the page's clicks: egui takes the keyboard from a field shown in the frame
             // of the click that begins its editing.
