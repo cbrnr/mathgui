@@ -63,6 +63,31 @@ fn a_unit_s_own_name_comes_before_a_prefix() {
 }
 
 #[test]
+fn data_take_prefixes_of_1000_and_of_1024_that_differ() {
+    let cases = [
+        ("B", 1.0),
+        ("bit", 0.125),
+        ("kB", 1e3),
+        ("MB", 1e6),
+        ("Mbit", 125e3),
+        ("PB", 1e15),
+        ("KiB", 1024.0),
+        ("GiB", 1_073_741_824.0),
+        ("EiB", 1_152_921_504_606_846_976.0),
+        ("Mibit", 131_072.0),
+    ];
+    for (text, expected) in cases {
+        assert_eq!(factor(text), expected, "{text}");
+    }
+    // Neither what is ambiguous, nor a part of a byte, nor binary prefixes of other units.
+    for name in [
+        "KB", "Kbit", "Kb", "Mb", "b", "dB", "daB", "hB", "mB", "mbit", "kiB", "Kim", "MiHz",
+    ] {
+        assert!(lookup(name).is_none(), "{name}");
+    }
+}
+
+#[test]
 fn temperatures_have_an_offset() {
     let celsius = lookup("°C").expect("°C");
     assert_eq!((celsius.factor, celsius.offset), (1.0, 273.15));
@@ -83,6 +108,8 @@ fn results_are_shown_in_derived_or_base_units() {
     assert_eq!(shown("N*s"), Some("kg*m/s".into()));
     assert_eq!(shown("Hz"), Some("s^-1".into()));
     assert_eq!(shown("A/(kg*s)"), Some("A/(kg*s)".into()));
+    assert_eq!(shown("Mbit/s"), Some("B/s".into()));
+    assert_eq!(shown("s/GiB"), Some("s/B".into()));
     assert_eq!(shown("rad"), None);
     assert_eq!(default_unit(Dim::NONE), None);
 }

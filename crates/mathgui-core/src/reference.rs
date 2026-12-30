@@ -320,6 +320,10 @@ pub const UNITS: &[Units] = &[
         ],
     },
     Units {
+        quantity: "Data",
+        units: &[si(&["B"], "MB", "Byte"), si(&["bit"], "Mbit", "Bit")],
+    },
+    Units {
         quantity: "Light, Radiation, and Substance",
         units: &[
             si(&["cd"], "mcd", "Candela"),
@@ -333,7 +337,8 @@ pub const UNITS: &[Units] = &[
     },
 ];
 
-/// A prefix with the letters it can be written by, the usual one first, and its power of ten.
+/// A prefix with the letters it can be written by, the usual one first, and its power of ten,
+/// or of two in [`BINARY_PREFIXES`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Prefix {
     pub names: &'static [&'static str],
@@ -376,6 +381,16 @@ pub const PREFIXES: &[Prefix] = &[
     p(&["y"], "Yocto", -24),
     p(&["r"], "Ronto", -27),
     p(&["q"], "Quecto", -30),
+];
+
+/// The prefixes that only bytes and bits take, the largest first.
+pub const BINARY_PREFIXES: &[Prefix] = &[
+    p(&["Ei"], "Exbi", 60),
+    p(&["Pi"], "Pebi", 50),
+    p(&["Ti"], "Tebi", 40),
+    p(&["Gi"], "Gibi", 30),
+    p(&["Mi"], "Mebi", 20),
+    p(&["Ki"], "Kibi", 10),
 ];
 
 /// `text` in the language's syntax, a unit or a number with one, as it is usually printed:

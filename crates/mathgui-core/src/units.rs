@@ -6,6 +6,11 @@
 //! with them take a prefix (`km`, `µs`, `kWh`; `u` is micro too, `um`); `°C` and `°F` are
 //! temperatures (`20 °C` is 293.15 K) and stand alone. Angles have no dimension: `rad` is 1,
 //! `deg` and `°` are π/180. `%` is 1/100.
+//!
+//! Amounts of data have a dimension of their own, so that they don't mix with plain numbers.
+//! `B` and `bit` take the prefixes from kilo up, powers of 1000 as anywhere, and alone the
+//! binary ones, powers of 1024: `kB` is 1000 B, `KiB` 1024 B. There is no `KB`, which some
+//! write for either, nor `dB`, which would be read as decibel.
 
 use std::f64::consts::PI;
 
@@ -14,22 +19,26 @@ use crate::commands::{ANGLE, EACH_OVER, TRANSPOSE};
 use crate::rows::{Node, Row};
 use crate::value::format_real;
 
-/// The powers of the seven SI base units a quantity has: m, kg, s, A, K, mol and cd.
+/// The powers of the base units a quantity has: the seven of the SI, m, kg, s, A, K, mol, and
+/// cd, and the byte.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub struct Dim(pub [i32; 7]);
+pub struct Dim(pub [i32; BASES]);
+
+/// How many base units there are.
+const BASES: usize = 8;
 
 /// The base units, in the order of a [`Dim`]'s powers.
-const BASE: [&str; 7] = ["m", "kg", "s", "A", "K", "mol", "cd"];
+const BASE: [&str; BASES] = ["m", "kg", "s", "A", "K", "mol", "cd", "B"];
 
 /// The order base units are written in when a result is shown in them: kg·m/s².
-const SHOWN_ORDER: [usize; 7] = [1, 0, 2, 3, 4, 5, 6];
+const SHOWN_ORDER: [usize; BASES] = [7, 1, 0, 2, 3, 4, 5, 6];
 
 /// The largest power of a base unit a quantity can have.
 const MAX_POWER: i64 = 1000;
 
 impl Dim {
     /// No dimension: a plain number.
-    pub const NONE: Dim = Dim([0; 7]);
+    pub const NONE: Dim = Dim([0; BASES]);
 
     pub fn is_none(self) -> bool {
         self == Dim::NONE
@@ -46,7 +55,7 @@ impl Dim {
     }
 
     fn combine(self, other: Dim, sign: i64) -> Option<Dim> {
-        let mut powers = [0; 7];
+        let mut powers = [0; BASES];
         for (i, power) in powers.iter_mut().enumerate() {
             *power = bounded(i64::from(self.0[i]) + sign * i64::from(other.0[i]))?;
         }
@@ -56,7 +65,7 @@ impl Dim {
     /// The dimension raised to `exponent`; `None` unless every power stays whole (`m^2` to
     /// the 1/2 is m, `m` to the 1/2 is none) and not too large.
     pub fn pow(self, exponent: f64) -> Option<Dim> {
-        let mut powers = [0; 7];
+        let mut powers = [0; BASES];
         for (i, power) in powers.iter_mut().enumerate() {
             let raised = f64::from(self.0[i]) * exponent;
             let whole = raised.round();
@@ -84,7 +93,7 @@ pub struct Scale {
 }
 
 const fn dim(m: i32, kg: i32, s: i32, a: i32, k: i32, mol: i32, cd: i32) -> Dim {
-    Dim([m, kg, s, a, k, mol, cd])
+    Dim([m, kg, s, a, k, mol, cd, 0])
 }
 
 const NONE: Dim = Dim::NONE;
@@ -111,13 +120,24 @@ const TEMPERATURE: Dim = dim(0, 0, 0, 0, 1, 0, 0);
 const DOSE: Dim = dim(2, 0, -2, 0, 0, 0, 0);
 const LUMINOUS: Dim = dim(0, 0, 0, 0, 0, 0, 1);
 const ILLUMINANCE: Dim = dim(-2, 0, 0, 0, 0, 0, 1);
+const DATA: Dim = Dim([0, 0, 0, 0, 0, 0, 0, 1]);
 
-/// A unit's name, its factor and dimension in SI, and whether it takes a prefix.
+/// The prefixes a unit takes.
+#[derive(Clone, Copy, PartialEq)]
+enum Takes {
+    Nothing,
+    /// [`PREFIXES`].
+    All,
+    /// Those of [`PREFIXES`] from kilo up, and [`BINARY_PREFIXES`].
+    Data,
+}
+
+/// A unit's name, its factor and dimension in SI, and the prefixes it takes.
 struct Named {
     name: &'static str,
     factor: f64,
     dim: Dim,
-    prefixed: bool,
+    takes: Takes,
 }
 
 const fn si(name: &'static str, factor: f64, dim: Dim) -> Named {
@@ -125,7 +145,7 @@ const fn si(name: &'static str, factor: f64, dim: Dim) -> Named {
         name,
         factor,
         dim,
-        prefixed: true,
+        takes: Takes::All,
     }
 }
 
@@ -134,7 +154,16 @@ const fn plain(name: &'static str, factor: f64, dim: Dim) -> Named {
         name,
         factor,
         dim,
-        prefixed: false,
+        takes: Takes::Nothing,
+    }
+}
+
+const fn data(name: &'static str, factor: f64) -> Named {
+    Named {
+        name,
+        factor,
+        dim: DATA,
+        takes: Takes::Data,
     }
 }
 
@@ -194,6 +223,9 @@ const UNITS: &[Named] = &[
     si("Wh", 3600.0, ENERGY),
     si("Ah", 3600.0, CHARGE),
     si("cal", 4.184, ENERGY),
+    // Amounts of data.
+    data("B", 1.0),
+    data("bit", 0.125),
     // Imperial and US customary units.
     plain("in", INCH, LENGTH),
     plain("ft", 12.0 * INCH, LENGTH),
@@ -241,6 +273,16 @@ const PREFIXES: &[(&str, f64)] = &[
     ("q", 1e-30),
 ];
 
+/// The binary prefixes and their factors.
+const BINARY_PREFIXES: &[(&str, f64)] = &[
+    ("Ei", (1_u64 << 60) as f64),
+    ("Pi", (1_u64 << 50) as f64),
+    ("Ti", (1_u64 << 40) as f64),
+    ("Gi", (1_u64 << 30) as f64),
+    ("Mi", (1_u64 << 20) as f64),
+    ("Ki", (1_u64 << 10) as f64),
+];
+
 /// The names [`temperature`] knows.
 const TEMPERATURES: [&str; 4] = ["\u{B0}C", "\u{B0}F", "degC", "degF"];
 
@@ -272,16 +314,30 @@ pub fn lookup(name: &str) -> Option<Scale> {
     if let Some(scale) = temperature(name) {
         return Some(scale);
     }
-    PREFIXES.iter().find_map(|&(prefix, factor)| {
-        let rest = name.strip_prefix(prefix)?;
-        let named = UNITS.iter().find(|u| u.name == rest && u.prefixed)?;
-        Some(unit(factor * named.factor, named.dim))
+    let (_, factor, named) = with_prefix(name)?;
+    Some(unit(factor * named.factor, named.dim))
+}
+
+/// The prefix, its factor and the unit that `name` is made of, if the unit takes the prefix.
+fn with_prefix(name: &str) -> Option<(&'static str, f64, &'static Named)> {
+    let find = |prefixes: &'static [(&'static str, f64)], takes: fn(Takes, f64) -> bool| {
+        prefixes.iter().find_map(|&(prefix, factor)| {
+            let rest = name.strip_prefix(prefix)?;
+            let named = UNITS.iter().find(|u| u.name == rest)?;
+            takes(named.takes, factor).then_some((prefix, factor, named))
+        })
+    };
+    find(PREFIXES, |takes, factor| match takes {
+        Takes::Nothing => false,
+        Takes::All => true,
+        Takes::Data => factor >= 1e3,
     })
+    .or_else(|| find(BINARY_PREFIXES, |takes, _| takes == Takes::Data))
 }
 
 /// The units' names, all of them, and whether each takes a prefix.
 pub fn names() -> impl Iterator<Item = (&'static str, bool)> {
-    let units = UNITS.iter().map(|u| (u.name, u.prefixed));
+    let units = UNITS.iter().map(|u| (u.name, u.takes != Takes::Nothing));
     units.chain(TEMPERATURES.map(|name| (name, false)))
 }
 
@@ -290,17 +346,18 @@ pub fn prefixes() -> impl Iterator<Item = (&'static str, f64)> {
     PREFIXES.iter().copied()
 }
 
+/// The prefixes that only units of data take, and their factors.
+pub fn binary_prefixes() -> impl Iterator<Item = (&'static str, f64)> {
+    BINARY_PREFIXES.iter().copied()
+}
+
 /// The prefix and the unit that `name` is made of: `k` and `Pa` for `kPa`; `None` where it
 /// is a unit itself, or none.
 pub fn split(name: &str) -> Option<(&'static str, &'static str)> {
     if names().any(|(unit, _)| unit == name) {
         return None;
     }
-    PREFIXES.iter().find_map(|&(prefix, _)| {
-        let rest = name.strip_prefix(prefix)?;
-        let named = UNITS.iter().find(|u| u.name == rest && u.prefixed)?;
-        Some((prefix, named.name))
-    })
+    with_prefix(name).map(|(prefix, _, named)| (prefix, named.name))
 }
 
 /// What one of the unit `name` is in SI units: `0.0254 m` for `in`, `1 kg*m/s^2` for `N`;
@@ -403,7 +460,7 @@ const SHOWN_PREFIXES: [&str; 11] = ["f", "p", "n", "\u{B5}", "m", "", "k", "M", 
 /// `unit`, one [`default_unit`] gave, with the prefixes a result may have, and what each is
 /// in SI, smallest first; none for a unit of several, or with a power. Those nobody writes are
 /// left out: times and temperatures have none above 1 (3600 s), lengths none above km, and
-/// masses go up to kg.
+/// masses go up to kg; data have none below 1.
 pub fn prefixed(unit: &Unit) -> Vec<(Unit, f64)> {
     let [(name, 1)] = unit.factors.as_slice() else {
         return Vec::new();

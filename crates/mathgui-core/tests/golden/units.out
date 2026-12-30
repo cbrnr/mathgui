@@ -39,3 +39,9 @@ d := 1.5 km + 300 m = 1800 m
 d/2 min = 54 km/h
 0.4 %/K*25 K = 10 %
 50*(1 + 20 %) = 60
+50 GB/100 Mbit/s = 66.6667 min
+1 TB = 931.323 GiB
+100 Mbit/s = 12.5 MB/s
+4 KiB + 1 kB = 5096 B
+5 GB + 3 =  error: B and no unit can't be added
+64 KB =  error: KB is no unit; to multiply, write 64*KB (column 4)

@@ -4,7 +4,9 @@ use std::collections::BTreeSet;
 
 use mathgui_core::eval::Scope;
 use mathgui_core::parse::{parse, parse_unit};
-use mathgui_core::reference::{CONSTANTS, FUNCTIONS, PHYSICAL, PREFIXES, UNITS, printed};
+use mathgui_core::reference::{
+    BINARY_PREFIXES, CONSTANTS, FUNCTIONS, PHYSICAL, PREFIXES, UNITS, printed,
+};
 use mathgui_core::{builtins, units, value};
 
 #[test]
@@ -25,6 +27,12 @@ fn every_unit_and_prefix_is_described_once() {
         .map(|(name, power)| (name, format!("1e{power}").parse().expect("a number")))
         .collect();
     assert_eq!(described, units::prefixes().collect::<Vec<_>>());
+
+    let described: Vec<(&str, f64)> = BINARY_PREFIXES
+        .iter()
+        .flat_map(|p| p.names.iter().map(|&name| (name, 2f64.powi(p.power))))
+        .collect();
+    assert_eq!(described, units::binary_prefixes().collect::<Vec<_>>());
 }
 
 #[test]
@@ -116,6 +124,8 @@ fn units_are_told_in_si() {
     assert_eq!(si("in").as_deref(), Some("0.0254 m"));
     assert_eq!(si("N").as_deref(), Some("1 kg*m/s^2"));
     assert_eq!(si("h").as_deref(), Some("3600 s"));
+    assert_eq!(si("bit").as_deref(), Some("0.125 B"));
+    assert_eq!(si("B"), None);
     assert_eq!(si("m"), None);
     assert_eq!(si("rad"), None);
     assert_eq!(si("°C"), None);
@@ -133,6 +143,7 @@ fn units_are_told_in_si() {
     assert_eq!(units::split("kPa"), Some(("k", "Pa")));
     assert_eq!(units::split("Pa"), None);
     assert_eq!(units::split("kft"), None);
+    assert_eq!(units::split("KiB"), Some(("Ki", "B")));
 }
 
 #[test]

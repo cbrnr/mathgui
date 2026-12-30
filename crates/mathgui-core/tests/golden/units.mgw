@@ -83,3 +83,15 @@ d/(2 min) = km/h
 0.4 %/K*(25 K) = %
 @math 72,984
 50*(1 + 20 %) =
+@math 72,1008
+50 GB/(100 Mbit/s) = min
+@math 72,1032
+1 TB = GiB
+@math 72,1056
+100 Mbit/s = MB/s
+@math 72,1080
+4 KiB + 1 kB =
+@math 72,1104
+5 GB + 3 =
+@math 72,1128
+64 KB =

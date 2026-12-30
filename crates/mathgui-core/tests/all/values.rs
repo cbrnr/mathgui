@@ -146,6 +146,8 @@ fn results_take_the_prefix_that_suits_them() {
         ("0.02 s =", "20 ms"),
         ("1200 K =", "1200 K"),
         ("384400000 m =", "384400 km"),
+        ("1500*1000000 B =", "1.5 GB"),
+        ("4 bit =", "0.5 B"),
         // Beyond the prefixes, and units with a power or of several.
         ("1.6e-19 C =", "1.6e-19 C"),
         ("1e25 J =", "1e25 J"),

@@ -8,7 +8,9 @@ use eframe::egui::{
     pos2, vec2,
 };
 use mathgui_core::commands::letter_name;
-use mathgui_core::reference::{self, CONSTANTS, FUNCTIONS, PHYSICAL, PREFIXES, Physical, UNITS};
+use mathgui_core::reference::{
+    self, BINARY_PREFIXES, CONSTANTS, FUNCTIONS, PHYSICAL, PREFIXES, Physical, UNITS,
+};
 use mathgui_core::reference::{printed, shown};
 use mathgui_core::typeset::{self, ImaginaryUnit};
 use mathgui_core::units;
@@ -260,20 +262,28 @@ fn units() -> Vec<Section> {
 }
 
 fn prefixes() -> Vec<Section> {
-    let rows = PREFIXES.iter().map(|prefix| Entry {
+    let entry = |prefix: &reference::Prefix, base: i32| Entry {
         found: prefix.names.iter().map(|&n| n.to_owned()).collect(),
         shown: Name::Text(shown(prefix.names)),
         after: String::new(),
         about: prefix.about,
-        value: printed(&format!("10^{}", prefix.power)),
+        value: printed(&format!("{base}^{}", prefix.power)),
         chosen: Chosen::name(prefix.names[0]),
-    });
-    vec![Section {
-        title: "Prefixes",
-        hint: None,
-        names: SYMBOLS,
-        rows: rows.collect(),
-    }]
+    };
+    vec![
+        Section {
+            title: "Prefixes",
+            hint: None,
+            names: SYMBOLS,
+            rows: PREFIXES.iter().map(|p| entry(p, 10)).collect(),
+        },
+        Section {
+            title: "Binary Prefixes",
+            hint: Some("Only bytes and bits take these: 1 KiB is 1024 B, while 1 kB is 1000 B."),
+            names: SYMBOLS,
+            rows: BINARY_PREFIXES.iter().map(|p| entry(p, 2)).collect(),
+        },
+    ]
 }
 
 /// The widths of the names' columns: of symbols, of units with an example of a prefix, and

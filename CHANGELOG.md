@@ -4,7 +4,7 @@
 ### ✨ Added
 - Add worksheets with math, text, plots, and pictures placed freely on A4 or Letter pages, with headers, footers, and page breaks.
 - Add formulas shown typeset and entered graphically or as text, with a palette of structures and symbols.
-- Add real and complex numbers, units with dimension checks, and a unit of your choice for each result.
+- Add real and complex numbers, units with dimension checks (also bytes and bits, with decimal and binary prefixes), and a unit of your choice for each result.
 - Add piecewise definitions, vectors, matrices, ranges, sums, and products.
 - Add numeric integrals, derivatives, and roots, all with units.
 - Add plots of functions, vectors, and points, with units and logarithmic axes, and of arrows for complex numbers and forces.

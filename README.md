@@ -10,7 +10,7 @@ A cross-platform worksheet calculator for everyday engineering and science calcu
 - Sums and products, `sum(k^2 for k in 1..n)` and `product(…)`, typeset with Σ and Π
 - Integrals (`integral(v(t) for t in 0..10 s)`), derivatives (`derivative(s(t), t)`), and roots (`root(cos(x) - x for x in 0..1)`), all numeric and with units
 - Results that follow each change at once, as only what depends on it is calculated again
-- Units with dimension checks, percent among them, and a unit of your choice for each result (`v_0 = km/h`)
+- Units with dimension checks, percent and bytes (`kB` and `KiB`) among them, and a unit of your choice for each result (`v_0 = km/h`)
 - Plots of functions, vectors, and points, with units and logarithmic axes, and of arrows for complex numbers and forces (`0 -> Z_R -> Z`)
 - Text regions in a subset of Markdown, with inline math
 - Regions placed freely on a grid, and selected, aligned, distributed, and copied together
