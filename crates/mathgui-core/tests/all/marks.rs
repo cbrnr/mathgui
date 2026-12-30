@@ -17,6 +17,7 @@ fn worksheet(formulas: &[&str]) -> Worksheet {
         worksheet.regions.push(Region {
             rounding: None,
             powers: None,
+            highlight: false,
             x: 72.0,
             y: 72.0 + 24.0 * i as f32,
             content: Content::Math((*text).into()),

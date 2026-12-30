@@ -201,6 +201,7 @@ impl Reader<'_> {
         self.regions.push(Region {
             rounding: None,
             powers: None,
+            highlight: false,
             x,
             y,
             content,

@@ -5,7 +5,7 @@ use eframe::egui::{Color32, Pos2, Rect, Vec2, pos2, vec2};
 use mathgui_core::headers::{Edge, Side, Slot, Values};
 use mathgui_core::worksheet::{Content, Picture};
 
-use super::{Colors, Sheet, Shown, Typeset};
+use super::{Colors, EDGE, ROUNDED, Sheet, Shown, Typeset};
 use crate::pdf::{self, Piece};
 use crate::svg;
 
@@ -18,6 +18,8 @@ struct Placed<'a> {
     /// The page it begins on.
     page: usize,
     rect: Rect,
+    /// The color of its background, if it is highlighted.
+    highlight: Option<Color32>,
     looks: Looks<'a>,
 }
 
@@ -87,10 +89,10 @@ impl Sheet {
             }
             Subject::Regions(ids) => {
                 let placed = self.placed_regions(|id| ids.contains(&id), &colors);
-                let extent = placed.iter().map(|p| p.rect).reduce(Rect::union)?;
+                let extent = placed.iter().map(Placed::extent).reduce(Rect::union)?;
                 let up = extent.min.to_vec2() - Vec2::splat(ROOM);
                 let view = Rect::from_min_size(Pos2::ZERO, extent.size() + Vec2::splat(2.0 * ROOM));
-                let pieces: Vec<Piece<'_>> = placed.iter().flat_map(|p| p.pieces(up)).collect();
+                let pieces = pieces(placed.iter(), up);
                 Some(svg::write(title, view, None, &pieces))
             }
         }
@@ -108,6 +110,7 @@ impl Sheet {
                 Content::Picture(picture) => Placed {
                     page,
                     rect: Rect::from_min_size(at, vec2(picture.width, picture.height)),
+                    highlight: None,
                     looks: Looks::Picture(picture),
                 },
                 Content::Math(_) | Content::Text(_) | Content::Plot(_) => {
@@ -117,6 +120,7 @@ impl Sheet {
                     Placed {
                         page,
                         rect: Rect::from_min_size(at, typeset.size()),
+                        highlight: region.highlight.then_some(colors.highlight),
                         looks: Looks::Typeset(typeset, Box::new(self.inks(&shown, colors))),
                     }
                 }
@@ -141,11 +145,8 @@ impl Sheet {
             let reaches = p.rect.bottom() - past > top && p.rect.top() < top + size.length();
             p.page == page || reaches
         };
-        headers
-            .iter()
-            .chain(placed.iter().filter(on_page))
-            .flat_map(|p| p.pieces(vec2(0.0, top)))
-            .collect()
+        let shown = headers.iter().chain(placed.iter().filter(on_page));
+        pieces(shown, vec2(0.0, top))
     }
 
     /// The header and footer of `page` in a worksheet called `title` whose last page is `last`.
@@ -171,6 +172,7 @@ impl Sheet {
                 Some(Placed {
                     page,
                     rect: Rect::from_min_size(at + top, typeset.size()),
+                    highlight: None,
                     looks: Looks::Typeset(typeset, Box::new(self.inks(&Shown::Nothing, colors))),
                 })
             })
@@ -178,7 +180,27 @@ impl Sheet {
     }
 }
 
+/// What is drawn of `placed` on a page that begins `up` below the first: the backgrounds of what
+/// is highlighted, and all else over them.
+fn pieces<'a>(placed: impl Iterator<Item = &'a Placed<'a>> + Clone, up: Vec2) -> Vec<Piece<'a>> {
+    let highlights = placed.clone().filter_map(|p| {
+        let rect = p.extent().translate(-up);
+        Some(Piece::Box(rect, ROUNDED, p.highlight?))
+    });
+    highlights
+        .chain(placed.clone().flat_map(|p| p.pieces(up)))
+        .collect()
+}
+
 impl Placed<'_> {
+    /// Where it is, with its background if it has one.
+    fn extent(&self) -> Rect {
+        match self.highlight {
+            Some(_) => self.rect.expand(EDGE),
+            None => self.rect,
+        }
+    }
+
     /// What is drawn on a page that begins `up` below the first.
     fn pieces(&self, up: Vec2) -> Vec<Piece<'_>> {
         let rect = self.rect.translate(-up);

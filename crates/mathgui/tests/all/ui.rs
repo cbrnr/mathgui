@@ -135,6 +135,7 @@ pub fn math(x: f32, y: f32, text: &str) -> Region {
     Region {
         rounding: None,
         powers: None,
+        highlight: false,
         x,
         y,
         content: Content::Math(text.into()),
@@ -231,6 +232,7 @@ fn a_quote_starts_a_text_region() {
         [Region {
             rounding: None,
             powers: None,
+            highlight: false,
             x: 200.0,
             y: 400.0,
             content: Content::Text("Notes\nmore".into())
@@ -2844,6 +2846,7 @@ fn a_region_out_of_sight_is_drawn_once_scrolled_to_with_its_newest_result() {
     let region = |y: f32, text: &str| Region {
         rounding: None,
         powers: None,
+        highlight: false,
         x: 72.0,
         y,
         content: Content::Math(text.into()),

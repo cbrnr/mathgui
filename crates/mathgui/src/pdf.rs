@@ -34,6 +34,8 @@ const SCALE: f32 = 0.75;
 pub enum Piece<'a> {
     /// Laid out items from an origin, each in the color given for it.
     Items(Pos2, &'a [Item], Vec<Color32>),
+    /// A rectangle in a color, its corners rounded by this radius.
+    Box(Rect, f32, Color32),
     /// A picture, filling a rectangle.
     Picture(Rect, &'a Picture),
     /// A link to an address, over a rectangle.
@@ -76,6 +78,7 @@ pub fn write(title: &str, size: PageSize, pages: &[Vec<Piece<'_>>]) -> Result<Ve
                         draw_picture(&mut surface, *rect, look);
                     }
                 }
+                Piece::Box(rect, radius, color) => draw_box(&mut surface, *rect, *radius, *color),
                 Piece::Link(..) => {}
             }
         }
@@ -119,6 +122,43 @@ fn stroke(color: Color32, width: f32) -> Stroke {
 
 fn opacity(alpha: u8) -> NormalizedF32 {
     NormalizedF32::new(f32::from(alpha) / 255.0).unwrap_or(NormalizedF32::ONE)
+}
+
+/// Fills `rect` with `color`, its corners rounded by `radius`.
+fn draw_box(surface: &mut Surface<'_>, rect: Rect, radius: f32, color: Color32) {
+    // How far a quarter circle's control points are from its ends, as cubic Bézier curves.
+    let out = radius * (1.0 - 0.5523);
+    let (left, top, right, bottom) = (rect.left(), rect.top(), rect.right(), rect.bottom());
+    let mut path = PathBuilder::new();
+    path.move_to(left + radius, top);
+    path.line_to(right - radius, top);
+    path.cubic_to(right - out, top, right, top + out, right, top + radius);
+    path.line_to(right, bottom - radius);
+    path.cubic_to(
+        right,
+        bottom - out,
+        right - out,
+        bottom,
+        right - radius,
+        bottom,
+    );
+    path.line_to(left + radius, bottom);
+    path.cubic_to(
+        left + out,
+        bottom,
+        left,
+        bottom - out,
+        left,
+        bottom - radius,
+    );
+    path.line_to(left, top + radius);
+    path.cubic_to(left, top + out, left + out, top, left + radius, top);
+    path.close();
+    surface.set_fill(Some(fill(color)));
+    surface.set_stroke(None);
+    if let Some(path) = path.finish() {
+        surface.draw_path(&path);
+    }
 }
 
 /// Draws laid out `items` from `origin`, each in its color of `colors`.

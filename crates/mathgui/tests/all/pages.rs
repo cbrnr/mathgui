@@ -183,6 +183,7 @@ fn a_page_is_added_once_the_last_one_is_full() {
             regions: vec![Region {
                 rounding: None,
                 powers: None,
+                highlight: false,
                 x: 72.0,
                 y,
                 content,
@@ -464,6 +465,7 @@ fn pictures_are_exported() {
     let picture = |y: f32, format, data: Vec<u8>| Region {
         rounding: None,
         powers: None,
+        highlight: false,
         x: 72.0,
         y,
         content: Content::Picture(Picture {
@@ -691,6 +693,85 @@ fn single_results_have_powers_of_ten_on_their_own() {
     assert_eq!(shown(&harness), ["3910", "0.0235"]);
     press_command(&mut harness, command(), Key::Z);
     assert_eq!(shown(&harness), ["3.91e3", "2.35e-2"]);
+}
+
+/// The yellow of a highlight in light mode.
+const HIGHLIGHT: Color32 = Color32::from_rgb(255, 241, 160);
+
+/// The rectangles filled with a highlight's color.
+fn highlights(harness: &Harness<'_, App>) -> Vec<Rect> {
+    let rects = shapes(harness).into_iter().filter_map(|shape| match shape {
+        egui::Shape::Rect(rect) if rect.fill == HIGHLIGHT => Some(rect.rect),
+        _ => None,
+    });
+    rects.collect()
+}
+
+#[test]
+fn formulas_are_highlighted_on_the_page_and_in_files() {
+    let mut harness = window_with(&[(72.0, 72.0, "10/3 ="), (72.0, 160.0, "a := 1")]);
+    harness.ctx.set_theme(Theme::Light);
+    calculate(&mut harness);
+    // Without a formula chosen, nothing happens.
+    perform(&mut harness, Action::ToggleHighlight);
+    assert!(highlights(&harness).is_empty());
+    let at = edge(&harness, 0);
+    click(&mut harness, at);
+    let edit = harness.get_by_label("Edit").rect().center();
+    click(&mut harness, edit);
+    let item = harness.get_by_label_contains("Highlight").rect().center();
+    click(&mut harness, item);
+    harness.run_steps(4);
+    // Around the formula and its result.
+    let region = harness.state().sheet().region_rect(0).expect("drawn");
+    assert_eq!(highlights(&harness), [region.expand(4.0)]);
+    // In the files too, with the background's edge inside.
+    let (_, svg) = export_svg(&mut harness, "svg-highlight");
+    assert_eq!(count(svg.as_bytes(), "#fff1a0"), 1);
+    let width = read_svg(&svg).size().width();
+    assert!((width - region.width() - 12.0).abs() < 1.0, "{width}");
+    let mut sheet = harness.state().sheet().worksheet().clone();
+    let with = export("highlight", &sheet).len();
+    sheet.regions[0].highlight = false;
+    assert!(with > export("no-highlight", &sheet).len());
+    // If not all are, all get one; then none.
+    perform(&mut harness, Action::SelectAll);
+    assert_eq!(harness.state().sheet().highlight_chosen(), Some(false));
+    perform(&mut harness, Action::ToggleHighlight);
+    harness.run_steps(2);
+    assert_eq!(highlights(&harness).len(), 2);
+    perform(&mut harness, Action::Duplicate);
+    assert!(regions(&harness).iter().all(|region| region.highlight));
+    assert_eq!(regions(&harness).len(), 4);
+    perform(&mut harness, Action::SelectAll);
+    perform(&mut harness, Action::ToggleHighlight);
+    harness.run_steps(2);
+    assert!(highlights(&harness).is_empty());
+    press_command(&mut harness, command(), Key::Z);
+    harness.run_steps(2);
+    assert_eq!(highlights(&harness).len(), 4);
+}
+
+#[test]
+fn a_formula_stays_highlighted_while_it_is_edited() {
+    for mode in [FormulaMode::Graphical, FormulaMode::Text] {
+        let mut harness = window_in(mode);
+        harness.ctx.set_theme(Theme::Light);
+        click_page(&mut harness, pos2(72.0, 72.0));
+        type_text(&mut harness, "1+2");
+        perform(&mut harness, Action::ToggleHighlight);
+        harness.run_steps(2);
+        let before = highlights(&harness);
+        assert_eq!(before.len(), 1, "{mode:?}");
+        // The formula has the keyboard still, and its background grows with it.
+        type_text(&mut harness, "+100000");
+        harness.run_steps(2);
+        let Content::Math(formula) = &regions(&harness)[0].content else {
+            panic!("no formula");
+        };
+        assert_eq!(formula.replace(' ', ""), "1+2+100000");
+        assert!(highlights(&harness)[0].width() > before[0].width());
+    }
 }
 
 /// Pictures of the Worksheet Format and Settings windows, light and dark, into the directory

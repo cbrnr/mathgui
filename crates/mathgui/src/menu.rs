@@ -238,7 +238,11 @@ fn region_items(platform: Platform) -> Vec<Item> {
         Item::Separator,
     ];
     items.extend(result_items(platform));
-    items.push(Item::Separator);
+    items.extend([
+        Item::Separator,
+        action(platform, Action::ToggleHighlight),
+        Item::Separator,
+    ]);
     items.extend(arrange_items(platform));
     items.extend([Item::Separator, action(platform, Action::ExportSvg)]);
     items
@@ -318,6 +322,7 @@ pub fn menu_bar(platform: Platform) -> Vec<Menu> {
         ]
         .into_iter()
         .chain(result_items(platform))
+        .chain([Item::Separator, a(Action::ToggleHighlight)])
         .collect(),
     });
     // The menu bar first, as it is the topmost; macOS's is always there.

@@ -213,6 +213,9 @@ To change only one formula, click it and choose
 *More Decimals*, *Fewer Decimals*, or *Powers of Ten* in
 the *Edit* menu. The toolbar also has buttons for the
 decimals.
+
+*Edit → Highlight* gives a formula a yellow background,
+for example to mark a final result.
 @text 456,2352
 The same value in different formats:
 @math 456,2384
@@ -229,9 +232,9 @@ With an SI prefix and without:
 0.00005 A =
 @math 456,2592
 0.00005 A = A
-@text 72,2648
+@text 72,2672
 ## 9  When something is wrong
-@text 72,2680
+@text 72,2704
 If a formula can't be calculated, a wavy line shows
 where the problem is. Point at the formula to read
 what is wrong. The rest of the worksheet still works.
@@ -244,19 +247,19 @@ All formulas on the right contain a mistake:
 5. MathGUI has no unit for the root of a length.
 
 Try to correct them.
-@math 456,2680
+@math 456,2704
 5 m + 2 s =
-@math 456,2728
+@math 456,2752
 v = kg
-@math 456,2776
+@math 456,2800
 2x =
-@math 456,2824
+@math 456,2848
 x_3 + 1 =
-@math 456,2872
+@math 456,2896
 sqrt(9 m) =
-@text 72,2928
+@text 72,2952
 ## 10  Complex numbers
-@text 72,2960
+@text 72,2984
 Type `i` or `j` right after a number to make it
 imaginary, as in `3 + 4i`. The imaginary unit itself
 is `1i`, because $i$ and $j$ alone are ordinary names.
@@ -267,21 +270,21 @@ a result like this.
 
 In *File → Worksheet Format…*, you can choose if
 results are shown with $i$ or $j$.
-@math 456,2960
+@math 456,2984
 z := 3 + 4i
-@math 576,2960
+@math 576,2984
 z^2 =
-@math 456,3000
+@math 456,3024
 abs(z) =
-@math 576,3000
+@math 576,3024
 arg(z) = deg
-@math 456,3040
+@math 456,3064
 sqrt(-9) =
-@math 576,3040
+@math 576,3064
 e^(1i*π) =
-@math 456,3080
+@math 456,3104
 5∠90° =
-@math 576,3080
+@math 576,3104
 z = ∠
 @text 72,3440
 ## 11  Text
@@ -625,7 +628,7 @@ Time in the air:
 t_1 := (v_0*sin(α) + sqrt((v_0*sin(α))^2 + 2*g*h_0))/g =
 @text 72,9208
 Distance:
-@math 312,9208
+@math 312,9208 highlight
 w := v_0*cos(α)*t_1 =
 @text 72,9248
 Greatest height:

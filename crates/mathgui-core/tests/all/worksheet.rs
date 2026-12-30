@@ -25,6 +25,7 @@ fn reads_regions_and_writes_them_back() {
             Region {
                 rounding: None,
                 powers: None,
+                highlight: false,
                 x: 72.0,
                 y: 72.0,
                 content: Content::Math("f(x) := x^2 + 1".into())
@@ -32,6 +33,7 @@ fn reads_regions_and_writes_them_back() {
             Region {
                 rounding: None,
                 powers: None,
+                highlight: false,
                 x: 300.0,
                 y: 72.5,
                 content: Content::Text("Notes\n\n@ here".into())
@@ -39,6 +41,7 @@ fn reads_regions_and_writes_them_back() {
             Region {
                 rounding: None,
                 powers: None,
+                highlight: false,
                 x: 72.0,
                 y: 120.0,
                 content: Content::Math(String::new())
@@ -174,12 +177,37 @@ fn golden_files() {
 }
 
 #[test]
+fn a_formula_highlighted_says_so_after_its_place() {
+    let text = "# mathgui 1
+@math 72,72 highlight
+a := 1
+@math 72,120 2 decimals scientific highlight
+a =
+@math 72,168
+a =
+";
+    let worksheet = Worksheet::read(text).expect("a worksheet");
+    let highlighted: Vec<bool> = worksheet.regions.iter().map(|r| r.highlight).collect();
+    assert_eq!(highlighted, [true, true, false]);
+    assert_eq!(worksheet.write(), text);
+    for wrong in [
+        "@math 72,72 highlight 2 decimals\n1",
+        "@math 72,72 highlight highlight\n1",
+        "@text 72,72 highlight\n1",
+    ] {
+        let error = Worksheet::read(&format!("# mathgui 1\n{wrong}")).expect_err(wrong);
+        assert!(error.message.contains("no meaning here"), "{error}");
+    }
+}
+
+#[test]
 fn a_picture_keeps_its_bytes_in_lines_of_base64() {
     let data: Vec<u8> = (0..=255).collect();
     let worksheet = Worksheet {
         regions: vec![Region {
             rounding: None,
             powers: None,
+            highlight: false,
             x: 72.0,
             y: 120.0,
             content: Content::Picture(Picture {
@@ -313,15 +341,20 @@ fn regions() -> impl Strategy<Value = Region> {
                 data: Arc::from(data),
             })),
     ];
-    let own = (prop::option::of(roundings()), prop::option::of(powers()));
-    (place, content, own).prop_map(|((x, y), content, (rounding, powers))| {
-        // Only formulas have one.
+    let own = (
+        prop::option::of(roundings()),
+        prop::option::of(powers()),
+        any::<bool>(),
+    );
+    (place, content, own).prop_map(|((x, y), content, (rounding, powers, highlight))| {
+        // Only formulas have them.
         let math = matches!(content, Content::Math(_));
         Region {
             x,
             y,
             rounding: rounding.filter(|_| math),
             powers: powers.filter(|_| math),
+            highlight: highlight && math,
             content,
         }
     })

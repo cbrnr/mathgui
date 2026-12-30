@@ -12,6 +12,7 @@ fn worksheet(breaks: &[usize], lines: &[f32]) -> Worksheet {
     let region = |&y: &f32| Region {
         rounding: None,
         powers: None,
+        highlight: false,
         x: 72.0,
         y,
         content: Content::Math("x".into()),

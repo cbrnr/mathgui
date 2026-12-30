@@ -254,6 +254,7 @@ impl Sheet {
             state.worksheet.regions.push(Region {
                 rounding: None,
                 powers: None,
+                highlight: false,
                 x: at.x,
                 y: at.y,
                 content: Content::Plot(Box::new(Plot::new(width, SIZE.y))),

@@ -429,6 +429,7 @@ impl Sheet {
             state.worksheet.regions.push(Region {
                 rounding: None,
                 powers: None,
+                highlight: false,
                 x: at.x,
                 y: at.y,
                 content: Content::Picture(picture),
@@ -771,6 +772,7 @@ impl Sheet {
         let region = |x: f32, y: f32| Region {
             rounding: None,
             powers: None,
+            highlight: false,
             x,
             y,
             content: Content::Math(definition.clone()),
@@ -942,6 +944,18 @@ impl Sheet {
             on_page: self.on_page(y, rect),
             extent: self.on_page(y, extent),
         }
+    }
+
+    /// The backgrounds of the formulas highlighted, where they were just drawn.
+    fn highlights(&self, colors: &Colors) -> egui::Shape {
+        let regions = self.state.ids.iter().zip(&self.state.worksheet.regions);
+        let highlighted = regions.filter(|(_, region)| region.highlight);
+        let shapes = highlighted.filter_map(|(&id, _)| {
+            let outer = self.drawn(id)?.rect.expand(EDGE * self.zoom);
+            let rounded = ROUNDED * self.zoom;
+            Some(egui::Shape::rect_filled(outer, rounded, colors.highlight))
+        });
+        egui::Shape::Vec(shapes.collect())
     }
 
     /// Where region `index`'s text was last drawn on screen.
@@ -1197,6 +1211,27 @@ impl Sheet {
         });
     }
 
+    /// Whether the formulas chosen are highlighted, all of them; `None` where none is chosen.
+    pub fn highlight_chosen(&self) -> Option<bool> {
+        let regions = &self.state.worksheet.regions;
+        let mut chosen = self.formulas_chosen().peekable();
+        chosen.peek()?;
+        Some(chosen.all(|index| regions[index].highlight))
+    }
+
+    /// Highlights the formulas chosen, or none of them anymore if all are.
+    pub fn toggle_highlight(&mut self) {
+        let Some(all) = self.highlight_chosen() else {
+            return;
+        };
+        let chosen: Vec<usize> = self.formulas_chosen().collect();
+        self.change(None, |state| {
+            for index in chosen {
+                state.worksheet.regions[index].highlight = !all;
+            }
+        });
+    }
+
     fn round(&mut self, regions: &[usize], rounding: Option<Rounding>) {
         self.change(None, |state| {
             for &index in regions {
@@ -1313,6 +1348,8 @@ impl Sheet {
             let last = self.last_drawn();
             self.drawn.clear();
             let mut left = Vec::new();
+            // Below all regions, but known only once they are drawn.
+            let highlights = ui.painter().add(egui::Shape::Noop);
             for index in 0..self.state.worksheet.regions.len() {
                 if let Some(group) = self.region(ui, index, &colors) {
                     left.push((self.state.ids[index], group));
@@ -1325,6 +1362,7 @@ impl Sheet {
                     self.reveal = None;
                 }
             }
+            ui.painter().set(highlights, self.highlights(&colors));
             self.mark_off_page(ui, &colors);
             self.draw_dragged(ui.painter(), &colors);
             // Over the regions, wherever they are.
@@ -2562,6 +2600,7 @@ impl Sheet {
             state.worksheet.regions.push(Region {
                 rounding: None,
                 powers: None,
+                highlight: false,
                 x: point.x,
                 y: point.y,
                 content,
@@ -3152,8 +3191,10 @@ struct Colors {
     paper: Color32,
     edge: Color32,
     ink: Color32,
-    /// Units, muted: at least 4.5:1 against the paper still.
+    /// Units, muted: at least 4.5:1 against the paper still, and against a highlight.
     unit: Color32,
+    /// Behind the formulas highlighted.
+    highlight: Color32,
     error: Color32,
     link: Color32,
     active: Color32,
@@ -3175,7 +3216,8 @@ impl Colors {
                 paper: Color32::from_gray(32),
                 edge: Color32::from_gray(60),
                 ink: Color32::from_gray(235),
-                unit: Color32::from_gray(150),
+                unit: Color32::from_gray(162),
+                highlight: Color32::from_rgb(60, 52, 10),
                 error: Color32::from_rgb(255, 110, 100),
                 link: Color32::from_rgb(110, 170, 255),
                 active: accent,
@@ -3212,6 +3254,7 @@ impl Colors {
             edge: Color32::from_gray(200),
             ink: Color32::from_gray(10),
             unit: Color32::from_gray(100),
+            highlight: Color32::from_rgb(255, 241, 160),
             error: Color32::from_rgb(200, 30, 30),
             link: Color32::from_rgb(20, 90, 200),
             active: accent,

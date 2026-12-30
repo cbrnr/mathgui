@@ -32,6 +32,14 @@ pub fn write(title: &str, view: Rect, background: Option<Color32>, pieces: &[Pie
                     write_item(&mut body, &mut glyphs, *at, item, color);
                 }
             }
+            Piece::Box(rect, radius, color) => {
+                let (place, radius) = (place(*rect), number(*radius));
+                let _ = writeln!(
+                    body,
+                    "<rect {place} rx=\"{radius}\"{}/>",
+                    paint("fill", *color)
+                );
+            }
             Piece::Picture(rect, picture) => write_picture(&mut body, *rect, picture),
             Piece::Link(rect, url) => {
                 let _ = writeln!(

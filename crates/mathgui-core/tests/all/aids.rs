@@ -36,6 +36,7 @@ fn sheet(formulas: &[&str]) -> Worksheet {
         content: Content::Math((*text).into()),
         rounding: None,
         powers: None,
+        highlight: false,
     };
     Worksheet {
         regions: formulas.iter().enumerate().map(region).collect(),

@@ -10,7 +10,8 @@
 //! in the center or at the right; see [`crate::headers`]), then each region as a line
 //! `@math x,y`, `@text x,y`, `@picture x,y WxH format` or `@plot x,y WxH` (its place and a
 //! picture's or plot's size in points; after a formula's place how its own result is rounded
-//! and when it has a power of ten, `@math 72,72 2 decimals scientific`, if not as the others) followed by its content. A math region holds one line in text mode's syntax; a
+//! and when it has a power of ten, if not as the others, and whether it is highlighted,
+//! `@math 72,72 2 decimals scientific highlight`) followed by its content. A math region holds one line in text mode's syntax; a
 //! text region any number; a picture its file's bytes in Base64, 76 characters a line; a
 //! plot what it draws and how, a line for each thing (see [`crate::plot`]). A
 //! content line that begins with `@` is written with another `@` before it.
@@ -45,6 +46,9 @@ use crate::value::{Value, format_real};
 
 const HEADER: &str = "# mathgui 1";
 
+/// The word after a formula's place that says it is highlighted.
+const HIGHLIGHT: &str = "highlight";
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Worksheet {
     pub page_size: PageSize,
@@ -70,6 +74,8 @@ pub struct Region {
     pub rounding: Option<Rounding>,
     /// When a formula's result has a power of ten, if not as the worksheet's do.
     pub powers: Option<Powers>,
+    /// Whether a formula is on a background that makes it stand out, as a final result may.
+    pub highlight: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -376,7 +382,11 @@ impl Worksheet {
                         .powers
                         .map(|p| format!(" {}", p.name()))
                         .unwrap_or_default();
-                    let _ = writeln!(text, "@math {x},{y}{rounding}{powers}");
+                    let _ = write!(text, "@math {x},{y}{rounding}{powers}");
+                    if region.highlight {
+                        let _ = write!(text, " {HIGHLIGHT}");
+                    }
+                    text.push('\n');
                     content
                 }
                 Content::Text(content) => {
@@ -554,8 +564,9 @@ const BASE64_LINE: usize = 76;
 /// size.
 #[derive(Clone, Copy, Debug)]
 enum Kind {
-    /// With how its result is rounded, and when it has a power of ten.
-    Math(Option<Rounding>, Option<Powers>),
+    /// With how its result is rounded, when it has a power of ten, and whether it is
+    /// highlighted.
+    Math(Option<Rounding>, Option<Powers>, bool),
     Text,
     Picture {
         width: f32,
@@ -591,14 +602,22 @@ fn header(line: &str) -> Result<(Kind, f32, f32), String> {
         "@math" => {
             let mut word = words.next();
             let mut rounding = None;
-            if let Some(count) = word.filter(|word| Powers::from_name(word).is_none()) {
+            if let Some(count) =
+                word.filter(|&word| word != HIGHLIGHT && Powers::from_name(word).is_none())
+            {
                 rounding = Some(Rounding::parse(count, words.next().unwrap_or_default())?);
                 word = words.next();
             }
-            let powers = word
-                .map(|word| Powers::from_name(word).ok_or(format!("{word} has no meaning here")))
-                .transpose()?;
-            Kind::Math(rounding, powers)
+            let powers = word.and_then(Powers::from_name);
+            if powers.is_some() {
+                word = words.next();
+            }
+            let highlight = match word {
+                None => false,
+                Some(HIGHLIGHT) => true,
+                Some(word) => return Err(format!("{word} has no meaning here")),
+            };
+            Kind::Math(rounding, powers, highlight)
         }
         "@text" => Kind::Text,
         "@picture" => {
@@ -685,13 +704,14 @@ impl Reading<'_> {
                 Content::Plot(Box::new(plot))
             }
         };
-        let (rounding, powers) = match self.kind {
-            Kind::Math(rounding, powers) => (rounding, powers),
-            _ => (None, None),
+        let (rounding, powers, highlight) = match self.kind {
+            Kind::Math(rounding, powers, highlight) => (rounding, powers, highlight),
+            _ => (None, None, false),
         };
         Ok(Region {
             rounding,
             powers,
+            highlight,
             x: self.x,
             y: self.y,
             content,
