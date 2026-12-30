@@ -348,13 +348,12 @@ impl App {
         self.notice.as_deref()
     }
 
-    /// The worksheet's name and whether it changed, as titles show it: `*name` on Windows
-    /// and Linux, `name — Edited` on macOS.
+    /// The worksheet's name and whether it changed, as titles show it: `*name` on Linux and
+    /// Windows. On macOS the window's close button shows that, with a dot in it.
     pub fn document_title(&self) -> String {
         let name = document::name(self.path.as_deref());
         match (self.modified(), self.keymap.platform()) {
-            (false, _) => name,
-            (true, Platform::Mac) => format!("{name} — Edited"),
+            (false, _) | (true, Platform::Mac) => name,
             (true, _) => format!("*{name}"),
         }
     }
@@ -833,8 +832,12 @@ impl App {
         }
     }
 
-    /// Sets the window's title to the worksheet's, when it changed.
+    /// Sets the window's title to the worksheet's, when it changed, and on macOS its close
+    /// button's dot.
     fn update_title(&mut self, ctx: &egui::Context) {
+        if let Some(chrome) = &self.chrome {
+            chrome.follow_edited(self.modified());
+        }
         let title = format!("{} — {APP_NAME}", self.document_title());
         if title != self.title {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));

@@ -592,7 +592,7 @@ fn save_new_and_open_bring_a_worksheet_back() {
     type_formulas(&mut harness, &["x := 1", "x ="]);
     assert!(harness.state().modified());
     let edited = if cfg!(target_os = "macos") {
-        "Untitled — Edited"
+        "Untitled"
     } else {
         "*Untitled"
     };

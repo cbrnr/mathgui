@@ -144,6 +144,13 @@ mod mac {
             }
         }
 
+        /// Shows whether the worksheet has unsaved changes, as a dot in the close button.
+        pub fn follow_edited(&self, edited: bool) {
+            if self.window.isDocumentEdited() != edited {
+                self.window.setDocumentEdited(edited);
+            }
+        }
+
         /// Hides the toolbar in full screen and shows it again outside it. In full screen,
         /// AppKit puts the toolbar in a strip of its own above the window's content, and as
         /// it is empty, the strip would be blank and hide egui's bar. Without it, the title
@@ -242,6 +249,10 @@ impl Chrome {
     }
 
     pub fn escape(&self) {
+        match self.0 {}
+    }
+
+    pub fn follow_edited(&self, _: bool) {
         match self.0 {}
     }
 
