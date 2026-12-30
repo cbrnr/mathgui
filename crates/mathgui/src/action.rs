@@ -13,9 +13,9 @@ pub enum Action {
     /// Puts an empty worksheet in place of the one shown.
     New,
     Open,
-    /// Opens a file of the Recent Files menu, by its place there from 0.
+    /// Opens a file of the Open Recent menu, by its place there from 0.
     OpenRecent(usize),
-    /// Empties the Recent Files menu.
+    /// Empties the Open Recent menu.
     ClearRecent,
     /// Reads a MathCAD `.mcdx` file, chosen in a file dialog, into a new worksheet.
     Import,
@@ -35,6 +35,8 @@ pub enum Action {
     Paste,
     /// Puts copies of the regions selected beside them.
     Duplicate,
+    /// Removes the regions selected.
+    Delete,
     /// Selects all regions, or everything in the one edited.
     SelectAll,
     /// Moves everything from the insertion point's line on, or from the region edited or
@@ -144,8 +146,8 @@ impl Action {
         match self {
             Action::New => "New",
             Action::Open => "Open…",
-            Action::OpenRecent(_) => "Open Recent File",
-            Action::ClearRecent => "Clear Recent Files",
+            Action::OpenRecent(_) => "Open Recent",
+            Action::ClearRecent => "Clear Menu",
             Action::Import => "Import…",
             Action::Save => "Save",
             Action::SaveAs => "Save As…",
@@ -158,6 +160,7 @@ impl Action {
             Action::Copy => "Copy",
             Action::Paste => "Paste",
             Action::Duplicate => "Duplicate",
+            Action::Delete => "Delete",
             Action::SelectAll => "Select All",
             Action::InsertSpace => "Insert Space",
             Action::RemoveSpace => "Remove Space",

@@ -613,6 +613,22 @@ fn save_new_and_open_bring_a_worksheet_back() {
 }
 
 #[test]
+fn the_edit_menu_deletes_the_regions_selected() {
+    let mut harness = window();
+    type_formulas(&mut harness, &["a := 1", "b := 2"]);
+    press(&mut harness, Key::Escape);
+    click_button(&mut harness, "Edit");
+    assert!(disabled(&harness, "Delete"));
+    press(&mut harness, Key::Escape);
+    press_command(&mut harness, command(), Key::A);
+    click_button(&mut harness, "Edit");
+    click_button(&mut harness, "Delete");
+    assert!(regions(&harness).is_empty());
+    press_command(&mut harness, command(), Key::Z);
+    assert_eq!(regions(&harness).len(), 2);
+}
+
+#[test]
 fn unsaved_changes_are_asked_about_first() {
     let dir = scratch("unsaved");
     let mut harness = window();
@@ -780,7 +796,7 @@ fn the_recent_files_menu_opens_files_of_earlier_runs() {
     let mut storage = Memory::default();
     let mut harness = window();
     click_button(&mut harness, "File");
-    assert!(disabled(&harness, "Recent Files"));
+    assert!(disabled(&harness, "Open Recent"));
     press(&mut harness, Key::Escape);
     harness.state_mut().open(&a);
     harness.state_mut().open(&b);
@@ -794,7 +810,7 @@ fn the_recent_files_menu_opens_files_of_earlier_runs() {
     type_text(&mut harness, "c := 3");
     press(&mut harness, Key::Enter);
     click_button(&mut harness, "File");
-    click_button(&mut harness, "Recent Files");
+    click_button(&mut harness, "Open Recent");
     click_button(&mut harness, "a.mgw");
     assert_eq!(harness.state().question(), Some(&Pending::Open(a.clone())));
     harness.get_by_label("Don't Save").click();
@@ -803,10 +819,10 @@ fn the_recent_files_menu_opens_files_of_earlier_runs() {
     assert_eq!(regions(&harness), [math(72.0, 72.0, "a := 1")]);
 
     click_button(&mut harness, "File");
-    click_button(&mut harness, "Recent Files");
-    click_button(&mut harness, "Clear Recent Files");
+    click_button(&mut harness, "Open Recent");
+    click_button(&mut harness, "Clear Menu");
     click_button(&mut harness, "File");
-    assert!(disabled(&harness, "Recent Files"));
+    assert!(disabled(&harness, "Open Recent"));
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -828,7 +844,7 @@ fn a_recent_file_that_is_gone_leaves_the_menu() {
     harness.get_by_label("OK").click();
     harness.run_steps(2);
     click_button(&mut harness, "File");
-    click_button(&mut harness, "Recent Files");
+    click_button(&mut harness, "Open Recent");
     assert!(harness.query_by_label("b.mgw").is_some());
     assert!(harness.query_by_label("a.mgw").is_none());
     let _ = std::fs::remove_dir_all(dir);

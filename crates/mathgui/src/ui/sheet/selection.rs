@@ -263,7 +263,7 @@ impl Sheet {
     }
 
     /// Removes the regions selected.
-    pub(super) fn remove_selected(&mut self) {
+    pub fn remove_selected(&mut self) {
         let gone = std::mem::take(&mut self.selected);
         self.marquee = None;
         self.change(None, |state| {

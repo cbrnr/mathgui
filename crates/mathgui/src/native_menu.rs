@@ -9,6 +9,7 @@
 
 use std::collections::HashMap;
 use std::mem::ManuallyDrop;
+use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
 
 use eframe::egui::{self, Key as EguiKey};
@@ -19,7 +20,7 @@ use muda::{
 
 use crate::action::Action;
 use crate::keymap::{Chord, Platform};
-use crate::menu::{Item, RECENT_FILES, Role, SystemItem, menu_bar};
+use crate::menu::{Item, OPEN_RECENT, Role, SystemItem, menu_bar};
 use crate::recent;
 use crate::settings::Theme;
 use crate::ui::menus::{ABOUT, COPYRIGHT, FONT_LICENSE, LICENSE, MenuState};
@@ -27,12 +28,12 @@ use crate::ui::menus::{ABOUT, COPYRIGHT, FONT_LICENSE, LICENSE, MenuState};
 /// The menu bar and its action items.
 pub struct NativeMenu {
     /// Never dropped: muda takes a dropped menu bar off its window, which on Windows then
-    /// shows a frame without it (taller traces) before closing. The menu lives as long as
+    /// shows a frame without it before closing. The menu lives as long as
     /// the app, and Windows destroys it with the window.
     menu: ManuallyDrop<Menu>,
     items: Vec<(Action, Entry)>,
     actions: HashMap<MenuId, Action>,
-    /// The Recent Files submenu, and the files it names.
+    /// The Open Recent submenu, and the files it names.
     recent: Submenu,
     recent_shown: Vec<String>,
     events: Receiver<MenuId>,
@@ -113,17 +114,17 @@ impl NativeMenu {
     fn new(platform: Platform, ctx: &egui::Context) -> muda::Result<NativeMenu> {
         let (tx, events) = mpsc::channel();
         let wake = ctx.clone();
-        MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
+        MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
             let _ = tx.send(event.id);
             wake.request_repaint();
-        }));
+        })));
 
         // macOS's panel shows only name, version, copyright and credits, not comments or
         // license, so the credits carry both.
         let credits = format!("{ABOUT}\n\n{LICENSE}\n{FONT_LICENSE}");
         let menu = Menu::new();
         let mut items = Vec::new();
-        let recent = Submenu::new(RECENT_FILES, false);
+        let recent = Submenu::new(OPEN_RECENT, false);
         for description in menu_bar(platform) {
             let submenu = Submenu::new(description.title, true);
             append(
@@ -308,12 +309,12 @@ impl NativeMenu {
         if self.recent_shown != state.recent() {
             self.recent_shown = state.recent().to_vec();
             if let Err(error) = self.fill_recent() {
-                eprintln!("mathgui: cannot update the Recent Files menu: {error}");
+                eprintln!("mathgui: cannot update the Open Recent menu: {error}");
             }
         }
     }
 
-    /// Puts the files of `recent_shown` into the Recent Files submenu, in place of those there.
+    /// Puts the files of `recent_shown` into the Open Recent submenu, in place of those there.
     fn fill_recent(&self) -> muda::Result<()> {
         while self.recent.remove_at(0).is_some() {}
         for (i, label) in self.recent_shown.iter().enumerate() {
@@ -338,8 +339,8 @@ impl NativeMenu {
     }
 }
 
-/// Appends `items` to `submenu`, and their action items to `entries`; `recent` is the Recent
-/// Files submenu.
+/// Appends `items` to `submenu`, and their action items to `entries`; `recent` is the Open
+/// Recent submenu.
 fn append(
     submenu: &Submenu,
     items: &[Item],
@@ -385,7 +386,7 @@ fn append(
                 append(&inner, items, platform, entries, recent, credits)?;
                 submenu.append(&inner)?;
             }
-            Item::RecentFiles => submenu.append(recent)?,
+            Item::OpenRecent => submenu.append(recent)?,
         }
     }
     Ok(())

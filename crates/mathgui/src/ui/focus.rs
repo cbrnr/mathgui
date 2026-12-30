@@ -597,7 +597,9 @@ pub fn ring(ui: &Ui, response: &Response, ring: Ring) {
         Ring::Rounded(radius) => (response.rect, radius),
         Ring::Checkbox => (
             ui.spacing().icon_rectangles(response.rect).1,
-            edge_radius(ui.visuals()),
+            // As egui rounds it: at most 30 % of the width, so that it doesn't look like a
+            // radio button.
+            edge_radius(ui.visuals()).min((0.3 * ui.spacing().icon_width).round()),
         ),
         Ring::Radio => {
             let rect = ui.spacing().icon_rectangles(response.rect).1;

@@ -814,7 +814,7 @@ impl Sheet {
         let (text, color) = match error {
             Some(error) => (error, colors.error),
             None => (
-                "Return: next formula   Tab: next field   Esc: done".to_owned(),
+                "Return goes to the next formula, Tab to the next field, and Esc ends.".to_owned(),
                 colors.unit,
             ),
         };

@@ -1,8 +1,7 @@
 //! Pieces of the window: the header bar on macOS and its toolbar buttons, the worksheet,
 //! the question about unsaved changes and notices, the light and dark looks, push buttons,
 //! the egui-drawn menus and windows, the Settings window, the window that lists what the
-//! language has built in, and which of the windows is in
-//! front.
+//! language has built in, and which of the windows is in front.
 
 pub mod built_ins;
 pub mod dialogs;

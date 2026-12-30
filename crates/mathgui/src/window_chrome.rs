@@ -53,7 +53,7 @@ mod mac {
     /// Adds `mouseDownCanMoveWindow`, answering NO, to `class`, winit's view's, which leaves
     /// it to `NSView`: a view that isn't opaque answers YES there, so AppKit moved the window
     /// itself on any drag that started in the title bar over the view, whatever egui did with
-    /// it (a drag of the sidebar's edge moved the window, and egui never saw the button come
+    /// it (a drag of a panel's edge moved the window, and egui never saw the button come
     /// up). egui's drag strip moves the window instead ([`crate::ui::title_bar::drag_strip`]).
     #[allow(unsafe_code)]
     fn keep_window_still(class: &AnyClass) {

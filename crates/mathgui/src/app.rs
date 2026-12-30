@@ -430,7 +430,7 @@ impl App {
     /// Shows what the window starts with: the worksheet in the file at `path`, or without
     /// one the tour, if `storage` tells it was never shown. Without a storage to keep that
     /// it was, the page is empty. A file the system handed over already takes the tour's
-    /// place. The Recent Files menu gets the files `storage` keeps.
+    /// place. The Open Recent menu gets the files `storage` keeps.
     pub fn open_first(&mut self, path: Option<&Path>, storage: Option<&dyn eframe::Storage>) {
         self.tour_shown = storage.is_none_or(|s| s.get_string(TOUR_SHOWN_KEY).is_some());
         self.recent = RecentFiles::load(storage);
@@ -1230,6 +1230,7 @@ impl App {
                 ctx.request_repaint();
             }
             Action::Duplicate => self.sheet.duplicate(),
+            Action::Delete => self.sheet.remove_selected(),
             Action::SelectAll => self.sheet.select_all(ctx),
             Action::InsertSpace => self.sheet.insert_space(),
             Action::RemoveSpace => self.sheet.remove_space(),
@@ -1420,7 +1421,7 @@ struct AppMenuState {
     undo: bool,
     redo: bool,
     zoom: f32,
-    /// What the Recent Files menu calls its files.
+    /// What the Open Recent menu calls its files.
     recent: Vec<String>,
     /// Whether the formula edited is in text mode; `None` while none is edited.
     text_mode: Option<bool>,
@@ -1452,7 +1453,7 @@ impl MenuState for AppMenuState {
             Action::Undo => self.undo,
             Action::Redo => self.redo,
             Action::Cut | Action::Copy => !self.overlay && (self.selected > 0 || self.editing),
-            Action::Duplicate => !self.overlay && self.selected > 0,
+            Action::Duplicate | Action::Delete => !self.overlay && self.selected > 0,
             Action::Paste | Action::SelectAll => !self.overlay,
             Action::InsertSpace | Action::RemoveSpace | Action::InsertPageBreak => {
                 !self.overlay && self.space

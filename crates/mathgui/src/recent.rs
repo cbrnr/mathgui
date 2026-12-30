@@ -1,4 +1,4 @@
-//! The worksheet files last opened or saved, for the Recent Files menu, kept between runs in
+//! The worksheet files last opened or saved, for the Open Recent menu, kept between runs in
 //! eframe's storage.
 
 use std::path::{Path, PathBuf};

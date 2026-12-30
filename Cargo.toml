@@ -32,7 +32,7 @@ zip = { version = "9", default-features = false, features = ["deflate-flate2-zli
 # Today's date in headers and footers, in the system's time zone.
 jiff = { version = "1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
 # Native menu bars on macOS and Windows; default features (GTK) are Linux-only and unused.
-muda = { version = "0.21", default-features = false }
+muda = { version = "0.22", default-features = false }
 # Complex numbers: values and the elementary functions on them.
 num-complex = "0.4"
 # PDF export: pages of text in subset fonts, lines, pictures and links; krilla-svg draws SVG
@@ -55,7 +55,7 @@ objc2-quartz-core = { version = "0.3.2", default-features = false, features = ["
 proptest = "1"
 # SVG pictures, drawn at the size shown.
 resvg = "0.51"
-rfd = "0.17.2"
+rfd = "0.18"
 # Check for Updates: version numbers, and the latest release from GitHub's API (JSON) over
 # rustls (no OpenSSL) with Mozilla's root certificates.
 semver = "1"

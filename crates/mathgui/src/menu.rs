@@ -74,13 +74,13 @@ pub enum Item {
         title: &'static str,
         items: Vec<Item>,
     },
-    /// The Recent Files submenu: the files `MenuState::recent` names, then Clear Recent
-    /// Files; disabled without any.
-    RecentFiles,
+    /// The Open Recent submenu: the files `MenuState::recent` names, then Clear Menu; disabled
+    /// without any.
+    OpenRecent,
 }
 
-/// The title of [`Item::RecentFiles`].
-pub const RECENT_FILES: &str = "Recent Files";
+/// The title of [`Item::OpenRecent`].
+pub const OPEN_RECENT: &str = "Open Recent";
 
 /// The items of `items` and of their submenus, depth first, without the submenus
 /// themselves.
@@ -255,6 +255,7 @@ fn region_items(platform: Platform) -> Vec<Item> {
         action(platform, Action::Cut),
         action(platform, Action::Copy),
         action(platform, Action::Duplicate),
+        action(platform, Action::Delete),
         Item::Separator,
     ];
     items.extend(result_items(platform));
@@ -299,7 +300,7 @@ pub fn menu_bar(platform: Platform) -> Vec<Menu> {
     let mut file = vec![
         a(Action::New),
         a(Action::Open),
-        Item::RecentFiles,
+        Item::OpenRecent,
         a(Action::Import),
         Item::Separator,
         a(Action::Save),
@@ -333,6 +334,7 @@ pub fn menu_bar(platform: Platform) -> Vec<Menu> {
             a(Action::Copy),
             a(Action::Paste),
             a(Action::Duplicate),
+            a(Action::Delete),
             a(Action::SelectAll),
             Item::Separator,
             a(Action::InsertSpace),

@@ -9,7 +9,7 @@ use eframe::egui::{
 
 use crate::action::Action;
 use crate::keymap::Platform;
-use crate::menu::{ContextMenu, Item, RECENT_FILES, SystemItem, leaves, menu_bar, offered};
+use crate::menu::{ContextMenu, Item, OPEN_RECENT, SystemItem, leaves, menu_bar, offered};
 use crate::shortcuts::overview;
 use crate::ui::{Overlay, OverlayWindow, theme, window_title};
 
@@ -21,7 +21,7 @@ pub trait MenuState {
     fn checked(&self, action: Action) -> Option<bool>;
     /// The worksheet's zoom, 1 at 100 %.
     fn zoom(&self) -> f32;
-    /// What the Recent Files menu calls its files, the latest first.
+    /// What the Open Recent menu calls its files, the latest first.
     fn recent(&self) -> &[String];
 }
 
@@ -149,10 +149,10 @@ fn menu_items(
                     }
                 });
             }
-            Item::RecentFiles => {
+            Item::OpenRecent => {
                 let recent = state.recent();
                 ui.add_enabled_ui(!recent.is_empty(), |ui| {
-                    ui.menu_button(RECENT_FILES, |ui| {
+                    ui.menu_button(OPEN_RECENT, |ui| {
                         for (i, label) in recent.iter().enumerate() {
                             if ui.button(label).clicked() {
                                 *clicked = Some(Action::OpenRecent(i));
