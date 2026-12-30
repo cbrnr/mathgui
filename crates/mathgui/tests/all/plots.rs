@@ -612,7 +612,7 @@ fn the_plots_of_the_guide_are_typed_as_it_says() {
         .collect();
     let plots = sheet.regions.iter().filter_map(|region| {
         // The plots on the pages after it belong to the examples.
-        let on_their_page = region.y < 4.0 * sheet.page_size.length();
+        let on_their_page = region.y < 8.0 * sheet.page_size.length();
         match &region.content {
             Content::Plot(plot) if on_their_page => Some(plot),
             _ => None,
@@ -644,5 +644,5 @@ fn the_plots_of_the_guide_are_typed_as_it_says() {
             assert_eq!(self::formulas(&harness), formulas, "{mode:?}");
         }
     }
-    assert_eq!(count, 2);
+    assert_eq!(count, 4);
 }

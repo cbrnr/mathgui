@@ -2422,7 +2422,9 @@ fn screenshots_for_the_readme() {
         // The page scrolled to the window's top.
         let page = harness.state().sheet().worksheet().regions.iter();
         let title = page.rev().find_map(|region| match &region.content {
-            Content::Text(text) if text.starts_with("## 15") => Some(pos2(region.x, region.y)),
+            Content::Text(text) if text.ends_with("throwing a ball") => {
+                Some(pos2(region.x, region.y))
+            }
             _ => None,
         });
         let title = title.expect("the example");
