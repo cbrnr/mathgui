@@ -1,6 +1,6 @@
 //! Plots on the page, and the panel they are edited in.
 //!
-//! A double-click on a plot, or Return with it selected, edits it: a panel below it, over
+//! A double-click on a plot (its tooltip says so), or Return with it selected, edits it: a panel below it, over
 //! whatever is there, lists its formulas with their colors, a line for the next one after them,
 //! and what is said about the axes, with what they show by themselves where nothing is. One of
 //! these texts is edited at a time (`Sheet::field`), a formula graphically or as text as any
@@ -75,6 +75,9 @@ const SHARES: [f32; 5] = [0.18, 0.18, 0.18, 0.15, 0.31];
 
 /// What a formula yet to be typed may look like.
 const EXAMPLES: &str = "f(x) for x in 0..10,  or  0 -> Z";
+
+/// What a plot pointed at says.
+const EDIT_HINT: &str = "Double-click to edit the plot.";
 
 /// How strong the color of a curve is whose formula, as it is now, can't be drawn.
 const DIMMED: f32 = 0.35;
@@ -654,6 +657,9 @@ impl Sheet {
                 .rect_stroke(rect, 0.0, stroke, StrokeKind::Outside);
         } else if failed {
             error_tooltip(&handle, rect, &errors.join("\n"));
+        } else {
+            // Nothing else tells that a plot can be edited.
+            handle.clone().on_hover_text_at_pointer(EDIT_HINT);
         }
         let at = handle.interact_pointer_pos().or(handle.hover_pos());
         let field = at.and_then(|at| match typeset {

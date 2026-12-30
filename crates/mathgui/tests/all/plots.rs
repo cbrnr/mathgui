@@ -662,3 +662,26 @@ fn the_step_of_an_axis_is_typed_beside_its_limits() {
     undo(&mut harness);
     assert_eq!(plot(&harness).y.step, None);
 }
+
+#[test]
+fn a_plot_pointed_at_says_how_to_edit_it() {
+    // At the pace of a screen, so that the clicks count as one double-click.
+    let mut harness = window_stepping(FormulaMode::Graphical, 1.0 / 60.0);
+    click_page(&mut harness, pos2(72.0, 96.0));
+    perform(&mut harness, Action::InsertPlot);
+    type_text(&mut harness, "x^2 for x in 0..3");
+    press(&mut harness, Key::Escape);
+    calculate(&mut harness);
+    let hint = "Double-click to edit";
+    let middle = on_plot(&harness, pos2(160.0, 80.0));
+    assert!(harness.query_by_label_contains(hint).is_none());
+    harness.hover_at(middle);
+    harness.run_steps(60);
+    assert!(harness.query_by_label_contains(hint).is_some());
+    // Not while it is edited.
+    double_click(&mut harness, middle);
+    harness.hover_at(middle + vec2(4.0, 0.0));
+    harness.run_steps(60);
+    assert!(field(&harness).is_some());
+    assert!(harness.query_by_label_contains(hint).is_none());
+}
