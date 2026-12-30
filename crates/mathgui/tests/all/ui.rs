@@ -673,7 +673,7 @@ fn example(name: &str) -> Worksheet {
 #[test]
 fn what_the_tour_says_to_type_gives_its_formulas() {
     let mut harness = window_in(FormulaMode::Graphical);
-    click_page(&mut harness, pos2(456.0, 272.0));
+    click_page(&mut harness, pos2(456.0, 232.0));
     type_text(&mut harness, "2+3/4=");
     press(&mut harness, Key::Enter);
     calculate(&mut harness);
@@ -684,7 +684,7 @@ fn what_the_tour_says_to_type_gives_its_formulas() {
     harness.state_mut().perform(&ctx, Action::Tour);
     harness.run_steps(2);
     let count = regions(&harness).len();
-    click_page(&mut harness, pos2(456.0, 656.0));
+    click_page(&mut harness, pos2(456.0, 616.0));
     for c in "t:=sqrt(2*h/g".chars() {
         type_text(&mut harness, &c.to_string());
     }
@@ -693,7 +693,7 @@ fn what_the_tour_says_to_type_gives_its_formulas() {
     type_text(&mut harness, "=");
     press(&mut harness, Key::Enter);
     calculate(&mut harness);
-    let index = regions(&harness).iter().position(|r| r.y == 656.0);
+    let index = regions(&harness).iter().position(|r| r.y == 616.0);
     let index = index.expect("the formula typed");
     assert_eq!(regions(&harness).len(), count + 1);
     assert_eq!(value(&harness, index), "3.02891 s");
