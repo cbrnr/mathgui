@@ -21,21 +21,22 @@ How long does a ball fall from a tower?
 
 First, the height of the tower and the gravity
 get a name with `:=`. Units are written right
-after the number.
+after the number. Type `_` for a subscript, so
+`h_0:=45 m` gives the first formula.
 @math 456,376
-h := 45 m
+h_0 := 45 m
 @math 456,424
 g := 9.81 m/s^2
-@text 72,504
+@text 72,528
 ## 3  Use them in a formula
-@text 72,536
+@text 72,560
 A formula can use everything defined above it.
-This one calculates the time $T$ the ball takes.
+This one calculates the time the ball takes.
 
 To enter it yourself, click below it, type
-`T:=sqrt(2*h/g=`, and press Return.
-@math 456,544
-T := sqrt(2*h/g) =
+`t_end:=sqrt(2*h_0/g=`, and press Return.
+@math 456,568
+t_end := sqrt(2*h_0/g) =
 @text 72,680
 ## 4  Change a value
 @text 72,712
@@ -51,7 +52,7 @@ The unit after the `=` is the one for the result.
 Click the formula and replace `km/h` with `m/s`
 or `mph`.
 @math 456,856
-v := g*T = km/h
+v := g*t_end = km/h
 @text 72,1200
 ## 6  Define a function and plot it
 @text 72,1232
@@ -60,14 +61,15 @@ the time $t$. Its value after two seconds is
 shown below it.
 
 For a plot, choose *Insert → Plot* and type
-`y(t) for t in 0 s..T`. The one on the right was
-made this way. Double-click it to change it.
+`h(t) for t in 0 s..t_end`. The one on the
+right was made this way. Double-click it to
+change it.
 @math 456,1232
-y(t) := h - g*t^2/2
+h(t) := h_0 - g*t^2/2
 @math 456,1272
-y(2 s) =
+h(2 s) =
 @plot 456,1304 264x192
-curve y(t) for t in 0 s..T
+curve h(t) for t in 0 s..t_end
 x name Time
 y name Height
 @text 72,1544

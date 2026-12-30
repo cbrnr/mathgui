@@ -680,17 +680,28 @@ fn what_the_tour_says_to_type_gives_its_formulas() {
     assert_eq!(value(&harness, 0), "2.75");
 
     let mut harness = window_in(FormulaMode::Graphical);
+    click_page(&mut harness, pos2(456.0, 376.0));
+    for c in "h_0:=45 m".chars() {
+        type_text(&mut harness, &c.to_string());
+    }
+    press(&mut harness, Key::Enter);
+    assert_eq!(
+        regions(&harness)[0].content,
+        Content::Math("h_0 := 45 m".into())
+    );
+
+    let mut harness = window_in(FormulaMode::Graphical);
     let ctx = harness.ctx.clone();
     harness.state_mut().perform(&ctx, Action::Tour);
     harness.run_steps(2);
     let count = regions(&harness).len();
-    click_page(&mut harness, pos2(456.0, 616.0));
-    for c in "T:=sqrt(2*h/g=".chars() {
+    click_page(&mut harness, pos2(456.0, 640.0));
+    for c in "t_end:=sqrt(2*h_0/g=".chars() {
         type_text(&mut harness, &c.to_string());
     }
     press(&mut harness, Key::Enter);
     calculate(&mut harness);
-    let index = regions(&harness).iter().position(|r| r.y == 616.0);
+    let index = regions(&harness).iter().position(|r| r.y == 640.0);
     let index = index.expect("the formula typed");
     assert_eq!(regions(&harness).len(), count + 1);
     assert_eq!(value(&harness, index), "3.02891 s");
