@@ -1,6 +1,6 @@
 # Changelog
 
-## [UNRELEASED] · 2026-12-30
+## [0.1.0] · 2026-12-30
 ### ✨ Added
 - Add worksheets with math, text, plots, and pictures placed freely on A4 or Letter pages, with headers, footers, and page breaks.
 - Add formulas shown typeset and entered graphically or as text, with a palette of structures and symbols.
