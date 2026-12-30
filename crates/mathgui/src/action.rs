@@ -3,6 +3,7 @@
 use mathgui_core::arrange::Arrangement;
 use mathgui_core::headers::{Edge, Field};
 use mathgui_core::look::Powers;
+use mathgui_core::worksheet::Highlight;
 
 use crate::keymap::Platform;
 
@@ -103,9 +104,9 @@ pub enum Action {
     ResetDecimals,
     /// Writes those results with powers of ten as this says, or as the worksheet's format does.
     PowersOfTen(Option<Powers>),
-    /// Puts the formula edited, or those selected, on a background that makes them stand out, or
-    /// takes it away.
-    ToggleHighlight,
+    /// Puts the formula edited, or those selected, on a background of this color that makes them
+    /// stand out, or takes it away.
+    Highlight(Option<Highlight>),
     /// Aligns or distributes the regions selected.
     Arrange(Arrangement),
     /// Switches how the plot edited, or those selected, are drawn.
@@ -195,7 +196,8 @@ impl Action {
             Action::FewerDecimals => "Fewer Decimals",
             Action::MoreDecimals => "More Decimals",
             Action::ResetDecimals => "Reset Decimals",
-            Action::ToggleHighlight => "Highlight",
+            Action::Highlight(None) => "None",
+            Action::Highlight(Some(color)) => color.label(),
             Action::PowersOfTen(None) => "As in the Worksheet",
             Action::PowersOfTen(Some(powers)) => powers.label(),
             Action::Arrange(how) => match how {
@@ -230,7 +232,7 @@ impl Action {
                 | Action::TogglePalette
                 | Action::ToggleGrid
                 | Action::PowersOfTen(_)
-                | Action::ToggleHighlight
+                | Action::Highlight(_)
                 | Action::TogglePlot(_)
         )
     }

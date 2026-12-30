@@ -11,8 +11,9 @@
 //! `@math x,y`, `@text x,y`, `@picture x,y WxH format` or `@plot x,y WxH` (its place and a
 //! picture's or plot's size in points; after a formula's place how its own result is rounded
 //! and when it has a power of ten, if not as the others, and whether it is highlighted,
-//! `@math 72,72 2 decimals scientific highlight`) followed by its content. A math region holds one line in text mode's syntax; a
-//! text region any number; a picture its file's bytes in Base64, 76 characters a line; a
+//! `@math 72,72 2 decimals scientific highlight`, with its color if that isn't yellow,
+//! `highlight red`) followed by its content. A math region holds one line in text mode's
+//! syntax; a text region any number; a picture its file's bytes in Base64, 76 characters a line; a
 //! plot what it draws and how, a line for each thing (see [`crate::plot`]). A
 //! content line that begins with `@` is written with another `@` before it.
 //!
@@ -74,8 +75,51 @@ pub struct Region {
     pub rounding: Option<Rounding>,
     /// When a formula's result has a power of ten, if not as the worksheet's do.
     pub powers: Option<Powers>,
-    /// Whether a formula is on a background that makes it stand out, as a final result may.
-    pub highlight: bool,
+    /// The color of the background that makes a formula stand out, as a final result may.
+    pub highlight: Option<Highlight>,
+}
+
+/// The color a formula is highlighted in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Highlight {
+    #[default]
+    Yellow,
+    Red,
+    Blue,
+    Green,
+}
+
+impl Highlight {
+    /// All, in their order above.
+    pub const ALL: [Highlight; 4] = [
+        Highlight::Yellow,
+        Highlight::Red,
+        Highlight::Blue,
+        Highlight::Green,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Highlight::Yellow => "Yellow",
+            Highlight::Red => "Red",
+            Highlight::Blue => "Blue",
+            Highlight::Green => "Green",
+        }
+    }
+
+    /// How files name it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Highlight::Yellow => "yellow",
+            Highlight::Red => "red",
+            Highlight::Blue => "blue",
+            Highlight::Green => "green",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Highlight> {
+        Highlight::ALL.into_iter().find(|h| h.name() == name)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -383,8 +427,11 @@ impl Worksheet {
                         .map(|p| format!(" {}", p.name()))
                         .unwrap_or_default();
                     let _ = write!(text, "@math {x},{y}{rounding}{powers}");
-                    if region.highlight {
+                    if let Some(color) = region.highlight {
                         let _ = write!(text, " {HIGHLIGHT}");
+                        if color != Highlight::default() {
+                            let _ = write!(text, " {}", color.name());
+                        }
                     }
                     text.push('\n');
                     content
@@ -564,9 +611,9 @@ const BASE64_LINE: usize = 76;
 /// size.
 #[derive(Clone, Copy, Debug)]
 enum Kind {
-    /// With how its result is rounded, when it has a power of ten, and whether it is
-    /// highlighted.
-    Math(Option<Rounding>, Option<Powers>, bool),
+    /// With how its result is rounded, when it has a power of ten, and the color it is
+    /// highlighted in.
+    Math(Option<Rounding>, Option<Powers>, Option<Highlight>),
     Text,
     Picture {
         width: f32,
@@ -613,8 +660,14 @@ fn header(line: &str) -> Result<(Kind, f32, f32), String> {
                 word = words.next();
             }
             let highlight = match word {
-                None => false,
-                Some(HIGHLIGHT) => true,
+                None => None,
+                Some(HIGHLIGHT) => match words.next() {
+                    None => Some(Highlight::default()),
+                    Some(word) => Some(
+                        Highlight::from_name(word)
+                            .ok_or_else(|| format!("{word} has no meaning here"))?,
+                    ),
+                },
                 Some(word) => return Err(format!("{word} has no meaning here")),
             };
             Kind::Math(rounding, powers, highlight)
@@ -706,7 +759,7 @@ impl Reading<'_> {
         };
         let (rounding, powers, highlight) = match self.kind {
             Kind::Math(rounding, powers, highlight) => (rounding, powers, highlight),
-            _ => (None, None, false),
+            _ => (None, None, None),
         };
         Ok(Region {
             rounding,

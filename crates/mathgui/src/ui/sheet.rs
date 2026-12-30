@@ -62,7 +62,7 @@ use mathgui_core::print::tidy;
 use mathgui_core::reference::Physical;
 use mathgui_core::rows::{Caret, Node, Row};
 use mathgui_core::typeset::ImaginaryUnit;
-use mathgui_core::worksheet::{Content, Outcome, Picture, Region, Worksheet};
+use mathgui_core::worksheet::{Content, Highlight, Outcome, Picture, Region, Worksheet};
 use mathgui_core::{commands, markdown, marks, typeset};
 use mathgui_layout::{
     Fonts, Formula, Graphic, Ink, Item, Text, layout, layout_as, layout_plot, layout_text,
@@ -434,7 +434,7 @@ impl Sheet {
             state.worksheet.regions.push(Region {
                 rounding: None,
                 powers: None,
-                highlight: false,
+                highlight: None,
                 x: at.x,
                 y: at.y,
                 content: Content::Picture(picture),
@@ -777,7 +777,7 @@ impl Sheet {
         let region = |x: f32, y: f32| Region {
             rounding: None,
             powers: None,
-            highlight: false,
+            highlight: None,
             x,
             y,
             content: Content::Math(definition.clone()),
@@ -955,14 +955,14 @@ impl Sheet {
     /// result beside one edited.
     fn highlights(&self, colors: &Colors) -> egui::Shape {
         let regions = self.state.ids.iter().zip(&self.state.worksheet.regions);
-        let highlighted = regions.filter(|(_, region)| region.highlight);
-        let shapes = highlighted.filter_map(|(&id, _)| {
+        let shapes = regions.filter_map(|(&id, region)| {
+            let color = colors.highlight(region.highlight?);
             let rect = self.drawn(id)?.rect;
             let live = self.live.as_ref().filter(|live| live.id == id);
             let rect = live.map_or(rect, |live| rect.union(live.rect));
             let outer = rect.expand(EDGE * self.zoom);
             let rounded = ROUNDED * self.zoom;
-            Some(egui::Shape::rect_filled(outer, rounded, colors.highlight))
+            Some(egui::Shape::rect_filled(outer, rounded, color))
         });
         egui::Shape::Vec(shapes.collect())
     }
@@ -1220,23 +1220,23 @@ impl Sheet {
         });
     }
 
-    /// Whether the formulas chosen are highlighted, all of them; `None` where none is chosen.
-    pub fn highlight_chosen(&self) -> Option<bool> {
+    /// The colors the formulas chosen are highlighted in, `None` for no highlight, each once;
+    /// empty where none is chosen.
+    pub fn highlights_chosen(&self) -> Vec<Option<Highlight>> {
         let regions = &self.state.worksheet.regions;
-        let mut chosen = self.formulas_chosen().peekable();
-        chosen.peek()?;
-        Some(chosen.all(|index| regions[index].highlight))
+        let chosen = self.formulas_chosen();
+        let mut colors: Vec<_> = chosen.map(|index| regions[index].highlight).collect();
+        colors.sort();
+        colors.dedup();
+        colors
     }
 
-    /// Highlights the formulas chosen, or none of them anymore if all are.
-    pub fn toggle_highlight(&mut self) {
-        let Some(all) = self.highlight_chosen() else {
-            return;
-        };
+    /// Highlights the formulas chosen in `color`, or not anymore.
+    pub fn highlight(&mut self, color: Option<Highlight>) {
         let chosen: Vec<usize> = self.formulas_chosen().collect();
         self.change(None, |state| {
             for index in chosen {
-                state.worksheet.regions[index].highlight = !all;
+                state.worksheet.regions[index].highlight = color;
             }
         });
     }
@@ -2619,7 +2619,7 @@ impl Sheet {
             state.worksheet.regions.push(Region {
                 rounding: None,
                 powers: None,
-                highlight: false,
+                highlight: None,
                 x: point.x,
                 y: point.y,
                 content,
@@ -3216,10 +3216,10 @@ struct Colors {
     paper: Color32,
     edge: Color32,
     ink: Color32,
-    /// Units, muted: at least 4.5:1 against the paper still, and against a highlight.
+    /// Units, muted: at least 4.5:1 against the paper still, and against the highlights.
     unit: Color32,
-    /// Behind the formulas highlighted.
-    highlight: Color32,
+    /// Behind the formulas highlighted, in the order of [`Highlight::ALL`].
+    highlights: [Color32; Highlight::ALL.len()],
     error: Color32,
     link: Color32,
     active: Color32,
@@ -3242,7 +3242,12 @@ impl Colors {
                 edge: Color32::from_gray(60),
                 ink: Color32::from_gray(235),
                 unit: Color32::from_gray(162),
-                highlight: Color32::from_rgb(60, 52, 10),
+                highlights: [
+                    Color32::from_rgb(60, 52, 10),
+                    Color32::from_rgb(82, 34, 44),
+                    Color32::from_rgb(27, 54, 84),
+                    Color32::from_rgb(31, 58, 20),
+                ],
                 error: Color32::from_rgb(255, 110, 100),
                 link: Color32::from_rgb(110, 170, 255),
                 active: accent,
@@ -3272,6 +3277,10 @@ impl Colors {
         }
     }
 
+    fn highlight(&self, color: Highlight) -> Color32 {
+        self.highlights[color as usize]
+    }
+
     /// Those of light mode, also a PDF's.
     fn light(accent: Color32) -> Colors {
         Colors {
@@ -3279,7 +3288,12 @@ impl Colors {
             edge: Color32::from_gray(200),
             ink: Color32::from_gray(10),
             unit: Color32::from_gray(100),
-            highlight: Color32::from_rgb(255, 241, 160),
+            highlights: [
+                Color32::from_rgb(255, 241, 160),
+                Color32::from_rgb(255, 220, 224),
+                Color32::from_rgb(210, 231, 255),
+                Color32::from_rgb(208, 242, 194),
+            ],
             error: Color32::from_rgb(200, 30, 30),
             link: Color32::from_rgb(20, 90, 200),
             active: accent,

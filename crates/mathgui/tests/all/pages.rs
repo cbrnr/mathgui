@@ -12,9 +12,10 @@ use mathgui::ui::sheet::Shown;
 use mathgui_core::headers::{Edge, Side, Slot};
 use mathgui_core::look::{Notation, Powers, Rounding};
 use mathgui_core::pages::{Margins, PageSize};
-use mathgui_core::worksheet::{Content, Format, Picture, Region, Worksheet};
+use mathgui_core::worksheet::{Content, Format, Highlight, Picture, Region, Worksheet};
 use mathgui_layout::{Fonts, layout_text};
 
+use crate::arrange::right_click;
 use crate::arrange::{edge, places, selected, window_with};
 use crate::ui::{
     Dialogs, SVG, calculate, click, click_page, command, drag, guide, jpeg, math, png, press,
@@ -183,7 +184,7 @@ fn a_page_is_added_once_the_last_one_is_full() {
             regions: vec![Region {
                 rounding: None,
                 powers: None,
-                highlight: false,
+                highlight: None,
                 x: 72.0,
                 y,
                 content,
@@ -465,7 +466,7 @@ fn pictures_are_exported() {
     let picture = |y: f32, format, data: Vec<u8>| Region {
         rounding: None,
         powers: None,
-        highlight: false,
+        highlight: None,
         x: 72.0,
         y,
         content: Content::Picture(Picture {
@@ -695,13 +696,21 @@ fn single_results_have_powers_of_ten_on_their_own() {
     assert_eq!(shown(&harness), ["3.91e3", "2.35e-2"]);
 }
 
-/// The yellow of a highlight in light mode.
-const HIGHLIGHT: Color32 = Color32::from_rgb(255, 241, 160);
+/// The backgrounds of highlights in light mode, in the order of `Highlight::ALL`.
+const HIGHLIGHTS: [Color32; 4] = [
+    Color32::from_rgb(255, 241, 160),
+    Color32::from_rgb(255, 220, 224),
+    Color32::from_rgb(210, 231, 255),
+    Color32::from_rgb(208, 242, 194),
+];
 
-/// The rectangles filled with a highlight's color.
-fn highlights(harness: &Harness<'_, App>) -> Vec<Rect> {
+/// The rectangles filled with a highlight's color, and the colors.
+fn highlights(harness: &Harness<'_, App>) -> Vec<(Rect, Highlight)> {
     let rects = shapes(harness).into_iter().filter_map(|shape| match shape {
-        egui::Shape::Rect(rect) if rect.fill == HIGHLIGHT => Some(rect.rect),
+        egui::Shape::Rect(rect) => {
+            let color = HIGHLIGHTS.iter().position(|&color| color == rect.fill)?;
+            Some((rect.rect, Highlight::ALL[color]))
+        }
         _ => None,
     });
     rects.collect()
@@ -713,18 +722,24 @@ fn formulas_are_highlighted_on_the_page_and_in_files() {
     harness.ctx.set_theme(Theme::Light);
     calculate(&mut harness);
     // Without a formula chosen, nothing happens.
-    perform(&mut harness, Action::ToggleHighlight);
+    perform(&mut harness, Action::Highlight(Some(Highlight::Yellow)));
     assert!(highlights(&harness).is_empty());
     let at = edge(&harness, 0);
     click(&mut harness, at);
     let edit = harness.get_by_label("Edit").rect().center();
     click(&mut harness, edit);
-    let item = harness.get_by_label_contains("Highlight").rect().center();
+    let submenu = harness.get_by_label_contains("Highlight").rect().center();
+    click(&mut harness, submenu);
+    harness.run_steps(2);
+    let item = harness.get_by_label("Yellow").rect().center();
     click(&mut harness, item);
     harness.run_steps(4);
     // Around the formula and its result.
     let region = harness.state().sheet().region_rect(0).expect("drawn");
-    assert_eq!(highlights(&harness), [region.expand(4.0)]);
+    assert_eq!(
+        highlights(&harness),
+        [(region.expand(4.0), Highlight::Yellow)]
+    );
     // In the files too, with the background's edge inside.
     let (_, svg) = export_svg(&mut harness, "svg-highlight");
     assert_eq!(count(svg.as_bytes(), "#fff1a0"), 1);
@@ -732,19 +747,26 @@ fn formulas_are_highlighted_on_the_page_and_in_files() {
     assert!((width - region.width() - 12.0).abs() < 1.0, "{width}");
     let mut sheet = harness.state().sheet().worksheet().clone();
     let with = export("highlight", &sheet).len();
-    sheet.regions[0].highlight = false;
+    sheet.regions[0].highlight = None;
     assert!(with > export("no-highlight", &sheet).len());
-    // If not all are, all get one; then none.
+    // All those selected get one, then none.
     perform(&mut harness, Action::SelectAll);
-    assert_eq!(harness.state().sheet().highlight_chosen(), Some(false));
-    perform(&mut harness, Action::ToggleHighlight);
+    assert_eq!(
+        harness.state().sheet().highlights_chosen(),
+        [None, Some(Highlight::Yellow)]
+    );
+    perform(&mut harness, Action::Highlight(Some(Highlight::Yellow)));
     harness.run_steps(2);
     assert_eq!(highlights(&harness).len(), 2);
     perform(&mut harness, Action::Duplicate);
-    assert!(regions(&harness).iter().all(|region| region.highlight));
+    assert!(
+        regions(&harness)
+            .iter()
+            .all(|region| region.highlight.is_some())
+    );
     assert_eq!(regions(&harness).len(), 4);
     perform(&mut harness, Action::SelectAll);
-    perform(&mut harness, Action::ToggleHighlight);
+    perform(&mut harness, Action::Highlight(None));
     harness.run_steps(2);
     assert!(highlights(&harness).is_empty());
     press_command(&mut harness, command(), Key::Z);
@@ -759,7 +781,7 @@ fn a_formula_stays_highlighted_while_it_is_edited() {
         harness.ctx.set_theme(Theme::Light);
         click_page(&mut harness, pos2(72.0, 72.0));
         type_text(&mut harness, "1+2");
-        perform(&mut harness, Action::ToggleHighlight);
+        perform(&mut harness, Action::Highlight(Some(Highlight::Yellow)));
         harness.run_steps(2);
         let before = highlights(&harness);
         assert_eq!(before.len(), 1, "{mode:?}");
@@ -770,8 +792,33 @@ fn a_formula_stays_highlighted_while_it_is_edited() {
             panic!("no formula");
         };
         assert_eq!(formula.replace(' ', ""), "1+2+100000");
-        assert!(highlights(&harness)[0].width() > before[0].width());
+        assert!(highlights(&harness)[0].0.width() > before[0].0.width());
     }
+}
+
+/// A right click's menu shows the colors as swatches.
+#[test]
+fn a_right_click_highlights_in_a_color() {
+    let mut harness = window_with(&[(72.0, 72.0, "10/3 ="), (72.0, 160.0, "a := 1")]);
+    harness.ctx.set_theme(Theme::Light);
+    calculate(&mut harness);
+    for color in Highlight::ALL {
+        let at = edge(&harness, 0);
+        right_click(&mut harness, at);
+        let swatch = harness.get_by_label(color.label()).rect().center();
+        click(&mut harness, swatch);
+        harness.run_steps(4);
+        assert_eq!(regions(&harness)[0].highlight, Some(color));
+        assert_eq!(regions(&harness)[1].highlight, None);
+        let shown: Vec<Highlight> = highlights(&harness).into_iter().map(|h| h.1).collect();
+        assert_eq!(shown, [color]);
+    }
+    let at = edge(&harness, 0);
+    right_click(&mut harness, at);
+    let none = harness.get_by_label("None").rect().center();
+    click(&mut harness, none);
+    harness.run_steps(4);
+    assert!(highlights(&harness).is_empty());
 }
 
 /// Pictures of the Worksheet Format and Settings windows, light and dark, into the directory

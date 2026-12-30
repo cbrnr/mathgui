@@ -120,7 +120,7 @@ impl Sheet {
                     Placed {
                         page,
                         rect: Rect::from_min_size(at, typeset.size()),
-                        highlight: region.highlight.then_some(colors.highlight),
+                        highlight: region.highlight.map(|color| colors.highlight(color)),
                         looks: Looks::Typeset(typeset, Box::new(self.inks(&shown, colors))),
                     }
                 }

@@ -3,8 +3,8 @@
 
 use eframe::egui::accesskit::Role;
 use eframe::egui::{
-    self, Align, Atom, Button, IdSalt, Label, Layout, Response, RichText, Sense, Shape, StrokeKind,
-    TextStyle, Ui, UiBuilder, Vec2, WidgetInfo, pos2, vec2,
+    self, Align, Atom, Button, IdSalt, Label, Layout, Response, RichText, Sense, Shape, Stroke,
+    StrokeKind, TextStyle, Ui, UiBuilder, Vec2, WidgetInfo, pos2, vec2,
 };
 
 use crate::action::Action;
@@ -132,6 +132,23 @@ fn menu_items(
                     ui.menu_button(*title, |ui| menu_items(ui, items, platform, state, clicked));
                 });
             }
+            Item::Swatches { title, items } => {
+                ui.horizontal(|ui| {
+                    // As far in as the buttons' labels.
+                    ui.add_space(ui.spacing().button_padding.x);
+                    ui.label(*title);
+                    ui.add_space(8.0);
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    for action in leaves(items) {
+                        if let Item::Action { action, .. } = action
+                            && swatch(ui, *action, state).clicked()
+                        {
+                            *clicked = Some(*action);
+                            ui.close();
+                        }
+                    }
+                });
+            }
             Item::RecentFiles => {
                 let recent = state.recent();
                 ui.add_enabled_ui(!recent.is_empty(), |ui| {
@@ -152,6 +169,44 @@ fn menu_items(
             }
         }
     }
+}
+
+/// A color to highlight formulas in, as a disc with a ring around the one they have; no color is
+/// an empty disc crossed out.
+fn swatch(ui: &mut Ui, action: Action, state: &dyn MenuState) -> Response {
+    const RADIUS: f32 = 7.0;
+    let on = state.checked(action) == Some(true);
+    let enabled = state.enabled(action);
+    let label = action.label();
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(22.0), sense);
+    response.widget_info(|| WidgetInfo::selected(Role::RadioButton, enabled, on, label));
+    let visuals = &ui.ctx().global_style().visuals;
+    let (center, painter) = (rect.center(), ui.painter());
+    match action {
+        Action::Highlight(Some(color)) => {
+            painter.circle_filled(center, RADIUS, theme::swatch(color));
+        }
+        _ => {
+            let stroke = Stroke::new(1.0, visuals.weak_text_color());
+            painter.circle_stroke(center, RADIUS - 0.5, stroke);
+            let end = Vec2::new(1.0, -1.0) * (RADIUS - 0.5) * std::f32::consts::FRAC_1_SQRT_2;
+            painter.line_segment([center - end, center + end], stroke);
+        }
+    }
+    if on || response.hovered() {
+        let ring = if on {
+            visuals.text_color()
+        } else {
+            visuals.weak_text_color()
+        };
+        painter.circle_stroke(center, RADIUS + 2.5, Stroke::new(1.5, ring));
+    }
+    response.on_hover_text(label)
 }
 
 /// A menu item with a checkbox, `on` or not, and its

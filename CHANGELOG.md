@@ -11,7 +11,7 @@
 - Add plots of functions, vectors, and points, with units, logarithmic axes, and a step of your choice between ticks, and of arrows for complex numbers and forces.
 - Add text regions in a subset of Markdown, with inline math.
 - Add a worksheet format for how results are rounded, powers of ten, SI prefixes, and the decimal mark.
-- Add highlighting formulas, for example final results.
+- Add highlighting formulas, for example final results, in yellow, red, blue, or green.
 - Add selecting, aligning, distributing, and copying regions, and undo and redo for every change.
 - Add exporting worksheets as PDF, and single regions or a page as SVG.
 - Add importing MathCAD `.mcdx` files, as far as MathGUI supports what they hold.

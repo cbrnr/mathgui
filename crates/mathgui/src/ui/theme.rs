@@ -9,6 +9,7 @@
 //! four sides, a little lower than the window, so weakest at the top.
 
 use eframe::egui::{self, Color32, Rgba, Stroke, Visuals};
+use mathgui_core::worksheet::Highlight;
 
 /// The accent color where the system tells none: macOS's default blue.
 pub const DEFAULT_ACCENT: Color32 = Color32::from_rgb(0, 122, 255);
@@ -358,4 +359,15 @@ pub fn contrast(a: Color32, b: Color32) -> f32 {
 fn luminance(color: Color32) -> f32 {
     let c = Rgba::from(color);
     0.2126 * c.r() + 0.7152 * c.g() + 0.0722 * c.b()
+}
+
+/// The color that stands for `highlight` in menus, in light and dark mode: stronger than the
+/// background it gives a formula, which has text on it.
+pub fn swatch(highlight: Highlight) -> Color32 {
+    match highlight {
+        Highlight::Yellow => Color32::from_rgb(245, 205, 50),
+        Highlight::Red => Color32::from_rgb(235, 90, 90),
+        Highlight::Blue => Color32::from_rgb(75, 145, 240),
+        Highlight::Green => Color32::from_rgb(80, 180, 85),
+    }
 }

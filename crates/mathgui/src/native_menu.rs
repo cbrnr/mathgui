@@ -379,7 +379,8 @@ fn append(
             }
             Item::System(system) => submenu.append(&system_item(*system, credits))?,
             Item::Separator => submenu.append(&PredefinedMenuItem::separator())?,
-            Item::Submenu { title, items } => {
+            // The menu bar has no swatches; as a submenu they would work too.
+            Item::Submenu { title, items } | Item::Swatches { title, items } => {
                 let inner = Submenu::new(*title, true);
                 append(&inner, items, platform, entries, recent, credits)?;
                 submenu.append(&inner)?;

@@ -6,6 +6,7 @@ use eframe::egui::Key;
 use mathgui_core::arrange::Arrangement;
 use mathgui_core::headers::{Edge, Field};
 use mathgui_core::look::Powers;
+use mathgui_core::worksheet::Highlight;
 
 use crate::action::{Action, PlotOption};
 use crate::keymap::{Chord, Keymap, Platform};
@@ -67,6 +68,12 @@ pub enum Item {
         title: &'static str,
         items: Vec<Item>,
     },
+    /// The colors to highlight formulas in, as swatches in a row after the title: a right
+    /// click's menu has them in place of the submenu.
+    Swatches {
+        title: &'static str,
+        items: Vec<Item>,
+    },
     /// The Recent Files submenu: the files `MenuState::recent` names, then Clear Recent
     /// Files; disabled without any.
     RecentFiles,
@@ -81,7 +88,7 @@ pub fn leaves(items: &[Item]) -> Vec<&Item> {
     items
         .iter()
         .flat_map(|item| match item {
-            Item::Submenu { items, .. } => leaves(items),
+            Item::Submenu { items, .. } | Item::Swatches { items, .. } => leaves(items),
             item => vec![item],
         })
         .collect()
@@ -230,6 +237,19 @@ fn result_items(platform: Platform) -> Vec<Item> {
     ]
 }
 
+/// The title over the colors to highlight formulas in.
+const HIGHLIGHT: &str = "Highlight";
+
+/// No highlight, then the colors.
+fn highlight_items(platform: Platform) -> Vec<Item> {
+    let colors = Highlight::ALL.into_iter().map(Some);
+    [None]
+        .into_iter()
+        .chain(colors)
+        .map(|color| action(platform, Action::Highlight(color)))
+        .collect()
+}
+
 fn region_items(platform: Platform) -> Vec<Item> {
     let mut items = vec![
         action(platform, Action::Cut),
@@ -240,7 +260,10 @@ fn region_items(platform: Platform) -> Vec<Item> {
     items.extend(result_items(platform));
     items.extend([
         Item::Separator,
-        action(platform, Action::ToggleHighlight),
+        Item::Swatches {
+            title: HIGHLIGHT,
+            items: highlight_items(platform),
+        },
         Item::Separator,
     ]);
     items.extend(arrange_items(platform));
@@ -322,7 +345,13 @@ pub fn menu_bar(platform: Platform) -> Vec<Menu> {
         ]
         .into_iter()
         .chain(result_items(platform))
-        .chain([Item::Separator, a(Action::ToggleHighlight)])
+        .chain([
+            Item::Separator,
+            Item::Submenu {
+                title: HIGHLIGHT,
+                items: highlight_items(platform),
+            },
+        ])
         .collect(),
     });
     // The menu bar first, as it is the topmost; macOS's is always there.

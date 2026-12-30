@@ -215,8 +215,9 @@ To change only one formula, click it and choose
 the *Edit* menu. The toolbar also has buttons for the
 decimals.
 
-*Edit → Highlight* gives a formula a yellow background,
-for example to mark a final result.
+*Edit → Highlight* gives a formula a colored background,
+for example to mark a final result. The colors are also
+in the menu that opens with a right click.
 @text 456,2352
 The same value in different formats:
 @math 456,2384

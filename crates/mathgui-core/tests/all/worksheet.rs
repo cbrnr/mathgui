@@ -8,7 +8,7 @@ use mathgui_core::headers::{Edge, Side, Slot};
 use mathgui_core::look::{DecimalMark, Look, Powers, ResultFormat, Rounding};
 use mathgui_core::pages::{Margins, PageSize};
 use mathgui_core::typeset::ImaginaryUnit;
-use mathgui_core::worksheet::{Content, FileError, Format, Picture, Region, Worksheet};
+use mathgui_core::worksheet::{Content, FileError, Format, Highlight, Picture, Region, Worksheet};
 use proptest::prelude::*;
 
 fn read(text: &str) -> Result<Worksheet, FileError> {
@@ -25,7 +25,7 @@ fn reads_regions_and_writes_them_back() {
             Region {
                 rounding: None,
                 powers: None,
-                highlight: false,
+                highlight: None,
                 x: 72.0,
                 y: 72.0,
                 content: Content::Math("f(x) := x^2 + 1".into())
@@ -33,7 +33,7 @@ fn reads_regions_and_writes_them_back() {
             Region {
                 rounding: None,
                 powers: None,
-                highlight: false,
+                highlight: None,
                 x: 300.0,
                 y: 72.5,
                 content: Content::Text("Notes\n\n@ here".into())
@@ -41,7 +41,7 @@ fn reads_regions_and_writes_them_back() {
             Region {
                 rounding: None,
                 powers: None,
-                highlight: false,
+                highlight: None,
                 x: 72.0,
                 y: 120.0,
                 content: Content::Math(String::new())
@@ -181,18 +181,24 @@ fn a_formula_highlighted_says_so_after_its_place() {
     let text = "# mathgui 1
 @math 72,72 highlight
 a := 1
-@math 72,120 2 decimals scientific highlight
+@math 72,120 2 decimals scientific highlight red
 a =
 @math 72,168
 a =
 ";
     let worksheet = Worksheet::read(text).expect("a worksheet");
-    let highlighted: Vec<bool> = worksheet.regions.iter().map(|r| r.highlight).collect();
-    assert_eq!(highlighted, [true, true, false]);
+    let highlighted: Vec<Option<Highlight>> =
+        worksheet.regions.iter().map(|r| r.highlight).collect();
+    assert_eq!(
+        highlighted,
+        [Some(Highlight::Yellow), Some(Highlight::Red), None]
+    );
     assert_eq!(worksheet.write(), text);
     for wrong in [
         "@math 72,72 highlight 2 decimals\n1",
         "@math 72,72 highlight highlight\n1",
+        "@math 72,72 highlight pink\n1",
+        "@math 72,72 2 decimals red\n1",
         "@text 72,72 highlight\n1",
     ] {
         let error = Worksheet::read(&format!("# mathgui 1\n{wrong}")).expect_err(wrong);
@@ -207,7 +213,7 @@ fn a_picture_keeps_its_bytes_in_lines_of_base64() {
         regions: vec![Region {
             rounding: None,
             powers: None,
-            highlight: false,
+            highlight: None,
             x: 72.0,
             y: 120.0,
             content: Content::Picture(Picture {
@@ -344,7 +350,7 @@ fn regions() -> impl Strategy<Value = Region> {
     let own = (
         prop::option::of(roundings()),
         prop::option::of(powers()),
-        any::<bool>(),
+        prop::option::of(prop::sample::select(&Highlight::ALL[..])),
     );
     (place, content, own).prop_map(|((x, y), content, (rounding, powers, highlight))| {
         // Only formulas have them.
@@ -354,7 +360,7 @@ fn regions() -> impl Strategy<Value = Region> {
             y,
             rounding: rounding.filter(|_| math),
             powers: powers.filter(|_| math),
-            highlight: highlight && math,
+            highlight: highlight.filter(|_| math),
             content,
         }
     })
