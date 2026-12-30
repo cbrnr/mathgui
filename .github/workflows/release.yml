@@ -5,12 +5,7 @@ name: Release
 # builds every asset (binaries.yml, signing the macOS app with the repository's secrets) and
 # creates a draft release with them and the changelog's entry as its notes (GitHub shows
 # each asset's SHA-256). A version with a hyphen (`0.1.0-rc.1`) makes a pre-release. The
-# draft is reviewed and published by hand.
-#
-# To release: set the version in Cargo.toml, run `cargo build` for Cargo.lock, rename
-# CHANGELOG.md's `[UNRELEASED]` to `[X.Y.Z]` with today's date, and commit. Then, on main:
-#
-#   git tag vX.Y.Z && git push origin vX.Y.Z
+# draft is reviewed and published by hand (see "Releasing" in CONTRIBUTING.md).
 
 on:
   push:
