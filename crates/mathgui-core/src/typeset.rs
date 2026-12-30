@@ -16,8 +16,11 @@ use crate::ast::{
 use crate::commands::{
     ANGLE, ARROW, EACH_MINUS, EACH_OVER, EACH_PLUS, EACH_TIMES, ELEMENT_OF, RANGE, TRANSPOSE,
 };
-use crate::parse::{parse, parse_expr, parse_graph, parse_unit};
-use crate::print::{condition_tightness, is_scaled, polar_quantity, starts_scaled, takes_index};
+use crate::parse::{number_end, parse, parse_expr, parse_graph, parse_unit};
+use crate::print::{
+    ATOM, NEG, POLAR, POWER, PRODUCT, QUANTITY, SUM, condition_tightness, is_scaled,
+    polar_quantity, starts_scaled, takes_index,
+};
 use crate::rows::{CaseRows, Node, OTHERWISE, Row};
 use crate::units;
 
@@ -251,7 +254,7 @@ fn result_number(text: &str, imaginary: ImaginaryUnit) -> Row {
     let mut rest = text;
     while let Some(c) = rest.chars().next() {
         if c.is_ascii_digit() || c == '.' {
-            let end = number_end(rest);
+            let end = number_end(rest, 0);
             push_number(&mut out, &rest[..end]);
             rest = &rest[end..];
             if let Some(after) = rest.strip_prefix('i') {
@@ -298,14 +301,6 @@ fn push_unit(out: &mut Vec<Node>, unit: &Unit) {
 /// How tightly each kind of expression holds together as it is typeset, loosest first: as
 /// text mode prints it, but a fraction is as tight as a name, and a number with an exponent
 /// is a product.
-const SUM: u8 = 1;
-const PRODUCT: u8 = 3;
-const NEG: u8 = 5;
-const POLAR: u8 = 6;
-const QUANTITY: u8 = 7;
-const POWER: u8 = 8;
-const ATOM: u8 = 10;
-
 fn tightness(expr: &Expr) -> u8 {
     match expr {
         Expr::Placed(_, inner) => tightness(inner),
@@ -735,30 +730,4 @@ fn push_number(out: &mut Vec<Node>, text: &str) {
         }
         None => out.extend(text.chars().map(Node::Char)),
     }
-}
-
-/// Where the number that `text` starts with ends: digits, a point and digits, and an
-/// exponent if digits follow its `e`.
-fn number_end(text: &str) -> usize {
-    let bytes = text.as_bytes();
-    let digits = |mut i: usize| {
-        while bytes.get(i).is_some_and(u8::is_ascii_digit) {
-            i += 1;
-        }
-        i
-    };
-    let mut end = digits(0);
-    if bytes.get(end) == Some(&b'.') {
-        end = digits(end + 1);
-    }
-    if matches!(bytes.get(end), Some(b'e' | b'E')) {
-        let mut exponent = end + 1;
-        if matches!(bytes.get(exponent), Some(b'+' | b'-')) {
-            exponent += 1;
-        }
-        if bytes.get(exponent).is_some_and(u8::is_ascii_digit) {
-            end = digits(exponent);
-        }
-    }
-    end
 }

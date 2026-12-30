@@ -1,8 +1,9 @@
 //! Evaluation: arithmetic, definitions and their order, functions, built-ins and errors.
 
 use mathgui_core::eval::Scope;
+use mathgui_core::look::ResultFormat;
 use mathgui_core::parse::parse;
-use mathgui_core::value::{format, format_as};
+use mathgui_core::value::format;
 
 /// What each line gives, run in order: its value, "ok" for a definition, or the error.
 fn run(lines: &[&str]) -> Vec<String> {
@@ -13,7 +14,7 @@ fn run(lines: &[&str]) -> Vec<String> {
             let statement = parse(line).unwrap_or_else(|e| panic!("{line}: {e}"));
             match scope.run(&statement) {
                 Ok(Some(value)) => match statement.form() {
-                    Some(form) => format_as(&value, form),
+                    Some(form) => ResultFormat::default().value_as(&value, form),
                     None => format(&value, None),
                 },
                 Ok(None) => "ok".into(),
@@ -135,6 +136,8 @@ fn computes_the_built_in_functions() {
         ("ln(e^3)", "3"),
         ("log(1000)", "3"),
         ("log(8, 2)", "3"),
+        ("floor(log(1000, 10))", "3"),
+        ("log(1/125, 5)", "-3"),
         ("sqrt(2)", "1.41421"),
         ("floor(-2.5) + ceil(2.1)", "0"),
         ("round(2.5)", "3"),

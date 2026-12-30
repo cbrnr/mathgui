@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use mathgui_core::evaluator::Evaluator;
+use mathgui_core::evaluator::{Evaluator, STACK};
 use mathgui_core::worksheet::{Content, Region, Worksheet};
 use proptest::prelude::*;
 
@@ -163,4 +163,32 @@ proptest! {
             prop_assert_eq!(results, Some(worksheet.evaluate()), "{:?}", formulas);
         }
     }
+}
+
+#[test]
+fn a_long_sum_has_a_value_and_a_longer_one_is_refused() {
+    let check = || {
+        let report =
+            |terms: usize| worksheet(&[&(["1"; 1].repeat(terms).join("+") + " =")]).report();
+        assert!(report(1000).ends_with(" = 1000\n"));
+        assert!(report(50_000).contains("error: the formula is too long"));
+        // As are other chains, wherever they are.
+        for (start, link, end) in [("v", "⊤", " ="), ("{1 if 1 = 1", " and 1 = 1", "} =")] {
+            let long = format!("{start}{}{end}", link.repeat(50_000));
+            assert!(
+                worksheet(&[&long])
+                    .report()
+                    .contains("the formula is too long")
+            );
+        }
+        let nested = format!("{}1{}", "(".repeat(100), "+1)".repeat(100));
+        assert!(
+            worksheet(&[&(nested + " =")])
+                .report()
+                .ends_with(" = 101\n")
+        );
+    };
+    let thread = std::thread::Builder::new().stack_size(STACK);
+    let evaluating = thread.spawn(check).expect("a thread");
+    evaluating.join().expect("no overflow");
 }

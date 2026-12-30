@@ -2,10 +2,11 @@
 
 use mathgui_core::editor::Editor;
 use mathgui_core::eval::Scope;
+use mathgui_core::look::ResultFormat;
 use mathgui_core::parse::{parse, parse_expr};
 use mathgui_core::parts::{unit_chars, widen_text};
 use mathgui_core::print::tidy;
-use mathgui_core::value::{format, format_as};
+use mathgui_core::value::format;
 
 /// What the last of `lines` gives, evaluated in order: its value or its error.
 fn last(lines: &[&str]) -> String {
@@ -15,7 +16,7 @@ fn last(lines: &[&str]) -> String {
         let statement = parse(line).unwrap_or_else(|e| panic!("{line}: {e}"));
         shown = match scope.run(&statement) {
             Ok(Some(value)) => match statement.form() {
-                Some(form) => format_as(&value, form),
+                Some(form) => ResultFormat::default().value_as(&value, form),
                 None => format(&value, None),
             },
             Ok(None) => String::new(),

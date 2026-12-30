@@ -6,9 +6,10 @@
 
 use std::process::ExitCode;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, anyhow};
 use mathgui::app;
 use mathgui::cli::{self, Command, USAGE};
+use mathgui_core::evaluator::STACK;
 
 fn main() -> ExitCode {
     let console = cli::attach_console();
@@ -31,7 +32,11 @@ fn run() -> Result<()> {
                 .with_context(|| format!("cannot read {}", path.display()))?;
             let worksheet = mathgui_core::worksheet::Worksheet::read(&text)
                 .with_context(|| path.display().to_string())?;
-            print!("{}", worksheet.report());
+            let evaluating = std::thread::Builder::new()
+                .stack_size(STACK)
+                .spawn(move || worksheet.report())?;
+            let report = evaluating.join().map_err(|_| anyhow!("cannot evaluate"))?;
+            print!("{report}");
         }
     }
     Ok(())

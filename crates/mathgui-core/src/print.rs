@@ -18,7 +18,6 @@ impl Display for Expr {
             Expr::Number(value) => f.write_str(&number(*value)),
             Expr::Imaginary(value) => write!(f, "{}i", number(*value)),
             Expr::Name(name) => f.write_str(name),
-            // `-a*b` would be `(-a)*b`, and `-(-a)` is clearer than `--a`.
             Expr::Factorial(of) => {
                 if takes_factorial(of) {
                     write!(f, "{of}!")
@@ -26,6 +25,7 @@ impl Display for Expr {
                     write!(f, "({of})!")
                 }
             }
+            // `-a*b` would be `(-a)*b`, and `-(-a)` is clearer than `--a`.
             Expr::Neg(operand) => {
                 f.write_char('-')?;
                 operand_of(f, operand, POLAR, false)
@@ -440,13 +440,13 @@ fn negated_polar(expr: &Expr) -> bool {
 }
 
 /// How tightly each kind of expression holds together, loosest first.
-const SUM: u8 = 1;
-const PRODUCT: u8 = 3;
-const NEG: u8 = 5;
-const POLAR: u8 = 6;
-const QUANTITY: u8 = 7;
-const POWER: u8 = 8;
-const ATOM: u8 = 10;
+pub(crate) const SUM: u8 = 1;
+pub(crate) const PRODUCT: u8 = 3;
+pub(crate) const NEG: u8 = 5;
+pub(crate) const POLAR: u8 = 6;
+pub(crate) const QUANTITY: u8 = 7;
+pub(crate) const POWER: u8 = 8;
+pub(crate) const ATOM: u8 = 10;
 
 fn tightness(expr: &Expr) -> u8 {
     match expr {

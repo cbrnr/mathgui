@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use eframe::egui;
-use mathgui_core::evaluator::Evaluator;
+use mathgui_core::evaluator::{Evaluator, STACK};
 use mathgui_core::worksheet::{self, Worksheet};
 
 /// A worksheet to evaluate.
@@ -63,6 +63,7 @@ impl Calculator {
         let ctx = ctx.clone();
         let spawned = std::thread::Builder::new()
             .name("mathgui calculator".into())
+            .stack_size(STACK)
             .spawn(move || {
                 let mut evaluator = Evaluator::default();
                 while let Ok(request) = inbox.recv() {

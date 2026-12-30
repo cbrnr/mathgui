@@ -27,7 +27,7 @@ use num_complex::Complex64;
 
 use crate::ast::{Big, Comparison, Condition, Expr, Form, Index, Loop, Op, Statement, Unit};
 use crate::builtins::{self, Arity, Function, unit_text};
-use crate::matrix::{self, Matrix};
+use crate::matrix::{self, MAX_ELEMENTS, Matrix, TOO_MANY};
 use crate::units;
 use crate::value::{Scalar, Value, format};
 
@@ -831,6 +831,9 @@ fn elements(value: &Value, indexes: &[Vec<usize>]) -> Result<Value, EvalError> {
             value.describe()
         )));
     }
+    if rows.len().saturating_mul(columns.len()) > MAX_ELEMENTS {
+        return Err(too_many());
+    }
     let from_0 = |places: &[usize]| places.iter().map(|i| i - 1).collect::<Vec<_>>();
     Ok(matrix.part(&from_0(rows), &from_0(columns)).into_value())
 }
@@ -946,12 +949,8 @@ fn combine(op: Op, left: Value, right: Value) -> Result<Value, EvalError> {
     }
 }
 
-/// How many elements a range or loops may make, so that a slip such as a tiny step fails at
-/// once.
-const MAX_ELEMENTS: usize = 1_000_000;
-
 fn too_many() -> EvalError {
-    other("that would be more than a million elements")
+    other(TOO_MANY)
 }
 
 /// The numbers from `from` to `to`, `step` apart (1 without one), in a column. The last is

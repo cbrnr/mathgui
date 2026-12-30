@@ -3,12 +3,13 @@
 use mathgui_core::ast::{Expr, Op};
 use mathgui_core::editor::Editor;
 use mathgui_core::eval::Scope;
+use mathgui_core::look::ResultFormat;
 use mathgui_core::parse::{parse, parse_expr};
 use mathgui_core::parts::{unit_chars, widen_text};
 use mathgui_core::print::tidy;
 use mathgui_core::rows::{Node, Row};
 use mathgui_core::typeset::{self, ImaginaryUnit};
-use mathgui_core::value::{format, format_as};
+use mathgui_core::value::format;
 use proptest::prelude::*;
 
 /// What the last of `lines` gives, evaluated in order: its value or its error.
@@ -19,7 +20,7 @@ fn last(lines: &[&str]) -> String {
         let statement = parse(line).unwrap_or_else(|e| panic!("{line}: {e}"));
         shown = match scope.run(&statement) {
             Ok(Some(value)) => match statement.form() {
-                Some(form) => format_as(&value, form),
+                Some(form) => ResultFormat::default().value_as(&value, form),
                 None => format(&value, None),
             },
             Ok(None) => String::new(),
@@ -508,4 +509,16 @@ fn units_are_found_around_matrices() {
     assert_eq!(units("sin.(m)"), [""; 0]);
     assert_eq!(units("5 m .* s"), ["m"]);
     assert_eq!(units("5 m*s[1]"), ["m"]);
+}
+
+#[test]
+fn a_product_with_too_many_elements_is_refused() {
+    let v = "[1 for i in 1..2000]";
+    let refused = "that would be more than a million elements";
+    assert_eq!(value(&format!("{v}*transpose({v})")), refused);
+    assert_eq!(
+        value(&format!("[1, 2; 3, 4][{v}, 1]*transpose({v})")),
+        refused
+    );
+    assert_eq!(value(&format!("[1, 2; 3, 4][{v}, {v}]")), refused);
 }

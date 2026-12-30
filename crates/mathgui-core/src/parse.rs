@@ -620,7 +620,7 @@ fn dotted_operator(text: &str) -> Option<Token> {
 
 /// Where the number starting at `start` ends: digits, a point and digits, and an exponent
 /// (`e`, a sign and digits) if digits follow the `e`, so `2e` is 2 times `e`.
-fn number_end(text: &str, start: usize) -> usize {
+pub(crate) fn number_end(text: &str, start: usize) -> usize {
     let bytes = text.as_bytes();
     let digits = |mut i: usize| {
         while i < bytes.len() && bytes[i].is_ascii_digit() {
@@ -676,6 +676,18 @@ pub(crate) fn is_word(name: &str) -> bool {
 /// How deeply expressions may nest, so a pathological formula can't exhaust the stack.
 const MAX_DEPTH: usize = 200;
 
+/// How many operators may each take in all that is before them, as in a long sum, whose tree is
+/// as high as the sum has terms: it is walked with a call a level.
+const MAX_HEIGHT: usize = 1000;
+
+/// A place to go back to (see [`Parser::mark`]).
+#[derive(Clone, Copy)]
+struct Mark {
+    at: usize,
+    last_end: usize,
+    depth: usize,
+}
+
 struct Parser {
     text: String,
     tokens: Vec<(Token, Range<usize>)>,
@@ -683,6 +695,8 @@ struct Parser {
     /// Where the last token taken ended.
     last_end: usize,
     depth: usize,
+    /// How many operators took in all before them in the expression being read, at its highest.
+    height: usize,
     /// The parameters of the function whose body is read.
     params: Vec<String>,
 }
@@ -695,6 +709,7 @@ impl Parser {
             at: 0,
             last_end: 0,
             depth: 0,
+            height: 0,
             params: Vec::new(),
         })
     }
@@ -836,20 +851,14 @@ impl Parser {
     fn point(&mut self) -> Result<Point, ParseError> {
         if !self.pair_follows() {
             return Ok(Point::At(match self.last_token() {
-                Some(after) => {
-                    let at = self.span().start;
-                    let value = self.prefix_after(&after, 0)?;
-                    self.with(value, at, 0)?
-                }
+                Some(after) => self.expr_after(&after, 0)?,
                 None => self.expr(0)?,
             }));
         }
         self.next();
         let x = self.expr(0)?;
         let comma = self.next();
-        let at = self.span().start;
-        let y = self.prefix_after(&comma, 0)?;
-        let y = self.with(y, at, 0)?;
+        let y = self.expr_after(&comma, 0)?;
         if self.peek() == &Token::Comma {
             return Err(self.error("a point has an x and a y, no more"));
         }
@@ -902,11 +911,53 @@ impl Parser {
         self.depth -= 1;
     }
 
+    /// Counts one more operator that takes in all of the expression before it, refused past
+    /// [`MAX_HEIGHT`].
+    fn grow(&mut self) -> Result<(), ParseError> {
+        self.height += 1;
+        if self.height > MAX_HEIGHT {
+            return Err(self.error("the formula is too long; split it into several"));
+        }
+        Ok(())
+    }
+
+    /// Where the parser is, to go back to with [`Parser::back_to`] where what follows can be
+    /// read in more than one way.
+    fn mark(&self) -> Mark {
+        Mark {
+            at: self.at,
+            last_end: self.last_end,
+            depth: self.depth,
+        }
+    }
+
+    fn back_to(&mut self, mark: Mark) {
+        (self.at, self.last_end, self.depth) = (mark.at, mark.last_end, mark.depth);
+    }
+
     /// An expression whose operators bind at least `min` tightly on their left.
     fn expr(&mut self, min: u8) -> Result<Expr, ParseError> {
+        self.whole(min, |parser| parser.prefix(min))
+    }
+
+    /// The expression after the token `after`, as [`Parser::expr`], or why there is none.
+    fn expr_after(&mut self, after: &Token, min: u8) -> Result<Expr, ParseError> {
+        self.whole(min, |parser| parser.prefix_after(after, min))
+    }
+
+    /// The expression that starts with what `start` reads.
+    fn whole(
+        &mut self,
+        min: u8,
+        start: impl FnOnce(&mut Self) -> Result<Expr, ParseError>,
+    ) -> Result<Expr, ParseError> {
+        // What comes beside it in the same expression doesn't add to its height.
+        let beside = std::mem::take(&mut self.height);
         let at = self.span().start;
-        let start = self.prefix(min)?;
-        self.with(start, at, min)
+        let start = start(self)?;
+        let expr = self.with(start, at, min)?;
+        self.height = self.height.max(beside);
+        Ok(expr)
     }
 
     /// Continues the expression that starts with `start` (read by [`Parser::prefix`], from
@@ -922,17 +973,19 @@ impl Parser {
             let after = self.next();
             if op == Op::Polar {
                 left = self.polar(left, at)?;
+                self.grow()?;
                 continue;
             }
             let right_at = self.span().start;
             // `A^(2)[1]`: the exponent is all in the parentheses.
             let right = if matches!(op, Op::Pow | Op::EachPow) && self.peek() == &Token::Open {
                 let inner = self.group()?;
-                self.quantity(inner, right_at)?
+                let start = self.quantity(inner, right_at)?;
+                self.with(start, right_at, right_power)?
             } else {
-                self.prefix_after(&after, right_power)?
+                self.expr_after(&after, right_power)?
             };
-            let right = self.with(right, right_at, right_power)?;
+            self.grow()?;
             left = Expr::binary(op, left, right);
             left = match op {
                 Op::Add | Op::Sub | Op::EachAdd | Op::EachSub => Expr::Placed(sign, Box::new(left)),
@@ -950,22 +1003,15 @@ impl Parser {
     /// The range that starts at `from`, its `..` next.
     fn range(&mut self, from: Expr) -> Result<Expr, ParseError> {
         let after = self.next();
-        let to = self.end_of_range(&after)?;
+        let to = self.expr_after(&after, 1)?;
         let step = match self.peek() {
             Token::Name(name) if name == "step" => {
                 let after = self.next();
-                Some(Box::new(self.end_of_range(&after)?))
+                Some(Box::new(self.expr_after(&after, 1)?))
             }
             _ => None,
         };
         Ok(Expr::Range(Box::new(from), Box::new(to), step))
-    }
-
-    /// The value after `after` in a range: all that binds more than the range.
-    fn end_of_range(&mut self, after: &Token) -> Result<Expr, ParseError> {
-        let at = self.span().start;
-        let value = self.prefix_after(after, 1)?;
-        self.with(value, at, 1)
     }
 
     /// The number of `magnitude`, which starts at `at`, and the angle after its `∠`, with the
@@ -1200,10 +1246,7 @@ impl Parser {
             Token::Minus | Token::Plus => {
                 let start = self.span().start;
                 self.next();
-                let at = self.span().start;
-                let min = min.max(NEG + 1);
-                let operand = self.prefix_after(&token, min)?;
-                let operand = self.with(operand, at, min)?;
+                let operand = self.expr_after(&token, min.max(NEG + 1))?;
                 if token == Token::Minus {
                     self.placed(-operand, start)
                 } else {
@@ -1247,6 +1290,7 @@ impl Parser {
     fn postfix(&mut self, value: Expr, start: usize) -> Result<Expr, ParseError> {
         let mut value = value;
         while matches!(self.peek(), Token::OpenBracket | Token::Transpose) {
+            self.grow()?;
             if self.next() == Token::Transpose {
                 value = self.placed(Expr::Call("transpose".into(), vec![value]), start);
                 continue;
@@ -1282,18 +1326,14 @@ impl Parser {
 
     /// The matrix whose `[` comes next, and its `]`.
     fn matrix(&mut self) -> Result<Expr, ParseError> {
-        let mut after = self.next();
+        let after = self.next();
         if self.peek() == &Token::CloseBracket {
             return Err(
                 self.error("the matrix is empty; write [1, 2] for a row, [1; 2] for a column")
             );
         }
         // The names loops go through are known before the element that uses them is read.
-        let params = self.params.len();
-        self.params.extend(self.loop_names());
-        let matrix = self.matrix_elements(&mut after);
-        self.params.truncate(params);
-        matrix
+        self.with_names(self.loop_names(), |parser| parser.matrix_elements(after))
     }
 
     /// The sum or product whose `sum(` or `product(` was taken, and its `)`: with a loop, or
@@ -1483,19 +1523,16 @@ impl Parser {
             return Err(self.error(format!("after for {name} comes in: for {name} in 0..10")));
         }
         let after = self.next();
-        let at = self.span().start;
-        let values = self.prefix_after(&after, 0)?;
-        let values = self.with(values, at, 0)?;
+        let values = self.expr_after(&after, 0)?;
         Ok(Loop { name, values })
     }
 
     /// The elements after the `[` just taken, `after`, and their `]`.
-    fn matrix_elements(&mut self, after: &mut Token) -> Result<Expr, ParseError> {
+    fn matrix_elements(&mut self, mut after: Token) -> Result<Expr, ParseError> {
         let mut rows: Vec<Vec<Expr>> = vec![Vec::new()];
         loop {
             let at = self.span().start;
-            let element = self.prefix_after(after, 0)?;
-            let element = self.with(element, at, 0)?;
+            let element = self.expr_after(&after, 0)?;
             if self.peek() == &Token::For && rows == [[]] {
                 return Ok(Expr::Loops(Box::new(element), self.loops()?));
             }
@@ -1526,7 +1563,7 @@ impl Parser {
                     return Ok(Expr::Matrix(rows));
                 }
             }
-            *after = self.next();
+            after = self.next();
         }
     }
 
@@ -1552,9 +1589,7 @@ impl Parser {
         let mut cases = Vec::new();
         let mut after = Token::OpenBrace;
         loop {
-            let at = self.span().start;
-            let value = self.prefix_after(&after, 0)?;
-            let value = self.with(value, at, 0)?;
+            let value = self.expr_after(&after, 0)?;
             match self.peek() {
                 Token::If => {
                     self.next();
@@ -1610,6 +1645,7 @@ impl Parser {
     fn condition(&mut self) -> Result<Condition, ParseError> {
         let mut left = self.all_of()?;
         while self.peek() == &Token::Or {
+            self.grow()?;
             self.next();
             left = Condition::Or(Box::new(left), Box::new(self.all_of()?));
         }
@@ -1620,6 +1656,7 @@ impl Parser {
     fn all_of(&mut self) -> Result<Condition, ParseError> {
         let mut left = self.single_condition()?;
         while self.peek() == &Token::And {
+            self.grow()?;
             self.next();
             left = Condition::And(Box::new(left), Box::new(self.single_condition()?));
         }
@@ -1686,9 +1723,7 @@ impl Parser {
                 ));
             }
             let after = self.next();
-            let at = self.span().start;
-            let value = self.prefix_after(&after, 0)?;
-            rest.push((comparison, self.with(value, at, 0)?));
+            rest.push((comparison, self.expr_after(&after, 0)?));
         }
         if rest.is_empty() {
             return Err(self.error("the condition needs a comparison, such as x > 0"));
@@ -1776,8 +1811,8 @@ impl Parser {
         if open && next() != Some(&Token::Close) {
             return Ok(None);
         }
-        let (at, last_end) = (self.at, self.last_end);
-        let place = |token: usize| self.tokens[at + token].1.clone();
+        let mark = self.mark();
+        let place = |token: usize| self.tokens[mark.at + token].1.clone();
         let placed = |place: Range<usize>, expr| Expr::Placed(place, Box::new(expr));
         // `4`, `*`, `10`, `^`, `(`, `-`, `3`, `)`.
         let (four, tens) = (place(0), place(2));
@@ -1796,7 +1831,7 @@ impl Parser {
         }
         let unit = self.quantity_unit(start)?;
         if unit.is_none() {
-            (self.at, self.last_end) = (at, last_end);
+            self.back_to(mark);
         }
         Ok(unit.map(|unit| self.placed(Expr::quantity(number, unit), start)))
     }
@@ -1820,11 +1855,11 @@ impl Parser {
             }
             Token::Name(_) => self.quantity_factors(start).map(Some),
             Token::Open => {
-                let (at, last_end) = (self.at, self.last_end);
+                let mark = self.mark();
                 match self.quantity_factors(start) {
                     Ok(unit) => Ok(Some(unit)),
                     Err(_) => {
-                        (self.at, self.last_end) = (at, last_end);
+                        self.back_to(mark);
                         Ok(None)
                     }
                 }
@@ -1844,7 +1879,7 @@ impl Parser {
                 Token::Slash => -1,
                 _ => break,
             };
-            let (at, last_end) = (self.at, self.last_end);
+            let mark = self.mark();
             let operator = self.span().start;
             self.next();
             let next = match self.peek().clone() {
@@ -1874,7 +1909,7 @@ impl Parser {
                 _ => None,
             };
             let Some(next) = next else {
-                (self.at, self.last_end) = (at, last_end);
+                self.back_to(mark);
                 break;
             };
             factors.extend(next.into_iter().map(|(name, p)| (name, sign * p)));

@@ -58,30 +58,6 @@ fn a_caret_outside_the_formula_does_not_move() {
     assert_eq!(lost.left(&row), None);
 }
 
-#[test]
-fn typing_puts_characters_at_the_caret() {
-    let mut row = sample();
-    let mut at = caret(&[(0, 1)], 3);
-    assert!(at.insert(&mut row, 'z'));
-    assert!(at.insert(&mut row, '2'));
-    assert_eq!(row.row_at(&at.path), Some(&Row::chars("1+yz2")));
-    assert_eq!(at.offset, 5);
-}
-
-#[test]
-fn backspace_removes_characters_and_enters_structures() {
-    let mut row = sample();
-    let mut at = caret(&[(0, 0)], 2);
-    // Before it, the superscript: the caret goes into it.
-    assert!(at.backspace(&mut row));
-    assert_eq!(at, caret(&[(0, 0), (1, 0)], 1));
-    assert!(at.backspace(&mut row));
-    assert_eq!(row.row_at(&at.path), Some(&Row::default()));
-    // At the start of the formula, nothing to remove.
-    let mut start = Caret::start();
-    assert!(!start.backspace(&mut row));
-}
-
 fn tree() -> impl Strategy<Value = Row> {
     let leaf = prop::collection::vec(prop::char::range('a', 'e').prop_map(Node::Char), 0..3)
         .prop_map(Row::new);

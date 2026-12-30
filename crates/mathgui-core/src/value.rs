@@ -55,9 +55,10 @@ impl Value {
 
     /// The dimension all its elements have but plain zeros, if they have one.
     pub fn dim(&self) -> Option<Dim> {
-        let mut dims = self.elements().iter().filter(|e| !e.is_plain_zero());
-        let dim = dims.next().map_or(Dim::NONE, |e| e.dim);
-        dims.all(|e| e.dim == dim).then_some(dim)
+        match self {
+            Value::Scalar(scalar) => Some(scalar.dim),
+            Value::Matrix(matrix) => matrix.dim(),
+        }
     }
 
     /// It as a matrix, a number as one of one element.
@@ -87,12 +88,6 @@ impl From<Scalar> for Value {
 /// [`ResultFormat::value`].
 pub fn format(value: &Value, unit: Option<&Unit>) -> String {
     ResultFormat::default().value(value, unit)
-}
-
-/// `value` as a statement that asks for `form` shows it by default; see
-/// [`ResultFormat::value_as`].
-pub fn format_as(value: &Value, form: &Form) -> String {
-    ResultFormat::default().value_as(value, form)
 }
 
 impl ResultFormat {
@@ -391,11 +386,6 @@ fn elements(value: &Value, write: impl Fn(Scalar) -> String) -> String {
             format!("[{}]", rows.join("; "))
         }
     }
-}
-
-/// `number` as a result shows it by default; see [`ResultFormat::number`].
-pub fn format_number(number: Complex64) -> String {
-    ResultFormat::default().number(number)
 }
 
 /// `value` with 6 significant digits; see [`ResultFormat::real`].

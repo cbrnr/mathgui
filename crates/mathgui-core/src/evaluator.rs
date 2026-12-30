@@ -17,6 +17,10 @@ use crate::plot::{Plot, Traced};
 use crate::value::Value;
 use crate::worksheet::{Content, Outcome, Results, Worksheet};
 
+/// How much stack a thread needs that evaluates worksheets, more than it gets by default: a
+/// formula is walked with a call for each level of its tree, a long sum one for each term.
+pub const STACK: usize = 32 << 20;
+
 /// Evaluates worksheets, and remembers what the last one gave.
 #[derive(Debug, Default)]
 pub struct Evaluator {

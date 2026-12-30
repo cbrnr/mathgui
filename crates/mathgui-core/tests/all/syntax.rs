@@ -725,3 +725,10 @@ proptest! {
         }
     }
 }
+
+#[test]
+fn many_quotients_of_quantities_are_not_nested() {
+    let element = "5 m/(a + 1)";
+    let row = vec![element; 1000].join(", ");
+    assert!(parse_expr(&format!("[{row}]")).is_ok());
+}

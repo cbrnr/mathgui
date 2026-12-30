@@ -500,21 +500,14 @@ impl Shape {
 impl Graph {
     /// Hands `take` every name in it, as [`Expr::names`] does.
     pub fn names(&self, take: &mut impl FnMut(&str)) {
-        let mut pair = |x: &Expr, y: &Expr| {
-            x.names(take);
-            y.names(take);
-        };
         match &self.shape {
             Shape::Value(value) => value.names(take),
-            Shape::Pair(x, y) => pair(x, y),
+            Shape::Pair(x, y) => [x, y].iter().for_each(|part| part.names(take)),
             Shape::Arrows(points) => {
                 for point in points {
                     match point {
                         Point::At(value) => value.names(take),
-                        Point::Pair(x, y) => {
-                            x.names(take);
-                            y.names(take);
-                        }
+                        Point::Pair(x, y) => [x, y].iter().for_each(|part| part.names(take)),
                     }
                 }
             }

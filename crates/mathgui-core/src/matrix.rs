@@ -28,6 +28,12 @@ pub struct Matrix {
 /// is singular.
 const SINGULAR: f64 = 1e-14;
 
+/// How many elements a range, loops, or a product may make, so that a slip such as a tiny step or
+/// a column times a row fails at once.
+pub(crate) const MAX_ELEMENTS: usize = 1_000_000;
+
+pub(crate) const TOO_MANY: &str = "that would be more than a million elements";
+
 impl Matrix {
     /// The matrix of `rows` rows with `elements`, row after row.
     pub fn new(rows: usize, columns: usize, elements: Vec<Scalar>) -> Matrix {
@@ -167,13 +173,37 @@ impl Matrix {
         }
     }
 
+    /// The dimension all its elements have but plain zeros, if they have one.
+    pub fn dim(&self) -> Option<Dim> {
+        let mut dims = self.elements.iter().filter(|e| !e.is_plain_zero());
+        let dim = dims.next().map_or(Dim::NONE, |e| e.dim);
+        dims.all(|e| e.dim == dim).then_some(dim)
+    }
+
     /// The matrix product; `other` has as many rows as `self` has columns.
     pub fn times(&self, other: &Matrix) -> Result<Matrix, String> {
+        if self.rows.saturating_mul(other.columns) > MAX_ELEMENTS {
+            return Err(TOO_MANY.into());
+        }
+        // With one unit in each, the numbers alone are enough.
+        let dim = match (self.dim(), other.dim()) {
+            (Some(a), Some(b)) => a.times(b),
+            _ => None,
+        };
+        // Its columns side by side in memory, which is several times faster.
+        let columns = other.transposed();
         let mut elements = Vec::with_capacity(self.rows * other.columns);
-        for row in 0..self.rows {
-            for column in 0..other.columns {
-                let pairs = (0..self.columns).map(|i| (self.at(row, i), other.at(i, column)));
-                elements.push(sum_of_products(pairs)?);
+        for row in self.elements.chunks(self.columns) {
+            for column in columns.elements.chunks(columns.columns) {
+                let pairs = row.iter().zip(column);
+                let number: Complex64 = pairs.clone().map(|(a, b)| a.number * b.number).sum();
+                elements.push(match dim {
+                    Some(dim) if number.is_finite() && number != Complex64::from(0.0) => {
+                        Scalar { number, dim }
+                    }
+                    // A plain 0, perhaps, or too large.
+                    _ => sum_of_products(pairs.map(|(&a, &b)| (a, b)))?,
+                });
             }
         }
         Ok(Matrix::new(self.rows, other.columns, elements))

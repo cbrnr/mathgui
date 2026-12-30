@@ -1,8 +1,7 @@
 //! The editing tree of a formula, as the graphical editor changes it: a row of nodes, some
 //! of which (fractions, scripts, roots, parentheses) hold rows of their own. An empty row
-//! is a placeholder, shown as a box to fill. The language's parser reads the AST from it
-//! (M1); typing changes it, never the AST directly, so a formula can be incomplete while it
-//! is typed.
+//! is a placeholder, shown as a box to fill. Typing changes this tree, never the AST, which the
+//! parser reads from it, so a formula can be incomplete while it is typed.
 //!
 //! The caret sits between two nodes of a row, at its start or at its end: a path of
 //! [`Step`]s from the formula's row down to the row it is in, and its offset there.
@@ -646,44 +645,5 @@ impl Caret {
             },
             step,
         ))
-    }
-
-    /// Puts `c` at the caret in `root` and moves the caret past it; whether it could.
-    pub fn insert(&mut self, root: &mut Row, c: char) -> bool {
-        let Some(row) = root.row_at_mut(&self.path) else {
-            return false;
-        };
-        if self.offset > row.len() {
-            return false;
-        }
-        row.nodes.insert(self.offset, Node::Char(c));
-        self.offset += 1;
-        true
-    }
-
-    /// Removes the character before the caret in `root`; before a node with rows, moves
-    /// into its last row instead, as the left arrow does. Whether anything changed.
-    pub fn backspace(&mut self, root: &mut Row) -> bool {
-        let Some(row) = root.row_at(&self.path) else {
-            return false;
-        };
-        match self.offset.checked_sub(1).and_then(|i| row.nodes.get(i)) {
-            Some(Node::Char(_)) => {
-                if let Some(row) = root.row_at_mut(&self.path) {
-                    row.nodes.remove(self.offset - 1);
-                    self.offset -= 1;
-                    return true;
-                }
-                false
-            }
-            Some(_) => match self.left(root) {
-                Some(caret) => {
-                    *self = caret;
-                    true
-                }
-                None => false,
-            },
-            None => false,
-        }
     }
 }

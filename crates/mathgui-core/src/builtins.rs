@@ -371,7 +371,11 @@ fn number_function(name: &str) -> Option<(Arity, Apply<Scalar>)> {
                     return Err("log to base 1 is undefined".into());
                 }
                 Ok(Scalar::number(if x.im == 0.0 && base.im == 0.0 {
-                    Complex64::from(x.re / base.re)
+                    let quotient = x.re / base.re;
+                    let whole = quotient.round();
+                    // Exact for a whole power: rounding would make `log(1000, 10)` less than 3.
+                    let exact = a[1].number.re.powf(whole) == a[0].number.re;
+                    Complex64::from(if exact { whole } else { quotient })
                 } else {
                     x / base
                 }))

@@ -2,7 +2,7 @@
 
 use mathgui_core::look::ResultFormat;
 use mathgui_core::parse::parse_expr;
-use mathgui_core::value::{format_number, format_real};
+use mathgui_core::value::format_real;
 use mathgui_core::worksheet::Worksheet;
 use num_complex::Complex64;
 use proptest::prelude::*;
@@ -29,13 +29,31 @@ fn shows_six_significant_digits() {
 
 #[test]
 fn shows_complex_numbers_without_rounding_noise() {
-    assert_eq!(format_number(Complex64::new(3.0, 4.0)), "3 + 4i");
+    assert_eq!(
+        ResultFormat::default().number(Complex64::new(3.0, 4.0)),
+        "3 + 4i"
+    );
     // The imaginary unit as text mode reads it: `i` alone would be a name.
-    assert_eq!(format_number(Complex64::new(2.0, -1.0)), "2 - 1i");
-    assert_eq!(format_number(Complex64::new(0.0, -1.0)), "-1i");
-    assert_eq!(format_number(Complex64::new(-1.0, 1.2e-16)), "-1");
-    assert_eq!(format_number(Complex64::new(1e-17, 2.0)), "2i");
-    assert_eq!(format_number(Complex64::new(1e-20, 0.0)), "1e-20");
+    assert_eq!(
+        ResultFormat::default().number(Complex64::new(2.0, -1.0)),
+        "2 - 1i"
+    );
+    assert_eq!(
+        ResultFormat::default().number(Complex64::new(0.0, -1.0)),
+        "-1i"
+    );
+    assert_eq!(
+        ResultFormat::default().number(Complex64::new(-1.0, 1.2e-16)),
+        "-1"
+    );
+    assert_eq!(
+        ResultFormat::default().number(Complex64::new(1e-17, 2.0)),
+        "2i"
+    );
+    assert_eq!(
+        ResultFormat::default().number(Complex64::new(1e-20, 0.0)),
+        "1e-20"
+    );
 }
 
 fn format(text: &str) -> ResultFormat {
