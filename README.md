@@ -2,6 +2,12 @@
 
 MathGUI is a worksheet calculator for engineering and science. Formulas, text, plots, and pictures can be placed anywhere on a page, and all results are updated automatically whenever something changes. It runs on Linux, macOS, and Windows.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="mathgui-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="mathgui-light.png">
+  <img alt="A worksheet in MathGUI that calculates and plots the path of a thrown ball" src="mathgui-light.png">
+</picture>
+
 For example, these three formulas calculate the braking distance of a car:
 
 ```
@@ -66,7 +72,7 @@ MathGUI can also print the results of a worksheet in the terminal:
 cargo run -p mathgui -- eval examples/demo.mgw
 ```
 
-Use `cargo test --workspace` to run the tests.
+More information on working with the source code is available in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
