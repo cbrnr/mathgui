@@ -9,7 +9,7 @@ use mathgui::action::Action;
 use mathgui::app::App;
 use mathgui::settings::FormulaMode;
 use mathgui_core::arrange::Arrangement;
-use mathgui_core::worksheet::{Region, Worksheet};
+use mathgui_core::worksheet::{Content, Region, Worksheet};
 
 use crate::ui::{
     calculate, click, click_button, click_page, command, drag, insert_picture, math, png, press,
@@ -752,5 +752,28 @@ fn screenshots_of_a_region_dragged() {
         let image = harness.render().expect("a screenshot");
         let path = dir.join(format!("dragged-{name}.png"));
         image.save(path).expect("written");
+    }
+}
+
+#[test]
+fn a_formula_pasted_on_the_page_is_read_as_text_mode_does() {
+    for (pasted, kept) in [
+        ("10 m/3 s = km/h", "10 m/3 s = km/h"),
+        ("sqrt(2*45 m/9.81 m/s^2) =\n", "sqrt(2*45 m/9.81 m/s^2) ="),
+        // What can't be read is as typed key by key.
+        ("2*(3+", "2*(3+)"),
+    ] {
+        for mode in [FormulaMode::Graphical, FormulaMode::Text] {
+            let mut harness = window_in(mode);
+            click_page(&mut harness, pos2(72.0, 96.0));
+            harness.event(Event::Paste(pasted.into()));
+            harness.run_steps(2);
+            let Content::Math(text) = regions(&harness)[0].content.clone() else {
+                panic!("no formula");
+            };
+            if mode == FormulaMode::Graphical || pasted != "2*(3+" {
+                assert_eq!(text, kept, "{mode:?}");
+            }
+        }
     }
 }

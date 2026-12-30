@@ -749,10 +749,10 @@ impl Sheet {
             }
         } else if let Some(point) = self.point {
             match self.mode {
-                FormulaMode::Graphical => self.start_at(ctx, point, insert.keys),
+                FormulaMode::Graphical => self.start_at(ctx, point, insert.keys, false),
                 FormulaMode::Text => {
                     let text = insert.text.trim_start();
-                    self.start_at(ctx, point, text);
+                    self.start_at(ctx, point, text, false);
                     if let Some((id, _)) = self.editing {
                         caret_to(ctx, editor_id(id), text.chars().count() - insert.back);
                     }
@@ -2555,10 +2555,12 @@ impl Sheet {
             return;
         };
         let mut typed = String::new();
+        let mut pasted = false;
         ctx.input_mut(|i| {
             i.events.retain(|event| match event {
                 Event::Text(text) | Event::Paste(text) => {
                     typed.push_str(text);
+                    pasted |= matches!(event, Event::Paste(_));
                     false
                 }
                 _ => true,
@@ -2591,12 +2593,13 @@ impl Sheet {
         if typed.is_empty() || typed.trim().is_empty() {
             return;
         }
-        self.start_at(ctx, point, &typed);
+        self.start_at(ctx, point, &typed, pasted);
     }
 
     /// Starts a region at `point` with `typed`: a text region if it begins with `"`,
-    /// otherwise a formula, in the mode new ones start in.
-    fn start_at(&mut self, ctx: &egui::Context, point: Pos2, typed: &str) {
+    /// otherwise a formula, in the mode new ones start in. A formula `pasted` is read as text
+    /// mode does, not key by key: `10 m/3 s` divides 10 m, where the key `/` takes only the m.
+    fn start_at(&mut self, ctx: &egui::Context, point: Pos2, typed: &str, pasted: bool) {
         let graphical = !typed.starts_with('"') && self.mode == FormulaMode::Graphical;
         let (content, chars) = match typed.strip_prefix('"') {
             Some(rest) => (Content::Text(rest.to_owned()), rest.chars().count()),
@@ -2627,7 +2630,13 @@ impl Sheet {
         self.point = None;
         if graphical {
             let mut editor = Editor::default();
-            editor.type_text(typed);
+            match parse(typed.trim()) {
+                Ok(statement) if pasted => {
+                    editor.insert_row(typeset::statement(&statement, self.look().imaginary));
+                }
+                // One that can't be read becomes what its keys make of it.
+                _ => editor.type_text(typed),
+            }
             self.editor = Some(editor);
             self.store_editor();
         } else {
