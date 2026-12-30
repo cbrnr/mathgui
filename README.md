@@ -34,19 +34,19 @@ Worksheets are saved as plain text files with the extension `.mgw`, which also w
 
 ## Installation
 
-Packages for all platforms are available from the [latest release](https://github.com/cbrnr/mathgui/releases/latest). They also associate worksheet files with MathGUI, so that a double-click opens them.
-
 ### Linux
 
-MathGUI requires glibc 2.35 or later and is available for x86_64 and arm64. Extract `mathgui-<version>-linux-<architecture>.tar.gz` and run `./install.sh` in the extracted folder. This installs MathGUI for the current user and doesn't need root access. To remove it again, run `./install.sh --uninstall`.
+On Arch Linux and its derivatives, MathGUI is available in the AUR. The package [`mathgui-bin`](https://aur.archlinux.org/packages/mathgui-bin) installs the prebuilt version, and [`mathgui`](https://aur.archlinux.org/packages/mathgui) builds it from source.
+
+On all other distributions, download the archive for x86_64 or arm64 from the [latest release](https://github.com/cbrnr/mathgui/releases/latest), extract it, and run `./install.sh` in the extracted folder. This installs MathGUI for the current user and doesn't need root access. To remove it again, run `./install.sh --uninstall`. MathGUI requires glibc 2.35 or later.
 
 ### macOS
 
-MathGUI requires a Mac with Apple silicon and macOS 11 or later. Open `MathGUI-<version>-macos-arm64.dmg` and drag MathGUI to the Applications folder.
+Download the disk image from the [latest release](https://github.com/cbrnr/mathgui/releases/latest), open it, and drag MathGUI to the Applications folder. MathGUI requires a Mac with Apple silicon and macOS 11 or later.
 
 ### Windows
 
-MathGUI requires a 64-bit version of Windows 10 or 11. Run the installer `MathGUI-<version>-windows-x86_64.exe`, which doesn't need administrator rights. Because the installer is not signed yet, Windows may show a SmartScreen warning. In this case, click *More info* and then *Run anyway*.
+Download the installer from the [latest release](https://github.com/cbrnr/mathgui/releases/latest) and run it. It doesn't need administrator rights. Because the installer is not signed yet, Windows may show a SmartScreen warning. In this case, click *More info* and then *Run anyway*. MathGUI requires a 64-bit version of Windows 10 or 11.
 
 ### Updates
 
