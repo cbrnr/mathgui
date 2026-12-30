@@ -31,7 +31,7 @@ const TWO_PAGES: [(f32, f32, &str); 3] = [
     (72.0, PAGE + 80.0, "a + b ="),
 ];
 
-fn perform(harness: &mut Harness<'_, App>, action: Action) {
+pub fn perform(harness: &mut Harness<'_, App>, action: Action) {
     let ctx = harness.ctx.clone();
     harness.state_mut().perform(&ctx, action);
     harness.run_steps(3);

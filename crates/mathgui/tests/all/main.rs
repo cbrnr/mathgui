@@ -7,6 +7,7 @@ mod cli;
 mod dead_keys;
 mod headers;
 mod icon;
+mod live;
 mod opened;
 mod pages;
 mod plots;

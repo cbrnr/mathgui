@@ -7,8 +7,9 @@
 //! shown, with the structural editor ([`Editor`]): a caret in its tree of fractions,
 //! scripts and roots. A formula in text mode and a text region show their text while they
 //! have the keyboard, to edit. ⌘E switches the formula edited between the modes; new ones
-//! start in the mode the settings give. A formula edited shows no result, only what was
-//! typed, so no computed number looks like a typed one; an error shows below it.
+//! start in the mode the settings give. In the frame of a formula edited is only what was
+//! typed, so no computed number looks like a typed one: its result is beside the frame (see
+//! [`live`]), an error below it.
 //!
 //! A click on the page's empty space puts the insertion point there, a blinking caret as tall
 //! as a line of text, where what is typed begins; typing starts a math region at it, and `"`
@@ -32,6 +33,7 @@ mod align;
 mod clipboard;
 pub mod export;
 mod headers;
+mod live;
 mod pages;
 mod plots;
 mod selection;
@@ -267,6 +269,8 @@ pub struct Sheet {
     explained: Vec<u64>,
     /// The names whose definitions are shown.
     names: aids::Names,
+    /// The result beside the formula edited.
+    live: Option<live::Live>,
     /// Whether a menu was open when the worksheet was last shown.
     popup: bool,
     /// How far the worksheet was scrolled when last shown.
@@ -340,6 +344,7 @@ impl Sheet {
             messages: Vec::new(),
             explained: Vec::new(),
             names: aids::Names::default(),
+            live: None,
             popup: false,
             scrolled: Vec2::ZERO,
             to_top: false,
@@ -946,12 +951,16 @@ impl Sheet {
         }
     }
 
-    /// The backgrounds of the formulas highlighted, where they were just drawn.
+    /// The backgrounds of the formulas highlighted, where they were just drawn, with the
+    /// result beside one edited.
     fn highlights(&self, colors: &Colors) -> egui::Shape {
         let regions = self.state.ids.iter().zip(&self.state.worksheet.regions);
         let highlighted = regions.filter(|(_, region)| region.highlight);
         let shapes = highlighted.filter_map(|(&id, _)| {
-            let outer = self.drawn(id)?.rect.expand(EDGE * self.zoom);
+            let rect = self.drawn(id)?.rect;
+            let live = self.live.as_ref().filter(|live| live.id == id);
+            let rect = live.map_or(rect, |live| rect.union(live.rect));
+            let outer = rect.expand(EDGE * self.zoom);
             let rounded = ROUNDED * self.zoom;
             Some(egui::Shape::rect_filled(outer, rounded, colors.highlight))
         });
@@ -1347,6 +1356,7 @@ impl Sheet {
             }
             let last = self.last_drawn();
             self.drawn.clear();
+            self.forget_live();
             let mut left = Vec::new();
             // Below all regions, but known only once they are drawn.
             let highlights = ui.painter().add(egui::Shape::Noop);
@@ -1887,7 +1897,7 @@ impl Sheet {
         let typeset_rect = Rect::from_min_size(typeset_at, typeset.size() * zoom);
         self.drawn
             .push(self.drawn_at(index, rect, rect.union(typeset_rect)));
-        // No result while the text is edited: all inside the edge is what was typed.
+        // All inside the edge is what was typed; the result is beside it.
         let outer = Rect::from_min_size(at, size).expand(EDGE * zoom);
 
         let handle = ui.interact(
@@ -1895,6 +1905,10 @@ impl Sheet {
             Id::unique(("mathgui region", id)),
             Sense::click_and_drag(),
         );
+        let live = (math && self.editing.is_some_and(|(i, _)| i == id))
+            .then(|| self.show_live(ui, index, outer, colors))
+            .flatten();
+        let handle = live.map_or(handle.clone(), |live| handle.union(live));
         // Never wrapped: a region is as wide as its longest line. Its width here is that of
         // the text before this frame's typing, at which egui would wrap the line for a frame.
         // A formula's units in their own color, as typeset.
@@ -2213,8 +2227,7 @@ impl Sheet {
         let Some(editor) = &self.editor else {
             return;
         };
-        // No result while the formula is edited: all inside the edge is what was typed. An
-        // error still shows, below.
+        // All inside the edge is what was typed; the result is beside it, an error below.
         let laid = Typeset::math(
             &self.fonts,
             editor.root(),
@@ -2242,8 +2255,6 @@ impl Sheet {
         body.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &label));
         if body.hovered() || body.dragged() {
             ctx.set_cursor_icon(CursorIcon::Text);
-        } else if handle.hovered() || handle.dragged() {
-            ctx.set_cursor_icon(CursorIcon::Move);
         }
         draw_outline(ui.painter(), outer, zoom, colors.active);
         let typing = editor.is_typing_command();
@@ -2259,6 +2270,11 @@ impl Sheet {
         if let Typeset::Math { formula, .. } = &laid {
             let origin = at + vec2(0.0, laid.baseline() * zoom);
             self.show_names(index, &rows, formula, origin, &body, Some(&caret));
+        }
+        let live = self.show_live(ui, index, outer, colors);
+        let handle = live.map_or(handle.clone(), |live| handle.union(live));
+        if handle.hovered() || handle.dragged() {
+            ctx.set_cursor_icon(CursorIcon::Move);
         }
         if let Shown::Error(message) = &shown
             && !typing

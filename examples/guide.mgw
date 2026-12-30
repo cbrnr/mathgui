@@ -30,8 +30,9 @@ formula. These keys create its parts:
 
 Use the arrow keys to move around in a formula. When
 you type `=`, the caret leaves a root or a fraction by
-itself. Shift+↑ selects more of the formula each time
-you press it, and Shift+↓ selects less.
+itself. The result then appears next to the formula and
+changes as you type. Shift+↑ selects more of the
+formula each time you press it, Shift+↓ selects less.
 
 If you prefer buttons, choose *View → Show Palette*.
 @math 456,288
