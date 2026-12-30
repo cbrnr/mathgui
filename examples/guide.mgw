@@ -101,42 +101,43 @@ Type `{` for a function with several cases, and `;`
 for the next case. As text, the one on the right is
 `{0 if x < 0; x if x < 5; 5 otherwise}`.
 
-The first condition that holds counts. Conditions use
-`=` `!=` `<` `<=` `>` `>=` and `and`, `or`, `not`.
+The first condition that holds counts. Conditions
+compare with `=`, `!=`, `<`, `<=`, `>`, and `>=`, and
+are combined with `and`, `or`, and `not`.
 @math 456,1256
 r(x) := {0 if x < 0; x if x < 5; 5 otherwise}
 @math 456,1312
 r(3) =
 @math 616,1312
 r(8) =
-@text 72,1376
+@text 72,1392
 ## 5  Built-in functions
-@text 72,1408
-- `sin` `cos` `tan` `asin` `acos` `atan` `atan2`
-- `sinh` `cosh` `tanh` `exp` `ln` `log` `sqrt`
-- `abs` `min` `max` `mod` `floor` `ceil` `round`
+@text 72,1424
+- `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`
+- `sinh`, `cosh`, `tanh`, `exp`, `ln`, `log`, `sqrt`
+- `abs`, `min`, `max`, `mod`, `floor`, `ceil`, `round`
 
 Angles are in radians unless they have a unit. The
 constants $π$ and $e$ are built in, too.
 
 These names can't be used for anything else.
-@math 456,1408
+@math 456,1424
 log(1000) =
-@math 616,1408
+@math 616,1424
 log(8, 2) =
-@math 456,1448
+@math 456,1464
 round(π, 3) =
-@math 616,1448
+@math 616,1464
 mod(17, 5) =
-@math 456,1488
+@math 456,1504
 max(3, 7, 5) =
-@math 616,1488
+@math 616,1504
 ln(e^2) =
-@math 456,1528
+@math 456,1544
 atan2(1, 1) = deg
-@text 72,1584
+@text 72,1600
 ## 6  Units
-@text 72,1616
+@text 72,1632
 A unit follows its number: `120 km`, `9.81 m/s^2`.
 To see a result in another unit, type the unit after
 the `=`, as in `v = km/h`.
@@ -149,27 +150,27 @@ is free for a mass. To multiply, type `2*m`.
 
 *Help → Constants, Functions, and Units* lists all
 units and also has physical constants to insert.
-@math 456,1616
+@math 456,1632
 s := 120 km
-@math 616,1616
+@math 616,1632
 t := 1.5 h
-@math 456,1656
+@math 456,1672
 v := s/t =
-@math 456,1704
+@math 456,1720
 v = km/h
-@math 584,1704
+@math 584,1720
 v = mph
-@math 456,1744
+@math 456,1760
 m := 1200 kg
-@math 616,1744
+@math 616,1760
 sin(30°) =
-@math 456,1784
+@math 456,1800
 E := m*v^2/2 = kWh
-@math 456,1824
+@math 456,1840
 F_g := m*9.81 m/s^2 =
-@text 72,1880
+@text 72,1896
 ## 7  Percent, temperatures, and bytes
-@text 72,1912
+@text 72,1928
 `%` is a unit for one hundredth, so it can be typed
 after a number and after an `=`.
 
@@ -179,19 +180,19 @@ adding one. They can be typed as `degC` and `degF`.
 
 1 kB is 1000 B, and 1 KiB is 1024 B. A bit is written
 `bit`, and 1 B is 8 bit.
-@math 456,1912
+@math 456,1928
 250*(1 + 20%) =
-@math 616,1912
+@math 616,1928
 3/8 = %
-@math 456,1952
+@math 456,1968
 25 °C = °F
-@math 456,1984
+@math 456,2000
 20 °C + 5 K = °C
-@math 456,2016
+@math 456,2032
 30 °C - 20 °C =
-@math 456,2056
+@math 456,2072
 1 GiB = MB
-@math 456,2096
+@math 456,2112
 3 GB/(50 Mbit/s) = min
 @text 72,2320
 ## 8  How results are shown
