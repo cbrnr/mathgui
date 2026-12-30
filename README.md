@@ -10,11 +10,9 @@ a := 7.5 m/s^2
 v^2/(2*a) = m
 ```
 
-The `= m` at the end of the last formula asks for the result in meters, which is 12.8601 m. On the page, all formulas are typeset as in a textbook, so the division becomes a fraction and the exponent is raised. Formulas can also be entered graphically, by filling in fractions, exponents, and roots directly.
+The `= m` at the end of the last formula asks for the result in meters. On the page, all formulas are typeset as in a textbook, so the division becomes a fraction and the exponent is raised. Formulas can also be entered graphically, by filling in fractions, exponents, and roots directly.
 
-When MathGUI starts for the first time, it opens an interactive tour that introduces the most important features. The tour is also available from the menu (Help → Interactive Tour).
-
-> MathGUI is still in early development.
+When MathGUI starts for the first time, it opens an interactive tour that introduces the most important features. The tour is also available from the menu (*Help → Interactive Tour*).
 
 ## Features
 
@@ -22,7 +20,7 @@ When MathGUI starts for the first time, it opens an interactive tour that introd
 
 MathGUI works with real and complex numbers, vectors, and matrices. Worksheets can define their own variables and functions, including piecewise functions, and there are built-in functions for everything from trigonometry to basic statistics. MathGUI also calculates sums, products, integrals, derivatives, and roots of equations numerically.
 
-Numbers can have units, and MathGUI checks that they fit together. Adding meters to seconds is an error, for example. Each result can be displayed in any suitable unit. Besides SI units, MathGUI supports many others, such as inches, pounds, kilowatt-hours, and bytes. Help → Constants, Functions, and Units lists everything that is available.
+Numbers can have units, and MathGUI checks that they fit together. Adding meters to seconds is an error, for example. Each result can be displayed in any suitable unit. Besides SI units, MathGUI supports many others, such as inches, pounds, kilowatt-hours, and bytes. *Help → Constants, Functions, and Units* lists everything that is available.
 
 ### Plots
 
@@ -48,7 +46,7 @@ MathGUI requires a Mac with Apple silicon and macOS 11 or later. Open `MathGUI-<
 
 ### Windows
 
-MathGUI requires a 64-bit version of Windows 10 or 11. Run the installer `MathGUI-<version>-windows-x86_64.exe`, which doesn't need administrator rights. Because the installer is not signed yet, Windows may show a SmartScreen warning. In this case, click "More info" and then "Run anyway".
+MathGUI requires a 64-bit version of Windows 10 or 11. Run the installer `MathGUI-<version>-windows-x86_64.exe`, which doesn't need administrator rights. Because the installer is not signed yet, Windows may show a SmartScreen warning. In this case, click *More info* and then *Run anyway*.
 
 ### Updates
 
