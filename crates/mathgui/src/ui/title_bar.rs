@@ -38,7 +38,8 @@ pub fn drag_strip(ui: &mut Ui, height: f32) -> bool {
     strip.double_clicked()
 }
 
-/// Draws the bar at the top of `ui`, before the other panels, in the main area's color.
+/// Draws the bar at the top of `ui`, before the other panels, in the main area's color, a line
+/// under it as under the toolbar elsewhere.
 /// The action of a clicked button.
 pub fn show(
     ui: &mut Ui,
@@ -50,8 +51,7 @@ pub fn show(
     egui::Panel::top("title bar")
         .exact_size(bar.height)
         .resizable(false)
-        // Unified with the window below it, as macOS's toolbars are since macOS 26.
-        .show_separator_line(false)
+        .show_separator_line(true)
         .frame(Frame::NONE.fill(theme::content_fill(ui.visuals())))
         .show(ui, |ui| {
             let rect = ui.max_rect();
