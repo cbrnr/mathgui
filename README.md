@@ -1,51 +1,75 @@
 # MathGUI
 
-A cross-platform worksheet calculator for everyday engineering and science calculations. Math, text, plots, and pictures sit freely on a page; formulas are evaluated top to bottom and shown typeset. Enter a formula as text (`v_0 := sqrt(2*9.81 m/s^2*h)`) or graphically, with fractions, scripts, and roots built as you type, and switch between the two at any time.
+MathGUI is a worksheet calculator for engineering and science. You place formulas, text, plots, and pictures anywhere on a page, and MathGUI calculates the results and updates them whenever you change something. It runs on macOS, Windows, and Linux.
 
-- Real and complex numbers, also by magnitude and angle (`5∠30°`), built-in functions, and factorials (`n!`)
-- Piecewise definitions (`f(x) := {0 if x < 0; x^2 otherwise}`)
-- Vectors and matrices (`[1, 2; 3, 4]*[5; 6]`), with determinants, inverses, operators and functions applied to each element (`v .+ 1`, `sin.(v)`), and vectors joined (`[v; w]`)
-- Means and standard deviations of data, and tables read between their points (`interp(x, X, Y)`)
-- Ranges (`0..10 step 0.1`) and vectors made element by element (`[t^2 for t in 0..10]`), and rows and columns of a matrix (`A[1, ..]`)
-- Sums and products, `sum(k^2 for k in 1..n)` and `product(…)`, typeset with Σ and Π
-- Integrals (`integral(v(t) for t in 0..10 s)`), derivatives (`derivative(s(t), t)`), and roots (`root(cos(x) - x for x in 0..1)`), all numeric and with units
-- Results that follow each change at once, as only what depends on it is calculated again
-- Units with dimension checks, percent and bytes (`kB` and `KiB`) among them, and a unit of your choice for each result (`v_0 = km/h`)
-- Plots of functions, vectors, and points, with units and logarithmic axes, and of arrows for complex numbers and forces (`0 -> Z_R -> Z`)
-- Text regions in a subset of Markdown, with inline math
-- Regions placed freely on a grid, and selected, aligned, distributed, and copied together
-- Space inserted and removed anywhere on the page with Return and Backspace, as in a word processor
-- PNG, JPEG, and SVG pictures, kept in the worksheet file
-- A4 or Letter pages with page breaks, headers, footers, and page numbers, exported as PDF
-- Export of single regions or a page as SVG, to use in other documents
-- Unsaved changes restored after a crash or a power cut
-- A check for a newer version on GitHub at startup, at most once a day, which Settings can turn off
-- Import of MathCAD `.mcdx` files, as far as MathGUI supports what they hold
+For example, these three formulas calculate the braking distance of a car:
 
-The first start opens a tour of what MathGUI can do; Help → Interactive Tour brings it back.
+```
+v := 50 km/h
+a := 7.5 m/s^2
+v^2/(2*a) = m
+```
 
-MathGUI is in early development.
+The `= m` at the end of the last formula asks for the result in meters, which is 12.8601 m. On the page, all formulas are typeset as in a textbook, so the division becomes a fraction and the exponent is raised. If you prefer, you can also build formulas graphically and fill in fractions, exponents, and roots directly.
+
+When you start MathGUI for the first time, it opens an interactive tour that introduces the most important features. You can open it again at any time with Help → Interactive Tour.
+
+> MathGUI is still in early development.
+
+## Features
+
+### Calculations
+
+MathGUI works with real and complex numbers, vectors, and matrices. You can define your own variables and functions, including piecewise functions, and use the built-in ones for everything from trigonometry to basic statistics. It also calculates sums, products, integrals, derivatives, and roots of equations numerically.
+
+Numbers can have units, and MathGUI checks that they fit together. Adding meters to seconds is an error, for example, and you can display each result in the unit you want. Besides SI units, it supports many others, such as inches, pounds, kilowatt-hours, and bytes. Help → Constants, Functions, and Units lists everything that is available.
+
+### Plots
+
+You can plot functions and data points, with units and logarithmic scales on the axes. Plots can also show arrows, which is useful for forces and for complex numbers such as impedances.
+
+### Worksheets
+
+Text is written in Markdown and can contain formulas. Pages are in A4 or Letter format and can have headers, footers, and page numbers. You can export a worksheet as PDF, or save individual formulas and plots as SVG to use them in other documents.
+
+Worksheets are saved as plain text files with the extension `.mgw`, which also works well with version control. If MathGUI or your computer crashes, it offers to restore your unsaved changes the next time you start it. MathGUI can also import MathCAD `.mcdx` files, although it leaves out anything it doesn't support and tells you about it.
 
 ## Installation
 
-Download MathGUI from the [latest release](https://github.com/cbrnr/mathgui/releases/latest):
+You can download MathGUI from the [latest release](https://github.com/cbrnr/mathgui/releases/latest). All packages also associate worksheet files with MathGUI, so you can open them with a double-click.
 
-- **macOS** (Apple silicon, macOS 11 or later): open `MathGUI-<version>-macos-arm64.dmg` and drag MathGUI to Applications. The app is signed and notarized.
-- **Windows** (64-bit Windows 10 or 11): run `MathGUI-<version>-windows-x86_64.exe`. It installs MathGUI for the current user, without administrator rights, unless you choose otherwise. The installer isn't signed yet, so SmartScreen may warn about it: click More info, then Run anyway.
-- **Linux** (x86_64 or arm64, glibc 2.35 or later): extract `mathgui-<version>-linux-<x86_64|arm64>.tar.gz` and run `./install.sh` in it. It installs MathGUI for the current user, without root; `./install.sh --uninstall` removes it again.
+### macOS
 
-Each makes MathGUI the app that worksheets (`.mgw`) belong to.
+MathGUI requires a Mac with Apple silicon and macOS 11 or later. Open `MathGUI-<version>-macos-arm64.dmg` and drag MathGUI to the Applications folder.
 
-## Building
+### Windows
 
-MathGUI needs a recent stable Rust (see `rust-version` in `Cargo.toml`).
+MathGUI requires a 64-bit version of Windows 10 or 11. Run the installer `MathGUI-<version>-windows-x86_64.exe`, which doesn't need administrator rights. Because the installer is not signed yet, Windows may show a SmartScreen warning. In this case, click "More info" and then "Run anyway".
+
+### Linux
+
+MathGUI requires glibc 2.35 or later and is available for x86_64 and arm64. Extract `mathgui-<version>-linux-<architecture>.tar.gz` and run `./install.sh` in the extracted folder. This installs MathGUI for your user account and doesn't need root access. To remove it again, run `./install.sh --uninstall`.
+
+### Updates
+
+MathGUI checks GitHub for a new version when it starts, but at most once a day. You can turn this off in the settings.
+
+## Building from source
+
+You need a recent version of stable [Rust](https://rustup.rs) (at least 1.95). This command builds and starts MathGUI:
 
 ```
-cargo run -p mathgui --release                     # open the app
-cargo run -p mathgui -- eval examples/demo.mgw     # print a worksheet's results
-cargo test --workspace
+cargo run -p mathgui --release
 ```
+
+MathGUI can also print the results of a worksheet in the terminal:
+
+```
+cargo run -p mathgui -- eval examples/demo.mgw
+```
+
+Use `cargo test --workspace` to run the tests.
 
 ## License
 
-MathGUI is licensed under the [BSD 3-Clause License](LICENSE). It includes the STIX Two fonts, licensed under the [SIL Open Font License](crates/mathgui-layout/assets/STIXTwo-OFL.txt).
+MathGUI is available under the [BSD 3-Clause License](LICENSE). It includes the STIX Two fonts, which are available under the [SIL Open Font License](crates/mathgui-layout/assets/STIXTwo-OFL.txt).
