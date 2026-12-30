@@ -1,0 +1,100 @@
+# mathgui 1
+@results 6 digits prefixes
+@footer center {page} / {pages}
+@break 2
+@text 72,80
+# Welcome to MathGUI
+@text 72,120
+This tour shows the basics in a few minutes. It is an ordinary worksheet, so you can change
+everything in it. If something goes wrong, press ⌘Z to undo it.
+
+On Linux and Windows, press Ctrl instead of ⌘. The menus are behind the button at the top left.
+@text 72,240
+## 1  Calculate something
+@text 72,272
+Click the empty space on the right, type
+`2+3/4=`, and press Return.
+
+The `=` at the end asks for the result.
+@text 72,384
+## 2  Define variables
+@text 72,416
+How long does a ball fall from a tower?
+
+First, the height of the tower and the gravity
+get a name with `:=`. Units are written right
+after the number.
+@math 456,416
+h := 45 m
+@math 456,464
+g := 9.81 m/s^2
+@text 72,544
+## 3  Use them in a formula
+@text 72,576
+A formula can use everything defined above it.
+This one calculates the time the ball takes.
+
+To enter it yourself, click below it and type
+`t:=sqrt(2*h/g`. Then press → until you are
+outside the root, and type `=`.
+@math 456,584
+t := sqrt(2*h/g) =
+@text 72,720
+## 4  Change a value
+@text 72,752
+Go back to the height, click it, and change 45
+to 100. The time changes with it, and so does
+everything below that depends on the height.
+@text 72,864
+## 5  Choose a unit
+@text 72,896
+How fast is the ball when it hits the ground?
+
+The unit after the `=` is the one for the result.
+Click the formula and replace `km/h` with `m/s`
+or `mph`.
+@math 456,896
+v := g*t = km/h
+@text 72,1200
+## 6  Define a function and plot it
+@text 72,1232
+This function is the height of the ball after
+the time $x$. Its value after two seconds is
+shown below it.
+
+For a plot, choose *Insert → Plot* and type
+`y(x) for x in 0 s..t`. The one on the right was
+made this way. Double-click it to change it.
+@math 456,1232
+y(x) := h - g*x^2/2
+@math 456,1272
+y(2 s) =
+@plot 456,1304 264x192
+curve y(x) for x in 0 s..t
+x name Time
+y name Height
+@text 72,1544
+## 7  Add text and move things around
+@text 72,1576
+To write text, click an empty space and type `"`
+first. Text can be **bold** or *italic*, and lines
+that start with `#` are titles. Click this text to
+see how it is written.
+
+To move something, drag it by its edge. To delete
+it, click its edge and press Delete.
+@text 456,1576
+Drag me somewhere else.
+@text 72,1752
+## 8  Save your work
+@text 72,1784
+*File → Save* keeps the worksheet in a file, and *File → Export as PDF…* makes a document that
+everyone can read.
+@text 72,1864
+## Where to go from here
+@text 72,1896
+Choose *File → New* to start a worksheet of your own. The palette on the right has buttons for
+fractions, roots, Greek letters, and other symbols.
+
+*Help → Feature Guide* explains everything else MathGUI can do. All built-in functions and units
+are listed in *Help → Constants, Functions, and Units*.

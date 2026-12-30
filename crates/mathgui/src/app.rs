@@ -125,6 +125,8 @@ pub enum Pending {
     Open(PathBuf),
     /// The tour of MathGUI in place of this one.
     Tour,
+    /// The guide to all it can do in place of this one.
+    Guide,
     /// Closing the window, which quits.
     Close,
 }
@@ -435,7 +437,10 @@ impl App {
         self.recent = RecentFiles::load(storage);
         match path {
             Some(path) => self.open(path),
-            None if !self.tour_shown && !self.has_opened() => self.open_tour(),
+            None if !self.tour_shown && !self.has_opened() => {
+                self.open_included(document::tour());
+                self.tour_shown = true;
+            }
             None => {}
         }
     }
@@ -660,15 +665,15 @@ impl App {
         }
     }
 
-    /// Opens the tour as a worksheet without a file, so saving asks where to. Changes to the
-    /// one shown are lost: ask first ([`Pending::Tour`]).
-    fn open_tour(&mut self) {
-        match document::tour() {
+    /// Opens a worksheet that is part of MathGUI, the tour or the guide, as one without a file,
+    /// so saving asks where to. Changes to the one shown are lost: ask first
+    /// ([`Pending::Tour`], [`Pending::Guide`]).
+    fn open_included(&mut self, worksheet: Result<Worksheet>) {
+        match worksheet {
             Ok(worksheet) => {
                 self.saved = worksheet.clone();
                 self.sheet.set_worksheet(worksheet);
                 self.path = None;
-                self.tour_shown = true;
             }
             Err(error) => self.notice = Some(format!("{error:#}")),
         }
@@ -797,7 +802,11 @@ impl App {
                 self.show_empty();
             }
             Pending::Open(path) => self.open(&path),
-            Pending::Tour => self.open_tour(),
+            Pending::Tour => {
+                self.open_included(document::tour());
+                self.tour_shown = true;
+            }
+            Pending::Guide => self.open_included(document::guide()),
             Pending::Close => {
                 self.closing = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -1230,6 +1239,7 @@ impl App {
                 self.bring_to_front(ctx, Overlay::BuiltIns);
             }
             Action::Tour => self.after_saving(ctx, Pending::Tour),
+            Action::Guide => self.after_saving(ctx, Pending::Guide),
             Action::CheckForUpdates => self.check_for_updates(ctx, true),
             Action::About => {
                 self.about_open = true;

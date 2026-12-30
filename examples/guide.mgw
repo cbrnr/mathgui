@@ -7,11 +7,11 @@
 @break 5
 @break 6
 @text 72,80
-# Tour of MathGUI
+# MathGUI Feature Guide
 @text 72,112
 A worksheet is a page you can calculate on. Explanations are on the left, formulas on the right.
 Every formula here is live: change one, and the results that depend on it follow. ⌘Z undoes.
-On Linux and Windows, press Ctrl where this tour says ⌘.
+On Linux and Windows, press Ctrl where this guide says ⌘.
 @text 72,208
 ## 1  First steps
 @text 72,240

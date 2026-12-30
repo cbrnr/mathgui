@@ -18,7 +18,7 @@ v^2/(2*a) = m
 
 The `= m` at the end of the last formula asks for the result in meters. On the page, all formulas are typeset as in a textbook, so the division becomes a fraction and the exponent is raised. Formulas can also be entered graphically, by filling in fractions, exponents, and roots directly.
 
-When MathGUI starts for the first time, it opens an interactive tour that introduces the most important features. The tour is also available from the menu (*Help → Interactive Tour*).
+When MathGUI starts for the first time, it opens an interactive tour that introduces the most important features. The tour is also available from the menu (*Help → Interactive Tour*), and *Help → Feature Guide* describes all features in detail.
 
 ## Features
 
@@ -69,7 +69,7 @@ cargo run -p mathgui --release
 MathGUI can also print the results of a worksheet in the terminal:
 
 ```
-cargo run -p mathgui -- eval examples/demo.mgw
+cargo run -p mathgui -- eval examples/guide.mgw
 ```
 
 More information on working with the source code is available in [CONTRIBUTING.md](CONTRIBUTING.md).

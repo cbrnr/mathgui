@@ -54,7 +54,7 @@ Results are calculated on a separate thread, so the window never has to wait for
 
 ## Screenshots and icons
 
-The screenshots in the README show an example from the interactive tour. The tests can create them again after the interface has changed (this requires a graphics card):
+The screenshots in the README show an example from the feature guide. The tests can create them again after the interface has changed (this requires a graphics card):
 
 ```
 MATHGUI_SCREENSHOTS=/tmp cargo test -p mathgui --test all screenshots_for_the_readme

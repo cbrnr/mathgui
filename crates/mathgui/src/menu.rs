@@ -371,7 +371,12 @@ pub fn menu_bar(platform: Platform) -> Vec<Menu> {
             ],
         });
     }
-    let mut help = vec![a(Action::Tour), a(Action::BuiltIns), a(Action::Shortcuts)];
+    let mut help = vec![
+        a(Action::Tour),
+        a(Action::Guide),
+        a(Action::BuiltIns),
+        a(Action::Shortcuts),
+    ];
     if !mac {
         help.extend([
             Item::Separator,

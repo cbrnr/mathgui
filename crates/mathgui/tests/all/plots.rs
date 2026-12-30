@@ -599,11 +599,11 @@ label $Z$
     }
 }
 
-/// The tour prints what to type for the plots of its section on them: each formula is there as it is in the plot, and
+/// The guide prints what to type for the plots of its section on them: each formula is there as it is in the plot, and
 /// typing it gives the same.
 #[test]
-fn the_plots_of_the_tour_are_typed_as_it_says() {
-    let sheet = crate::ui::tour();
+fn the_plots_of_the_guide_are_typed_as_it_says() {
+    let sheet = crate::ui::guide();
     let texts: Vec<&str> = (sheet.regions.iter())
         .filter_map(|region| match &region.content {
             Content::Text(text) => Some(text.as_str()),

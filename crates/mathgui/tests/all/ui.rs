@@ -655,9 +655,55 @@ fn unsaved_changes_are_asked_about_first() {
 
 /// The worksheet of the tour, as its file in the repository has it.
 pub fn tour() -> Worksheet {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/demo.mgw");
-    let text = std::fs::read_to_string(path).expect("the tour's file");
+    example("tour.mgw")
+}
+
+/// That of the guide.
+pub fn guide() -> Worksheet {
+    example("guide.mgw")
+}
+
+fn example(name: &str) -> Worksheet {
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples");
+    let path = std::path::Path::new(folder).join(name);
+    let text = std::fs::read_to_string(path).expect("the example's file");
     Worksheet::read(&text).expect("a worksheet")
+}
+
+#[test]
+fn what_the_tour_says_to_type_gives_its_formulas() {
+    let mut harness = window_in(FormulaMode::Graphical);
+    click_page(&mut harness, pos2(456.0, 272.0));
+    type_text(&mut harness, "2+3/4=");
+    press(&mut harness, Key::Enter);
+    calculate(&mut harness);
+    assert_eq!(value(&harness, 0), "2.75");
+
+    let mut harness = window_in(FormulaMode::Graphical);
+    let ctx = harness.ctx.clone();
+    harness.state_mut().perform(&ctx, Action::Tour);
+    harness.run_steps(2);
+    let count = regions(&harness).len();
+    click_page(&mut harness, pos2(456.0, 656.0));
+    for c in "t:=sqrt(2*h/g".chars() {
+        type_text(&mut harness, &c.to_string());
+    }
+    press(&mut harness, Key::ArrowRight);
+    press(&mut harness, Key::ArrowRight);
+    type_text(&mut harness, "=");
+    press(&mut harness, Key::Enter);
+    calculate(&mut harness);
+    let index = regions(&harness).iter().position(|r| r.y == 656.0);
+    let index = index.expect("the formula typed");
+    assert_eq!(regions(&harness).len(), count + 1);
+    assert_eq!(value(&harness, index), "3.02891 s");
+}
+
+fn value(harness: &Harness<'_, App>, index: usize) -> String {
+    match harness.state().sheet().shown(index) {
+        Shown::Value(value) => value,
+        other => panic!("{other:?}"),
+    }
 }
 
 #[test]
@@ -2341,7 +2387,7 @@ fn a_picture_that_cannot_be_read_is_kept_unchanged() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// The README's pictures: the tour's example of a ball thrown, in the window as it is at first.
+/// The README's pictures: the guide's example of a ball thrown, in the window as it is at first.
 #[test]
 fn screenshots_for_the_readme() {
     let Some(dir) = std::env::var_os("MATHGUI_SCREENSHOTS") else {
@@ -2363,7 +2409,7 @@ fn screenshots_for_the_readme() {
         harness.run_steps(2);
         harness.ctx.set_theme(theme);
         let ctx = harness.ctx.clone();
-        harness.state_mut().perform(&ctx, Action::Tour);
+        harness.state_mut().perform(&ctx, Action::Guide);
         calculate(&mut harness);
         // The page scrolled to the window's top.
         let page = harness.state().sheet().worksheet().regions.iter();

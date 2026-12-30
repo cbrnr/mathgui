@@ -14,7 +14,7 @@
 - Add exporting worksheets as PDF, and single regions or a page as SVG.
 - Add importing MathCAD `.mcdx` files, as far as MathGUI supports what they hold.
 - Add restoring unsaved changes after a crash or a power cut.
-- Add an interactive tour, and a searchable list of all constants, functions, and units.
+- Add an interactive tour, a guide to all features, and a searchable list of all constants, functions, and units.
 - Add `mathgui eval` to print a worksheet's results in the terminal.
 - Add light and dark themes, native menus, and keyboard shortcuts.
 - Add checking for a newer version on GitHub at startup (at most once a day, can be turned off in Settings) and with Check for Updates….

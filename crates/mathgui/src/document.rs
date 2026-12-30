@@ -95,12 +95,18 @@ impl FileDialogs for SystemDialogs {
 /// contents (`Format::sniff`), not by its name.
 pub const PICTURE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "svg"];
 
-/// The tour of what MathGUI can do, part of the program.
-const TOUR: &str = include_str!("../../../examples/demo.mgw");
+/// The tour and the guide, part of the program.
+const TOUR: &str = include_str!("../../../examples/tour.mgw");
+const GUIDE: &str = include_str!("../../../examples/guide.mgw");
 
-/// The worksheet with the tour of MathGUI.
+/// The worksheet with the tour, which shows the basics to begin with.
 pub fn tour() -> Result<Worksheet> {
     Worksheet::read(TOUR).context("cannot open the tour")
+}
+
+/// The worksheet with the guide to all MathGUI can do.
+pub fn guide() -> Result<Worksheet> {
+    Worksheet::read(GUIDE).context("cannot open the guide")
 }
 
 /// Reads the `.mcdx` file at `path`, its regions not yet placed.

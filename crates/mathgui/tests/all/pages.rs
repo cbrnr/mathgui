@@ -17,8 +17,8 @@ use mathgui_layout::{Fonts, layout_text};
 
 use crate::arrange::{edge, places, selected, window_with};
 use crate::ui::{
-    Dialogs, SVG, calculate, click, click_page, command, drag, jpeg, math, png, press,
-    press_command, regions, scratch, shapes, tour, type_text, window, window_in,
+    Dialogs, SVG, calculate, click, click_page, command, drag, guide, jpeg, math, png, press,
+    press_command, regions, scratch, shapes, type_text, window, window_in,
 };
 
 /// How far below a page the next one's lines begin.
@@ -215,9 +215,9 @@ fn a_page_is_added_once_the_last_one_is_full() {
 }
 
 #[test]
-fn the_tour_shows_no_page_after_its_last() {
+fn the_guide_shows_no_page_after_its_last() {
     let mut harness = window();
-    perform(&mut harness, Action::Tour);
+    perform(&mut harness, Action::Guide);
     perform(&mut harness, Action::Zoom(50));
     calculate(&mut harness);
     let sheet = harness.state().sheet();
@@ -445,8 +445,8 @@ fn export_telling(name: &str, worksheet: &Worksheet) -> (Vec<u8>, Option<String>
 }
 
 #[test]
-fn the_tour_exports_as_a_page_of_pdf_for_each_of_its_own() {
-    let mut sheet = tour();
+fn the_guide_exports_as_a_page_of_pdf_for_each_of_its_own() {
+    let mut sheet = guide();
     let data = export("pdf", &sheet);
     assert!(data.starts_with(b"%PDF-"));
     assert_eq!(count(&data, "/MediaBox[0 0 595.276 841.89]"), 6);
@@ -526,7 +526,7 @@ fn characters_the_texts_font_lacks_are_exported_in_others() {
 
 #[test]
 fn headers_and_footers_are_exported_on_every_page() {
-    let mut sheet = tour();
+    let mut sheet = guide();
     sheet.headers.clear();
     let without = export("no-headers", &sheet);
     let slot = |edge, side| Slot { edge, side };
@@ -556,10 +556,12 @@ fn screenshots() {
         return;
     };
     let dir = std::path::PathBuf::from(dir);
-    std::fs::write(dir.join("tour.pdf"), export("screenshot", &tour())).expect("written");
+    std::fs::write(dir.join("guide.pdf"), export("screenshot", &guide())).expect("written");
+    let tour = crate::ui::tour();
+    std::fs::write(dir.join("tour.pdf"), export("tour", &tour)).expect("written");
     for (name, theme) in [("light", Theme::Light), ("dark", Theme::Dark)] {
         let mut harness = window();
-        perform(&mut harness, Action::Tour);
+        perform(&mut harness, Action::Guide);
         perform(&mut harness, Action::Zoom(50));
         click_page(&mut harness, pos2(72.0, 1072.0));
         harness.ctx.set_theme(theme);
@@ -916,9 +918,9 @@ fn without_a_selection_the_page_in_sight_is_exported_as_svg() {
 }
 
 #[test]
-fn an_svg_file_has_the_tours_pages_with_links_and_escaped_text() {
+fn an_svg_file_has_the_guides_pages_with_links_and_escaped_text() {
     let mut harness = window();
-    let mut sheet = tour();
+    let mut sheet = guide();
     sheet.set_header(
         Slot {
             edge: Edge::Header,
@@ -927,12 +929,12 @@ fn an_svg_file_has_the_tours_pages_with_links_and_escaped_text() {
         "a & <b>",
     );
     harness.state_mut().set_dialogs(Box::<Dialogs>::default());
-    let dir = scratch("svg-tour-file");
+    let dir = scratch("svg-guide-file");
     let path = dir.join("a & b.mgw");
     std::fs::write(&path, sheet.write()).expect("written");
     harness.state_mut().open(&path);
     calculate(&mut harness);
-    let (name, svg) = export_svg(&mut harness, "svg-tour");
+    let (name, svg) = export_svg(&mut harness, "svg-guide");
     assert_eq!(name, "a & b-page-1.svg");
     assert!(svg.contains("<title>a &amp; b"));
     assert!(read_svg(&svg).root().has_children());
