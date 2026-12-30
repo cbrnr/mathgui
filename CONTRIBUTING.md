@@ -52,15 +52,7 @@ Results are calculated on a separate thread, so the window never has to wait for
 
 `AGENTS.md` describes the design and the conventions in more detail. It is written for AI coding agents, but it is also a useful reference for everyone else.
 
-## Screenshots and icons
-
-The screenshots in the README show an example from the feature guide. The tests can create them again after the interface has changed (this requires a graphics card):
-
-```
-MATHGUI_SCREENSHOTS=/tmp cargo test -p mathgui --test all screenshots_for_the_readme
-cp /tmp/readme-light.png mathgui-light.png
-cp /tmp/readme-dark.png mathgui-dark.png
-```
+## Icons
 
 All icons are created from `crates/mathgui/assets/mathgui.svg` with `python3 scripts/icons.py`, which requires `rsvg-convert`.
 

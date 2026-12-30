@@ -5,7 +5,7 @@ MathGUI is a worksheet calculator for engineering and science. Formulas, text, p
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="mathgui-dark.png">
   <source media="(prefers-color-scheme: light)" srcset="mathgui-light.png">
-  <img alt="A worksheet in MathGUI that calculates and plots the path of a thrown ball" src="mathgui-light.png">
+  <img alt="A worksheet in MathGUI with text, formulas, and two plots: measured data points with a fitted line, and the gain of a low-pass filter" src="mathgui-light.png">
 </picture>
 
 For example, these three formulas calculate the braking distance of a car:

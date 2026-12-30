@@ -2397,58 +2397,6 @@ fn a_picture_that_cannot_be_read_is_kept_unchanged() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// The README's pictures: the guide's example of a ball thrown, in the window as it is at first.
-#[test]
-fn screenshots_for_the_readme() {
-    let Some(dir) = std::env::var_os("MATHGUI_SCREENSHOTS") else {
-        return;
-    };
-    let dir = std::path::PathBuf::from(dir);
-    for (name, theme) in [("light", egui::Theme::Light), ("dark", egui::Theme::Dark)] {
-        let mut harness = Harness::builder()
-            .with_size(vec2(1100.0, 720.0))
-            .with_pixels_per_point(2.0)
-            .with_step_dt(0.25)
-            .build_eframe(|cc| {
-                let options = Options {
-                    settings: Settings::default(),
-                    ..options(FormulaMode::Graphical)
-                };
-                App::new(&cc.egui_ctx, options)
-            });
-        harness.run_steps(2);
-        harness.ctx.set_theme(theme);
-        let ctx = harness.ctx.clone();
-        harness.state_mut().perform(&ctx, Action::Guide);
-        calculate(&mut harness);
-        // The page scrolled to the window's top.
-        let page = harness.state().sheet().worksheet().regions.iter();
-        let title = page.rev().find_map(|region| match &region.content {
-            Content::Text(text) if text.ends_with("throwing a ball") => {
-                Some(pos2(region.x, region.y))
-            }
-            _ => None,
-        });
-        let title = title.expect("the example");
-        let above = harness.state().sheet().on_screen(title).y - 130.0;
-        harness.hover_at(pos2(400.0, 400.0));
-        harness.event(Event::MouseWheel {
-            unit: egui::MouseWheelUnit::Point,
-            delta: vec2(0.0, -above),
-            phase: egui::TouchPhase::Move,
-            source: egui::MouseWheelSource::Unknown,
-            modifiers: Modifiers::NONE,
-        });
-        harness.run_steps(20);
-        harness.event(Event::PointerGone);
-        harness.run_steps(8);
-        let image = harness.render().expect("a screenshot");
-        image
-            .save(dir.join(format!("readme-{name}.png")))
-            .expect("the screenshot is written");
-    }
-}
-
 #[test]
 fn screenshots() {
     let Some(dir) = std::env::var_os("MATHGUI_SCREENSHOTS") else {

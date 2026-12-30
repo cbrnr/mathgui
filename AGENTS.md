@@ -100,5 +100,5 @@ MATHGUI_BLESS=1 cargo test -p mathgui-core --test all golden          # rewrite 
 cargo run -p mathgui -- eval FILE.mgw
 python3 scripts/icons.py                                               # all icon files from mathgui.svg (needs rsvg-convert)
 gh workflow run binaries.yml                                           # the packages as artifacts
-MATHGUI_SCREENSHOTS=DIR cargo test -p mathgui --test all screenshots   # light and dark screenshots of the window into DIR; `readme-*.png` are the README's, `mathgui-*.png` in the repository's root
+MATHGUI_SCREENSHOTS=DIR cargo test -p mathgui --test all screenshots   # light and dark screenshots of the window into DIR
 ```
