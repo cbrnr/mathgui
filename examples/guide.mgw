@@ -10,8 +10,8 @@
 # MathGUI Feature Guide
 @text 72,112
 A worksheet is a page you can calculate on. Explanations are on the left, formulas on the right.
-Every formula here is live: change one, and the results that depend on it follow. ⌘Z undoes.
-On Linux and Windows, press Ctrl where this guide says ⌘.
+Every formula here is live: change one, and the results that depend on it follow.
+Shortcuts are given for Linux and Windows first, and then for macOS: Ctrl+Z or ⌘Z undoes a change.
 @text 72,208
 ## 1  First steps
 @text 72,240
@@ -56,8 +56,8 @@ f(5) =
 @text 72,632
 ## 3  Two ways to edit a formula
 @text 72,664
-Click a formula, then press ⌘E to switch between
-**graphical** and **text** editing. Both take the same keys:
+Click a formula, then press Ctrl+E or ⌘E to switch
+between **graphical** and **text** editing. Keys for both:
 - `/` a fraction, `^` a power, `_` a subscript
 - `sqrt(` a root, `(` parentheses
 - `\alpha` α, `\Omega` Ω, and so on
@@ -212,7 +212,7 @@ Try it on the right: select all three, then choose
 Align Left and Distribute Vertically.
 
 A region you drag lines up with margins and other
-regions near it; hold Alt to place it freely.
+regions near it; hold Alt or Option to place it freely.
 
 Return at the caret adds space, Backspace removes it.
 @text 456,2352
@@ -449,4 +449,4 @@ curve I(f) for f in 100 Hz..100 kHz
 x log
 y unit mA
 @text 72,6232
-**Your turn:** press ⌘N for an empty worksheet. ⌘/ lists all keys, clicks, and gestures.
+**Your turn:** press Ctrl+N or ⌘N for an empty worksheet. Ctrl+/ or ⌘/ lists all shortcuts.

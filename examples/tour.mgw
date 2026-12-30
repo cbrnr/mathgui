@@ -6,9 +6,10 @@
 # Welcome to MathGUI
 @text 72,120
 This tour shows the basics in a few minutes. It is an ordinary worksheet, so you can change
-everything in it. If something goes wrong, press ⌘Z to undo it.
+everything in it. To undo a change, press Ctrl+Z on Linux and Windows or ⌘Z on macOS.
 
-On Linux and Windows, press Ctrl instead of ⌘. The menus are behind the button at the top left.
+The menus are at the top of the screen on macOS, and behind the button at the top left of the
+window on Linux and Windows.
 @text 72,240
 ## 1  Calculate something
 @text 72,272
