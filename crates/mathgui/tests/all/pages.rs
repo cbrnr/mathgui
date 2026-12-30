@@ -90,7 +90,7 @@ fn a_page_break_begins_a_new_page_at_the_insertion_point() {
     assert_eq!(point(&harness), Some(pos2(72.0, PAGE + 72.0)));
     press_command(&mut harness, command(), Key::Z);
     assert_eq!(lines(&harness), [72.0, 200.0, PAGE + 80.0]);
-    assert_eq!(breaks(&harness), []);
+    assert!(breaks(&harness).is_empty());
     assert_eq!(point(&harness), Some(pos2(72.0, 176.0)));
 }
 
@@ -141,7 +141,7 @@ fn backspace_at_the_top_of_the_page_removes_the_page_break() {
     press(&mut harness, Key::Backspace);
     assert_eq!(breaks(&harness), [1]);
     press(&mut harness, Key::Backspace);
-    assert_eq!(breaks(&harness), []);
+    assert!(breaks(&harness).is_empty());
     // Together on the first page again, the last page as it was.
     let [first, second, last] = lines(&harness)[..] else {
         panic!("three regions");
@@ -166,7 +166,7 @@ fn what_fits_on_the_page_before_goes_there_as_the_page_break_goes() {
     let at = edge(&harness, 1);
     click(&mut harness, at);
     perform(&mut harness, Action::RemovePageBreak);
-    assert_eq!(breaks(&harness), []);
+    assert!(breaks(&harness).is_empty());
     let after = lines(&harness);
     assert!((1024.0..1064.0).contains(&after[1]), "{after:?}");
     // The rest from the page's top on, the next page as it was.

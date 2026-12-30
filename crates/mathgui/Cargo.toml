@@ -30,6 +30,9 @@ mathgui-core.workspace = true
 mathgui-layout.workspace = true
 resvg.workspace = true
 rfd.workspace = true
+semver.workspace = true
+serde_json.workspace = true
+ureq.workspace = true
 usvg.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]

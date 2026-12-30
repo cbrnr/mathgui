@@ -370,7 +370,7 @@ fn undo_takes_back_a_region_typed_and_redo_brings_it_back() {
     press_command(&mut harness, command(), Key::Z);
     assert_eq!(regions(&harness), typed[..1]);
     press_command(&mut harness, command(), Key::Z);
-    assert_eq!(regions(&harness), []);
+    assert!(regions(&harness).is_empty());
     press_command(&mut harness, shift_command(), Key::Z);
     press_command(&mut harness, command(), Key::Y);
     assert_eq!(regions(&harness), typed);
@@ -607,7 +607,7 @@ fn save_new_and_open_bring_a_worksheet_back() {
     assert_eq!(Worksheet::read(&text).expect("a worksheet").regions, saved);
 
     press_command(&mut harness, command(), Key::N);
-    assert_eq!(regions(&harness), []);
+    assert!(regions(&harness).is_empty());
     assert_eq!(harness.state().path(), None);
     press_command(&mut harness, command(), Key::O);
     assert_eq!(regions(&harness), saved);
@@ -641,7 +641,7 @@ fn unsaved_changes_are_asked_about_first() {
     press_command(&mut harness, command(), Key::N);
     harness.get_by_label("Don't Save").click();
     harness.run_steps(2);
-    assert_eq!(regions(&harness), []);
+    assert!(regions(&harness).is_empty());
     // Save saves them first.
     type_formulas(&mut harness, &["y := 2"]);
     press_command(&mut harness, command(), Key::Q);
@@ -699,7 +699,7 @@ fn only_the_first_start_shows_the_tour() {
     // A start with a file shows the file, and leaves the tour for the next one.
     let mut harness = window();
     harness.state_mut().open_first(Some(&file), Some(&storage));
-    assert_eq!(regions(&harness), []);
+    assert!(regions(&harness).is_empty());
     assert_eq!(harness.state().path(), Some(file.as_path()));
     eframe::App::save(harness.state_mut(), &mut storage);
 
@@ -711,7 +711,7 @@ fn only_the_first_start_shows_the_tour() {
 
     let mut harness = window();
     harness.state_mut().open_first(None, Some(&storage));
-    assert_eq!(regions(&harness), []);
+    assert!(regions(&harness).is_empty());
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -1049,7 +1049,7 @@ fn space_is_typed_and_goes_where_none_belongs_as_the_editing_ends() {
         assert_eq!(regions(&harness), [math(72.0, 72.0, "v := 5 m + 2 m")]);
         // One undo step takes all of it back.
         press_command(&mut harness, command(), Key::Z);
-        assert_eq!(regions(&harness), []);
+        assert!(regions(&harness).is_empty());
     }
 }
 
@@ -1498,7 +1498,7 @@ fn an_empty_worksheet_says_how_to_begin() {
     // It is back once nothing is left.
     press(&mut harness, Key::Backspace);
     press(&mut harness, Key::Escape);
-    assert_eq!(regions(&harness), []);
+    assert!(regions(&harness).is_empty());
     assert!(hint(&harness));
 }
 
@@ -2106,7 +2106,7 @@ fn a_picture_takes_its_size_from_its_resolution_and_fits_the_page() {
 fn a_file_that_is_no_picture_is_not_inserted() {
     let (mut harness, dir) = window_with_picture("no-picture", "notes.txt", b"x := 1");
     insert_picture(&mut harness);
-    assert_eq!(regions(&harness), []);
+    assert!(regions(&harness).is_empty());
     let notice = harness.state().notice().expect("a notice");
     assert!(
         notice.contains("notes.txt") && notice.contains("no PNG, JPEG, or SVG"),
@@ -2121,7 +2121,7 @@ fn a_picture_is_selected_moved_and_removed() {
     click_page(&mut harness, pos2(72.0, 88.0));
     insert_picture(&mut harness);
     press(&mut harness, Key::Escape);
-    assert_eq!(harness.state().sheet().selected(), []);
+    assert!(harness.state().sheet().selected().is_empty());
     // A click selects it, the arrow keys move it.
     let rect = harness.state().sheet().region_rect(0).expect("drawn");
     click(&mut harness, rect.center());
@@ -2149,8 +2149,8 @@ fn a_picture_is_selected_moved_and_removed() {
     );
     // Delete removes it; undo brings it back.
     press(&mut harness, Key::Delete);
-    assert_eq!(regions(&harness), []);
-    assert_eq!(harness.state().sheet().selected(), []);
+    assert!(regions(&harness).is_empty());
+    assert!(harness.state().sheet().selected().is_empty());
     press_command(&mut harness, command(), Key::Z);
     assert_eq!(picture(&harness, 0).width, 80.0);
     let _ = std::fs::remove_dir_all(dir);
@@ -2425,7 +2425,7 @@ fn the_toolbar_undoes_and_redoes() {
     type_formulas(&mut harness, &["x := 1"]);
     assert!(!disabled(&harness, "Undo") && disabled(&harness, "Redo"));
     click_button(&mut harness, "Undo");
-    assert_eq!(regions(&harness), []);
+    assert!(regions(&harness).is_empty());
     click_button(&mut harness, "Redo");
     assert_eq!(regions(&harness), [math(72.0, 72.0, "x := 1")]);
     assert!(disabled(&harness, "Redo"));
@@ -2596,6 +2596,7 @@ fn settings_are_kept_between_runs() {
         palette: false,
         folded: [Group::Greek, Group::Units].into(),
         grid: true,
+        check_updates: false,
         format: WorksheetFormat {
             page_size: PageSize::Letter,
             margins: Margins::Wide,

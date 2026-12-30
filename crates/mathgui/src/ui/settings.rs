@@ -53,6 +53,16 @@ pub fn settings_window(ctx: &egui::Context, open: &mut bool, settings: &mut Sett
                         ui,
                         &format!("Press {switch} to switch while you edit a formula."),
                     );
+                    next_setting(ui);
+                    ui.label("Updates");
+                    focus::control(ui, Ring::Checkbox, |ui| {
+                        ui.checkbox(&mut settings.check_updates, "Check at Startup")
+                    });
+                    ui.end_row();
+                    hint(
+                        ui,
+                        "MathGUI looks for a newer version on GitHub once a day.",
+                    );
                 });
             ui.add_space(14.0);
             heading(ui, "New Worksheets");

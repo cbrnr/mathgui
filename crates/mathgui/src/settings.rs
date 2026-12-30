@@ -22,6 +22,7 @@ const PAGE_SIZE_KEY: &str = "mathgui.page_size";
 const MARGINS_KEY: &str = "mathgui.margins";
 const RESULTS_KEY: &str = "mathgui.results";
 const MUTED_UNITS_KEY: &str = "mathgui.muted_units";
+const CHECK_UPDATES_KEY: &str = "mathgui.check_updates";
 
 /// How a formula is edited: graphically, as a tree of fractions, scripts and roots with a
 /// caret in it, or as text mode's linear syntax.
@@ -125,6 +126,8 @@ pub struct Settings {
     pub folded: BTreeSet<Group>,
     /// Whether the page shows the grid regions snap to.
     pub grid: bool,
+    /// Whether MathGUI looks for a newer version as it starts, at most once a day.
+    pub check_updates: bool,
     /// The pages and the look of new worksheets. Each worksheet keeps its own in its file,
     /// which the Worksheet Format window sets.
     pub format: WorksheetFormat,
@@ -139,6 +142,7 @@ impl Default for Settings {
             palette: true,
             folded: BTreeSet::new(),
             grid: false,
+            check_updates: true,
             format: WorksheetFormat {
                 look: Look {
                     results: ResultFormat {
@@ -177,6 +181,9 @@ impl Settings {
             grid: get(GRID_KEY)
                 .and_then(|v| v.trim().parse().ok())
                 .unwrap_or(defaults.grid),
+            check_updates: get(CHECK_UPDATES_KEY)
+                .and_then(|v| v.trim().parse().ok())
+                .unwrap_or(defaults.check_updates),
             format: WorksheetFormat {
                 page_size: get(PAGE_SIZE_KEY)
                     .and_then(|v| PageSize::from_name(v.trim()))
@@ -215,6 +222,7 @@ impl Settings {
         let folded: Vec<String> = self.folded.iter().map(|group| group.name()).collect();
         storage.set_string(FOLDED_KEY, folded.join(" "));
         storage.set_string(GRID_KEY, self.grid.to_string());
+        storage.set_string(CHECK_UPDATES_KEY, self.check_updates.to_string());
         let WorksheetFormat {
             page_size,
             margins,

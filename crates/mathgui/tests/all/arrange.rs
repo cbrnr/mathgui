@@ -88,7 +88,7 @@ fn a_click_on_the_edge_selects_a_region_and_one_inside_edits_it() {
     assert_eq!(harness.state().sheet().editing(), None);
     let at = center(&harness, 1);
     click(&mut harness, at);
-    assert_eq!(selected(&harness), []);
+    assert!(selected(&harness).is_empty());
     assert_eq!(harness.state().sheet().editing(), Some(1));
     // From editing too, in either mode.
     for _ in 0..2 {
@@ -103,7 +103,7 @@ fn a_click_on_the_edge_selects_a_region_and_one_inside_edits_it() {
     }
     // A click on the page selects nothing.
     click_page(&mut harness, pos2(400.0, 400.0));
-    assert_eq!(selected(&harness), []);
+    assert!(selected(&harness).is_empty());
 }
 
 #[test]
@@ -135,7 +135,7 @@ fn a_drag_on_the_page_selects_the_regions_it_touches() {
     });
     assert_eq!(selected(&harness), [0, 2]);
     drag_page(&mut harness, pos2(500.0, 300.0), pos2(520.0, 340.0));
-    assert_eq!(selected(&harness), []);
+    assert!(selected(&harness).is_empty());
     assert_eq!(places(&harness), THREE.map(|(x, y, _)| (x, y)));
 }
 
@@ -181,10 +181,10 @@ fn the_keyboard_selects_moves_edits_and_removes() {
     assert_eq!(places(&harness)[2], (312.0, 192.0));
     press(&mut harness, Key::Enter);
     assert_eq!(harness.state().sheet().editing(), Some(2));
-    assert_eq!(selected(&harness), []);
+    assert!(selected(&harness).is_empty());
     press(&mut harness, Key::Escape);
     press(&mut harness, Key::Escape);
-    assert_eq!(selected(&harness), []);
+    assert!(selected(&harness).is_empty());
     press_command(&mut harness, command(), Key::A);
     assert_eq!(selected(&harness), [0, 1, 2]);
     press(&mut harness, Key::ArrowRight);
@@ -196,7 +196,7 @@ fn the_keyboard_selects_moves_edits_and_removes() {
     type_text(&mut harness, "x");
     assert_eq!(regions(&harness).len(), 3);
     press(&mut harness, Key::Delete);
-    assert_eq!(regions(&harness), []);
+    assert!(regions(&harness).is_empty());
     press_command(&mut harness, command(), Key::Z);
     assert_eq!(regions(&harness).len(), 3);
 }
@@ -211,7 +211,7 @@ fn shift_and_the_arrow_keys_select_from_the_insertion_point() {
         }
     };
     extend(&mut harness, Key::ArrowRight, 4);
-    assert_eq!(selected(&harness), []);
+    assert!(selected(&harness).is_empty());
     // Nothing touched: the insertion point is there again for typing and the arrows.
     press(&mut harness, Key::ArrowUp);
     assert_eq!(harness.state().sheet().point(), Some(pos2(56.0, 32.0)));
@@ -235,7 +235,7 @@ fn select_all_in_a_formula_edited_selects_its_text() {
         type_text(&mut harness, "x := 12");
         harness.state_mut().perform(&ctx, Action::SelectAll);
         harness.run_steps(2);
-        assert_eq!(selected(&harness), []);
+        assert!(selected(&harness).is_empty());
         type_text(&mut harness, "7");
         assert_eq!(regions(&harness), [math(72.0, 72.0, "7")], "{mode:?}");
     }
@@ -396,7 +396,7 @@ fn regions_copied_are_pasted_at_the_insertion_point() {
     assert_eq!(selected(&other), [0, 1]);
     assert_eq!(other.state().sheet().point(), None);
     press_command(&mut other, command(), Key::Z);
-    assert_eq!(regions(&other), []);
+    assert!(regions(&other).is_empty());
     // Without an insertion point where they were, or beside what is there.
     press(&mut other, Key::Escape);
     for _ in 0..2 {

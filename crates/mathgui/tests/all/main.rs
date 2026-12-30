@@ -13,3 +13,4 @@ mod plots;
 mod recovery;
 mod space;
 mod ui;
+mod updates;

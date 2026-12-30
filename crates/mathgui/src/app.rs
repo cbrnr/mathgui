@@ -22,7 +22,9 @@ use crate::recovery::{self, Found, Recovery};
 use crate::settings::{Settings, Theme};
 use crate::ui::Overlay;
 use crate::ui::built_ins::{BuiltIns, Chosen, built_ins_window};
-use crate::ui::dialogs::{Answer, Restore, notice, restore_question, unsaved_question};
+use crate::ui::dialogs::{
+    Answer, Offer, Restore, notice, restore_question, unsaved_question, update_offer,
+};
 use crate::ui::focus::Windows;
 use crate::ui::fonts::apply_fonts;
 use crate::ui::format::format_window;
@@ -34,6 +36,7 @@ use crate::ui::sheet::{Sheet, ZOOMS};
 use crate::ui::theme;
 use crate::ui::title_bar::{self, TitleBar};
 use crate::ui::toolbar::{self, MenuButton};
+use crate::update::{self, Check, Release, Source, UpdateState};
 use crate::window_chrome::Chrome;
 
 const APP_NAME: &str = "MathGUI";
@@ -141,6 +144,17 @@ impl Export {
     }
 }
 
+/// The checks for a newer version.
+struct Updates {
+    source: Source,
+    state: UpdateState,
+    /// The check under way, and whether it was asked for from the menu, which reports every
+    /// answer.
+    check: Option<(Check, bool)>,
+    /// The newer release to offer, and whether it was asked for.
+    offer: Option<(Release, bool)>,
+}
+
 pub struct App {
     sheet: Sheet,
     /// The worksheet's file, once it was opened or saved.
@@ -166,6 +180,8 @@ pub struct App {
     opened: Option<Arc<Inbox>>,
     /// A message shown until it is dismissed.
     notice: Option<String>,
+    /// The checks for a newer version, once told where to ask.
+    updates: Option<Updates>,
     /// Whether the tour was shown, in this run or an earlier one.
     tour_shown: bool,
     /// Whether the window may close, unsaved changes or not.
@@ -228,6 +244,7 @@ impl App {
             question: None,
             opened: None,
             notice: None,
+            updates: None,
             tour_shown: false,
             closing: false,
             title: String::new(),
@@ -457,6 +474,112 @@ impl App {
     pub fn recover_from(&mut self, directory: &Path) {
         self.recovery = Some(Recovery::new(directory));
         self.left_behind = recovery::left_behind(directory);
+    }
+
+    /// Asks `source` for newer versions from now on: at once, if the setting is on and the last
+    /// check `storage` tells of was a day ago, and from the menu.
+    pub fn update_from(
+        &mut self,
+        ctx: &egui::Context,
+        source: Source,
+        storage: Option<&dyn eframe::Storage>,
+    ) {
+        let state = UpdateState::load(storage);
+        let due = self.options.settings.check_updates && state.due(jiff::Timestamp::now());
+        self.updates = Some(Updates {
+            source,
+            state,
+            check: None,
+            offer: None,
+        });
+        if due {
+            self.check_for_updates(ctx, false);
+        }
+    }
+
+    /// Starts a check for a newer version, one at a time. One `asked` for from the menu
+    /// reports every answer, one at startup only offers a newer version that wasn't skipped.
+    fn check_for_updates(&mut self, ctx: &egui::Context, asked: bool) {
+        let Some(updates) = &mut self.updates else {
+            return;
+        };
+        match &mut updates.check {
+            Some((_, reported)) => *reported |= asked,
+            None => {
+                let repaint = ctx.clone();
+                let check = Check::start(&updates.source, move || repaint.request_repaint());
+                updates.check = Some((check, asked));
+            }
+        }
+    }
+
+    /// Takes the answer of the check for a newer version, once it is there.
+    fn finish_check(&mut self) {
+        let Some(updates) = &mut self.updates else {
+            return;
+        };
+        let Some((check, asked)) = &updates.check else {
+            return;
+        };
+        let (Some(result), asked) = (check.poll(), *asked) else {
+            return;
+        };
+        updates.check = None;
+        if result.is_ok() {
+            updates.state.last_check = Some(jiff::Timestamp::now());
+        }
+        match result {
+            Ok(Some(release))
+                if release.is_newer() && (asked || updates.state.offers(&release)) =>
+            {
+                updates.offer = Some((release, asked));
+            }
+            Ok(_) if asked => {
+                self.notice = Some(format!(
+                    "MathGUI {} is the latest version.",
+                    update::current()
+                ));
+            }
+            Err(error) if asked => {
+                self.notice = Some(format!("Cannot check for updates: {error:#}"));
+            }
+            _ => {}
+        }
+    }
+
+    /// Whether a check for a newer version is under way.
+    pub fn checking_for_updates(&self) -> bool {
+        self.updates.as_ref().is_some_and(|u| u.check.is_some())
+    }
+
+    /// The newer release offered now. One found at startup waits while something is edited,
+    /// so that it doesn't take the keys typed there.
+    pub fn update_offered(&self) -> Option<&Release> {
+        let (release, asked) = self.updates.as_ref()?.offer.as_ref()?;
+        (*asked || !self.edits()).then_some(release)
+    }
+
+    /// Offers the newer release, and acts on the answer.
+    fn offer_update(&mut self, ctx: &egui::Context) {
+        let Some(release) = self.update_offered().cloned() else {
+            return;
+        };
+        let newer = release.version.to_string();
+        let answer = update_offer(ctx, &newer, &update::current().to_string());
+        let (Some(answer), Some(updates)) = (answer, &mut self.updates) else {
+            return;
+        };
+        updates.offer = None;
+        match answer {
+            Offer::Download => ctx.open_url(egui::OpenUrl::new_tab(release.url())),
+            Offer::Skip => updates.state.skipped = Some(release.version),
+            Offer::Later => {}
+        }
+    }
+
+    /// Whether a region, header or footer is edited.
+    fn edits(&self) -> bool {
+        self.sheet.editing().is_some() || self.sheet.header_edited().is_some()
     }
 
     /// Has the copy of unsaved changes follow the worksheet.
@@ -785,7 +908,7 @@ impl App {
             overlay: self.windows.active().is_some(),
             active: self.sheet.active(),
             selected: self.sheet.selected().len(),
-            editing: self.sheet.editing().is_some() || self.sheet.header_edited().is_some(),
+            editing: self.edits(),
             space: self.sheet.can_space(),
             broken: self.sheet.can_remove_page_break(),
             undo: self.sheet.can_undo(),
@@ -859,6 +982,7 @@ impl App {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.question = Some(Pending::Close);
         }
+        self.finish_check();
         self.take_opened(&ctx);
         self.update_title(&ctx);
 
@@ -956,10 +1080,12 @@ impl App {
             if let Some(answer) = unsaved_question(&ctx, &name) {
                 self.answer(&ctx, answer);
             }
-        } else if let Some(message) = &self.notice
-            && notice(&ctx, message)
-        {
-            self.notice = None;
+        } else if let Some(message) = &self.notice {
+            if notice(&ctx, message) {
+                self.notice = None;
+            }
+        } else {
+            self.offer_update(&ctx);
         }
         if self.native_menu.is_some() {
             let state = self.menu_state();
@@ -1079,6 +1205,7 @@ impl App {
                 self.bring_to_front(ctx, Overlay::BuiltIns);
             }
             Action::Tour => self.after_saving(ctx, Pending::Tour),
+            Action::CheckForUpdates => self.check_for_updates(ctx, true),
             Action::About => {
                 self.about_open = true;
                 self.bring_to_front(ctx, Overlay::About);
@@ -1141,10 +1268,13 @@ impl App {
         }
     }
 
-    /// Whether a modal dialog is open (a question about unsaved changes, a notice),
-    /// which has the keys.
+    /// Whether a modal dialog is open (a question about unsaved changes, a notice, the offer
+    /// of a newer version), which has the keys.
     fn dialog_open(&self) -> bool {
-        !self.left_behind.is_empty() || self.question.is_some() || self.notice.is_some()
+        !self.left_behind.is_empty()
+            || self.question.is_some()
+            || self.notice.is_some()
+            || self.update_offered().is_some()
     }
 
     /// The actions of this frame's key presses. While a region's text has the keyboard,
@@ -1199,10 +1329,14 @@ impl eframe::App for App {
         self.frame(ui);
     }
 
-    /// Keeps the settings, the recent files, and whether the tour was shown, for the next run.
+    /// Keeps the settings, the recent files, the last check for a newer version, and whether
+    /// the tour was shown, for the next run.
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         self.options.settings.save(storage);
         self.recent.save(storage);
+        if let Some(updates) = &self.updates {
+            updates.state.save(storage);
+        }
         if self.tour_shown {
             storage.set_string(TOUR_SHOWN_KEY, true.to_string());
         }
@@ -1369,6 +1503,7 @@ pub fn run(path: Option<PathBuf>) -> Result<()> {
         if let Some(directory) = eframe::storage_dir(APP_ID) {
             app.recover_from(&directory.join("recovery"));
         }
+        app.update_from(&cc.egui_ctx, Source::github(), cc.storage);
         Ok(Box::new(app))
     });
     run_window(options, creator, inbox)

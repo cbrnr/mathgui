@@ -1,5 +1,6 @@
 //! Modal dialogs over the worksheet: the question whether to save changes before they are
-//! lost, that whether to restore those of an earlier run, and notices (a file that can't be opened or saved).
+//! lost, that whether to restore those of an earlier run, the offer of a newer version, and
+//! notices (a file that can't be opened or saved).
 
 use eframe::egui::{self, RichText};
 
@@ -96,6 +97,53 @@ pub fn restore_question(ctx: &egui::Context, name: &str, about: &str) -> Option<
         },
     );
     modal.inner.or(modal.close.then_some(Restore::Later))
+}
+
+/// The answer to [`update_offer`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Offer {
+    /// Opens the release's page in the browser.
+    Download,
+    /// Offers this version no more at startup.
+    Skip,
+    /// Offers it again with the next check.
+    Later,
+}
+
+/// Offers the version `newer` in place of `current`; the answer once given. Return downloads,
+/// Esc puts it off.
+pub fn update_offer(ctx: &egui::Context, newer: &str, current: &str) -> Option<Offer> {
+    let modal = theme::modal(
+        ctx,
+        egui::Id::unique("mathgui update"),
+        "MathGUI",
+        WIDTH,
+        |ui| {
+            ui.label(RichText::new(format!("MathGUI {newer} is available.")).strong());
+            ui.add_space(4.0);
+            ui.add(crate::ui::hint(&format!(
+                "You have {current}. Download opens the new version's page on GitHub."
+            )));
+            ui.add_space(12.0);
+            let mut answer = None;
+            theme::button_row(ui, |ui| {
+                for (button, means) in [
+                    (
+                        PushButton::new("Download").default_button(),
+                        Offer::Download,
+                    ),
+                    (PushButton::new("Later").cancel_button(), Offer::Later),
+                    (PushButton::new("Skip This Version"), Offer::Skip),
+                ] {
+                    if ui.add(button.dialog()).clicked() {
+                        answer = Some(means);
+                    }
+                }
+            });
+            answer
+        },
+    );
+    modal.inner.or(modal.close.then_some(Offer::Later))
 }
 
 /// Shows `message`; whether it was dismissed (OK, Return or Esc).

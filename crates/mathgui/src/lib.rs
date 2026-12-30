@@ -26,4 +26,5 @@ pub mod settings;
 pub mod shortcuts;
 pub mod svg;
 pub mod ui;
+pub mod update;
 pub mod window_chrome;

@@ -48,6 +48,8 @@ pub enum Action {
     BuiltIns,
     /// Puts the tour of MathGUI in place of the worksheet shown, as one without a file.
     Tour,
+    /// Asks GitHub whether a newer version is out.
+    CheckForUpdates,
     /// An About window; macOS uses the system's About panel instead.
     About,
     /// Shows the worksheet larger.
@@ -158,6 +160,7 @@ impl Action {
             Action::Shortcuts => "Keyboard Shortcuts",
             Action::BuiltIns => "Constants, Functions, and Units",
             Action::Tour => "Interactive Tour",
+            Action::CheckForUpdates => "Check for Updates…",
             Action::About => "About MathGUI",
             Action::ZoomIn => "Zoom In",
             Action::ZoomOut => "Zoom Out",

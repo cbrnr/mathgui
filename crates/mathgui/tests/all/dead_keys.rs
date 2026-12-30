@@ -74,7 +74,7 @@ fn other_composed_letters_are_typed_once_complete() {
         let mut harness = window_in(mode);
         click_page(&mut harness, pos2(72.0, 72.0));
         events(&mut harness, &[composing("´")]);
-        assert_eq!(regions(&harness), []);
+        assert!(regions(&harness).is_empty());
         events(&mut harness, &[composing(""), composed("é")]);
         type_text(&mut harness, ":=1");
         press(&mut harness, Key::Enter);

@@ -107,7 +107,7 @@ fn a_new_plot_is_filled_in_from_the_keyboard() {
         }
         assert_eq!(formulas(&harness), ["x^2 for x in 0..3"]);
         undo(&mut harness);
-        assert_eq!(regions(&harness), []);
+        assert!(regions(&harness).is_empty());
     }
 }
 
@@ -116,14 +116,14 @@ fn a_plot_left_empty_is_removed() {
     for mode in BOTH {
         let mut harness = window_with_plot(mode);
         press(&mut harness, Key::Escape);
-        assert_eq!(regions(&harness), []);
+        assert!(regions(&harness).is_empty());
         // By a click beside it, too.
         click_page(&mut harness, pos2(72.0, 96.0));
         perform(&mut harness, Action::InsertPlot);
         type_text(&mut harness, "x");
         press(&mut harness, Key::Backspace);
         click_page(&mut harness, pos2(480.0, 96.0));
-        assert_eq!(regions(&harness), []);
+        assert!(regions(&harness).is_empty());
         assert_eq!(field(&harness), None);
     }
 }
@@ -323,7 +323,7 @@ fn undo_takes_formulas_away_while_the_plot_is_edited() {
         assert_eq!(formulas(&harness), ["x for x in 0..3", "5 for x in 0..3"]);
         undo(&mut harness);
         undo(&mut harness);
-        assert_eq!(regions(&harness), []);
+        assert!(regions(&harness).is_empty());
         assert_eq!(field(&harness), None);
     }
 }
