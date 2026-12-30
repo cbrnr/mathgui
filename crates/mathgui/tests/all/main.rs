@@ -12,6 +12,7 @@ mod opened;
 mod pages;
 mod plots;
 mod recovery;
+mod save;
 mod space;
 mod ui;
 mod updates;

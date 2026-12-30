@@ -1,7 +1,6 @@
 //! The window: the worksheet and its evaluation on a worker thread, its files, the key
 //! bindings, the menu bar as data, the settings, the command line, and the window built
-//! from them. The binary (`main.rs`) only dispatches the
-//! command.
+//! from them. The binary (`main.rs`) only dispatches the command.
 
 pub mod action;
 pub mod app;
@@ -22,6 +21,7 @@ pub mod opened;
 pub mod pdf;
 pub mod recent;
 pub mod recovery;
+mod save;
 pub mod settings;
 pub mod shortcuts;
 pub mod svg;
